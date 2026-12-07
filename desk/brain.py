@@ -30,7 +30,8 @@ from . import clock
 log = logging.getLogger("desk.brain")
 
 FEATURES = ["bias", "curve", "m5", "chase", "h1", "pullback", "dist_high", "bs", "bs_x_pull", "volacc", "lmcap",
-            "lliq", "young", "flags", "confirmed", "few_holders", "fresh_grad"]
+            "lliq", "young", "flags", "confirmed", "few_holders", "fresh_grad",
+            "c_avail", "c_above_vwap", "c_reclaim", "c_hl", "c_rg", "c_run3", "c_voltrend"]
 
 # Prior weights (net % per trade per unit of feature), from the first 125 closed trades (Dec 7):
 #  - curve coins bought +30..120% in 5m ("chase"): n=40, -25.7%/trade (t=-7.5), held in both halves of the sample
@@ -39,14 +40,19 @@ FEATURES = ["bias", "curve", "m5", "chase", "h1", "pullback", "dist_high", "bs",
 # Other weights start small; the learner moves them with data.
 PRIOR = {"bias": -6.0, "curve": -3.0, "m5": 0.0, "chase": -14.0, "h1": 1.0, "pullback": 4.0, "dist_high": 6.0,
          "bs": 1.0, "bs_x_pull": 4.0, "volacc": 0.5, "lmcap": 4.0, "lliq": 2.0, "young": -4.0, "flags": -2.0,
-         "confirmed": 3.0, "few_holders": -6.0, "fresh_grad": -8.0}
+         "confirmed": 3.0, "few_holders": -6.0, "fresh_grad": -8.0,
+         # 1m-candle structure (stage 2, research priors; learner moves them): above VWAP, VWAP reclaim, higher low,
+         # reds-then-two-greens confirmation, 3-candle run-up (chasing), volume trend
+         "c_avail": 0.0, "c_above_vwap": 2.0, "c_reclaim": 3.0, "c_hl": 3.0, "c_rg": 3.0, "c_run3": -10.0, "c_voltrend": 1.0}
 
 FEATURE_TEXT = {"curve": "bonding-curve coin", "m5": "5m momentum", "chase": "already pumping hard (top of move)",
                 "h1": "1h momentum", "pullback": "pulling back after a big 1h pump", "dist_high": "distance below recent high",
                 "bs": "buy/sell pressure", "bs_x_pull": "buyers stepping in on the pullback", "volacc": "volume accelerating",
                 "lmcap": "market cap", "lliq": "liquidity", "young": "very new coin (<3m)", "flags": "RugCheck warnings",
                 "confirmed": "confirmed after waiting", "few_holders": "fewer than 50 holders",
-                "fresh_grad": "migrated under 10 minutes ago"}
+                "fresh_grad": "migrated under 10 minutes ago", "c_above_vwap": "above 30m VWAP",
+                "c_reclaim": "reclaimed VWAP", "c_hl": "higher low on 1m candles", "c_rg": "reds then two greens",
+                "c_run3": "3-candle run-up", "c_voltrend": "1m volume trend"}
 
 # Exit plans per playbook. vol_fade_frac: exit (before the trail arms, after 5 min) when the rolling 5m volume falls under
 # that fraction of the entry-time 5m volume -- "sell when volume dries up" (research pass, Dec 7).
@@ -68,7 +74,8 @@ PLAYBOOKS = {
 DEFAULTS = {"enabled": True, "explore_pct": 0.15, "ridge_lambda": 40.0, "clip_lo": -50.0, "clip_hi": 80.0,
             "q_full": 0.65, "q_small": 0.25, "skip_ev_pct": -35.0, "pullback_pct": 12.0, "bounce_pct": 3.0,
             "confirm_up_pct": 3.0, "wait_minutes": 15, "recent_high_minutes": 15, "min_bs_confirm": 1.0,
-            "ext_5m_pct": 30.0, "near_high_pct": 5.0, "max_dip_pct": 40.0, "confirm_ticks": 2, "fresh_grad_minutes": 10}
+            "ext_5m_pct": 30.0, "ext_candle_pct": 15.0, "near_high_pct": 5.0,
+            "candles": True, "candle_wait_s": 4.0, "candle_calls_per_scan": 4, "max_dip_pct": 40.0, "confirm_ticks": 2, "fresh_grad_minutes": 10}
 
 
 def _clip(x, lo, hi):
@@ -101,12 +108,53 @@ def features(f):
             "young": 1.0 if _num(f.get("age_min"), 99) < 3 else 0.0,
             "flags": min(3.0, _num(f.get("flags"))), "confirmed": 1.0 if f.get("confirmed") else 0.0,
             "few_holders": 1.0 if f.get("holders") is not None and _num(f.get("holders")) < 50 else 0.0,
-            "fresh_grad": 1.0 if not curve and _num(f.get("age_min"), 1e9) < 10 else 0.0}
+            "fresh_grad": 1.0 if not curve and _num(f.get("age_min"), 1e9) < 10 else 0.0,
+            **_candle_x(f.get("candles"))}
+
+
+def _candle_x(c):
+    if not c:
+        return {"c_avail": 0.0, "c_above_vwap": 0.0, "c_reclaim": 0.0, "c_hl": 0.0, "c_rg": 0.0, "c_run3": 0.0, "c_voltrend": 0.0}
+    return {"c_avail": 1.0, "c_above_vwap": 1.0 if c.get("above_vwap") else 0.0, "c_reclaim": 1.0 if c.get("reclaim") else 0.0,
+            "c_hl": 1.0 if c.get("higher_low") else 0.0, "c_rg": 1.0 if c.get("red_green") else 0.0,
+            "c_run3": _clip(_num(c.get("run3")), -0.5, 1.5), "c_voltrend": _clip(math.log(max(_num(c.get("vol_trend"), 1.0), 0.05)), -2, 2)}
+
+
+def candle_features(rows, price=None, now=None):
+    """1-minute candle structure from GeckoTerminal OHLCV rows (oldest first: ts, o, h, l, c, v). None if too few."""
+    if not rows or len(rows) < 6:
+        return None
+    o = [r[1] for r in rows]; h = [r[2] for r in rows]; l = [r[3] for r in rows]; c = [r[4] for r in rows]
+    v = [max(r[5], 0.0) for r in rows]
+    px = price or c[-1]
+    tv = sum(v)
+    vwap = sum(((hh + ll + cc) / 3) * vv for hh, ll, cc, vv in zip(h, l, c, v)) / tv if tv > 0 else sum(c) / len(c)
+    k = 2 / (9 + 1)
+    ema = c[0]
+    for x in c[1:]:
+        ema = x * k + ema * (1 - k)
+    now = now or rows[-1][0]
+    recent = [r for r in rows if r[0] >= now - 15 * 60] or rows[-15:]
+    hi15 = max(max(r[2] for r in recent), px)
+    green = [cc > oo for oo, cc in zip(o, c)]
+    rg = len(green) >= 6 and green[-1] and green[-2] and sum(1 for g in green[-6:-2] if not g) >= 3
+    swing_low = min(l[-6:-2])
+    hl = min(l[-2:]) >= swing_low and swing_low <= hi15 * 0.92   # pulled back >= 8%, then the last two candles hold above that low
+    reclaim = px > vwap and any(cc < vwap for cc in c[-6:-1])
+    run3 = px / o[-3] - 1 if o[-3] > 0 else 0.0
+    vt = (sum(v[-3:]) / 3) / (sum(v[-10:-3]) / max(1, len(v[-10:-3]))) if len(v) >= 6 and sum(v[-10:-3]) > 0 else 1.0
+    last_body = c[-1] / o[-1] - 1 if o[-1] > 0 else 0.0
+    return {"n": len(rows), "vwap": vwap, "ema9": ema, "above_vwap": px > vwap, "above_ema": px > ema, "reclaim": reclaim,
+            "higher_low": hl, "red_green": rg, "run3": round(run3, 4), "vol_trend": round(vt, 3),
+            "dist_high": round(px / hi15 - 1, 4), "last_body": round(last_body, 4)}
 
 
 def extended_green(f, cfg):
-    """R1: an extended green move sitting near its local high."""
-    return _num(f.get("chg_5m")) >= cfg["ext_5m_pct"] and _num(f.get("dist_high")) >= -cfg["near_high_pct"] / 100
+    """R1: an extended green move sitting near its local high (5m change, or a big last 1m candle, near the 15m high)."""
+    near = _num(f.get("dist_high")) >= -cfg["near_high_pct"] / 100
+    c = f.get("candles") or {}
+    big_candle = _num(c.get("last_body")) >= cfg["ext_candle_pct"] / 100 or _num(c.get("run3")) >= cfg["ext_5m_pct"] / 100
+    return near and (_num(f.get("chg_5m")) >= cfg["ext_5m_pct"] or big_candle)
 
 
 def trade_inputs(t):
@@ -118,7 +166,18 @@ def trade_inputs(t):
             "mcap": t.get("mcap_at_entry"), "liq": t.get("liq_at_entry"), "buys_5m": t.get("entry_buys_5m"),
             "sells_5m": t.get("entry_sells_5m"), "age_min": t.get("entry_pair_age_min"), "vol_accel": (sig or {}).get("accel"),
             "flags": nflags, "dist_high": t.get("entry_dist_high"), "confirmed": bool(t.get("confirmed")),
-            "holders": ((sig or {}).get("holders") or {}).get("total_holders")}
+            "holders": ((sig or {}).get("holders") or {}).get("total_holders"),
+            "candles": _json_or(t.get("entry_candles"))}
+
+
+def _json_or(v):
+    if isinstance(v, str):
+        try:
+            import json
+            return json.loads(v)
+        except Exception:
+            return None
+    return v
 
 
 def playbook_for(f, x):
@@ -175,6 +234,7 @@ class Brain:
         self.state = st
         self.waitlist = {}           # mint -> dict (in memory; a restart simply drops pending waits)
         self.recent_scores = []      # rolling candidate EVs for relative thresholds
+        self.candle_calls = 0
 
     def save(self):
         self.db.set_meta("brain_state", self.state)
@@ -198,14 +258,36 @@ class Brain:
         except Exception:
             return 0.0
 
-    def inputs_from_tok(self, tok, flags=0, confirmed=False, holders=None):
+    def candles_for(self, tok):
+        """1m candle features for a shortlisted coin, within a per-scan call budget (cached per pool ~50s)."""
+        md = getattr(self.desk, "md", None)
+        if not self.cfg["candles"] or not hasattr(md, "candles") or not tok.get("pair"):
+            return None
+        if self.candle_calls >= self.cfg["candle_calls_per_scan"]:
+            return None
+        self.candle_calls += 1
+        try:
+            rows = md.candles(tok["pair"], max_wait_s=self.cfg["candle_wait_s"])
+        except Exception:
+            rows = None
+        return candle_features(rows, tok.get("price_usd"), time.time()) if rows else None
+
+    def new_scan(self):
+        self.candle_calls = 0
+
+    def inputs_from_tok(self, tok, flags=0, confirmed=False, holders=None, candles=None):
         return {"stage": tok.get("stage"), "chg_5m": tok.get("chg_5m"), "chg_1h": tok.get("chg_1h"), "mcap": tok.get("mcap"),
                 "liq": tok.get("liq_usd"), "buys_5m": tok.get("buys_5m"), "sells_5m": tok.get("sells_5m"),
                 "age_min": tok.get("pair_age_min"),
                 "vol_accel": ((tok.get("vol_5m") or 0) / ((tok.get("vol_1h") or 0) / 12)) if tok.get("vol_1h") else 1.0,
                 "vol_5m": tok.get("vol_5m"),
-                "flags": flags, "dist_high": self.recent_high(tok["mint"], tok["price_usd"]), "confirmed": confirmed,
-                "holders": holders}
+                "flags": flags, "dist_high": self._dist_high(tok, candles), "confirmed": confirmed,
+                "holders": holders, "candles": candles}
+
+    def _dist_high(self, tok, candles):
+        if candles and candles.get("dist_high") is not None:
+            return candles["dist_high"]        # 1m candle highs over 15m: the real local high, wicks included
+        return self.recent_high(tok["mint"], tok["price_usd"])   # fallback: 60s scan snapshots
 
     def _quantile(self, q):
         xs = sorted(self.recent_scores)
@@ -221,7 +303,8 @@ class Brain:
         with self.lock:
             confirmed = bool((signal or {}).get("source") == "waitlist")
             holders = ((signal or {}).get("holders") or {}).get("total_holders")
-            f = self.inputs_from_tok(tok, flags, confirmed, holders)
+            cf = self.candles_for(tok)
+            f = self.inputs_from_tok(tok, flags, confirmed, holders, cf)
             x = features(f)
             ev = self.predict(x)
             pb = playbook_for(f, x)
@@ -268,10 +351,11 @@ class Brain:
             elif rule == "R3":
                 why = f"rule R3: migrated {_num(f.get('age_min')):.0f}m ago (post-migration dump window) - waiting for a higher print"
             if confirmed:
-                why = f"confirmed after waiting ({(signal or {}).get('wait_kind', 'wait')})"
+                why = f"confirmed after waiting ({(signal or {}).get('wait_kind', 'wait')}; {(signal or {}).get('confirm_how') or 'price'})"
             return {"action": action, "size_mult": mult, "playbook": pb, "plan": plan, "ev": round(ev, 2),
                     "reasons": [why] + top, "explore": explore, "inputs": f, "version": self.state["version"],
-                    "dist_high": f["dist_high"], "confirmed": confirmed, "rule": rule}
+                    "dist_high": f["dist_high"], "confirmed": confirmed, "rule": rule,
+                    "candles": {k: (round(v, 8) if isinstance(v, float) else v) for k, v in cf.items()} if cf else None}
 
     def _add_wait(self, tok, kind, pb, ev, top):
         m = tok["mint"]
@@ -310,8 +394,26 @@ class Brain:
                     pulled = w["low"] <= w["high"] * (1 - self.cfg["pullback_pct"] / 100)
                     bounced = px >= w["low"] * (1 + self.cfg["bounce_pct"] / 100) and w["up_ticks"] >= self.cfg["confirm_ticks"]
                     ok = pulled and bounced and buyers
+                    if not ok and buyers and px <= w["high"] * 0.95:
+                        # candle confirmation (1m): pullback + higher low + (reds then two greens, or a VWAP reclaim),
+                        # closing above the 9-EMA. Catches lows the 45s ticks miss; fetched only once a setup is near.
+                        cf = self.candles_for(tok)
+                        if cf:
+                            w["candles"] = cf
+                            ok = (cf["higher_low"] and (cf["red_green"] or cf["reclaim"]) and cf["above_ema"]
+                                  and cf["dist_high"] <= -self.cfg["pullback_pct"] / 100 * 0.5
+                                  and cf["last_body"] < self.cfg["ext_candle_pct"] / 100)
+                            if ok:
+                                w["confirm_how"] = "1m candles: higher low + " + ("reds then two greens" if cf["red_green"] else "VWAP reclaim")
                 else:
                     ok = px >= w["ref"] * (1 + self.cfg["confirm_up_pct"] / 100) and px > prev and buyers
+                    if ok:
+                        cf = self.candles_for(tok)
+                        if cf:   # with candles, also require it to be above VWAP and the 9-EMA (not a dead-cat tick)
+                            w["candles"] = cf
+                            ok = cf["above_vwap"] and cf["above_ema"]
+                if ok and not w.get("confirm_how"):
+                    w["confirm_how"] = "price: " + ("dip, then two higher prints" if w["kind"] == "wait_pullback" else "higher print")
                 if ok:
                     self.waitlist.pop(m, None)
                     fired.append((tok, w))

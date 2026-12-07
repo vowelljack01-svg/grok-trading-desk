@@ -62,6 +62,7 @@ class Desk:
 
     def scan_cycle(self):
         self.cycle_no += 1
+        self.brain.new_scan()
         self.db.set_meta("cycle_no", self.cycle_no)
         extra = self.feed.recent_migrations() if self.feed else []
         mints, src, errs = self.md.discover(self.cfg["universe"], extra)
@@ -95,8 +96,9 @@ class Desk:
             if tok["mint"] in held:
                 continue
             sig = {"strength": 0.0, "source": "waitlist", "wait_kind": w["kind"], "playbook": w["playbook"],
-                   "text": f"{w['kind'].replace('_', ' ')} fired: price {tok['price_usd']:.4g} (waited from {w['ref']:.4g}, "
-                           f"high {w['high']:.4g}, low {w['low']:.4g})"}
+                   "confirm_how": w.get("confirm_how"),
+                   "text": f"{w['kind'].replace('_', ' ')} fired ({w.get('confirm_how')}): price {tok['price_usd']:.4g} "
+                           f"(waited from {w['ref']:.4g}, high {w['high']:.4g}, low {w['low']:.4g})"}
             self.scout.log(tok["mint"], tok["symbol"], "PROPOSE", [sig["text"]], {"signal": sig})
             cands.insert(0, Candidate(tok["mint"], tok["symbol"], tok["stage"], tok, sig, clock.iso()))
         opened = []
@@ -362,6 +364,9 @@ class Desk:
     def candle_cycle(self):
         """Catch wicks between price checks: 1m candle lows (GeckoTerminal) for open positions."""
         for t in list(self.book.open.values()):
+            eff = max(t.get("stop") or 0, t.get("trail_stop") or 0)
+            if eff and (t.get("last_mark") or 0) > eff * 1.15:
+                continue    # far from its stop: a wick can't matter; saves GeckoTerminal calls for entry candles
             low = self.md.candle_low(t["pair"], clock.parse(t["opened_at"]).timestamp())
             if low:
                 self.candle_lows[t["id"]] = (low, time.time())

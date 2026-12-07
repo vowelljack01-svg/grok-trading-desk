@@ -346,14 +346,38 @@ def discover(ucfg, extra_mints=()):
     return list(mints)[: ucfg.get("max_universe", 90)], src, errs
 
 
-def candle_low(pair, since_epoch=0, minutes=3):
-    """Lowest low of recent 1-minute candles that started at/after since_epoch (GeckoTerminal). None if none/failure."""
+CANDLE_TTL_S = 50          # one 1m-candle fetch per pool serves the entry brain, waitlist and open-position wick checks
+
+
+def candles(pair, limit=30, max_wait_s=None, ttl=CANDLE_TTL_S):
+    """Recent 1-minute OHLCV candles for a pool (GeckoTerminal), oldest first: [ts, open, high, low, close, volume].
+
+    Cached per pool for CANDLE_TTL_S. With max_wait_s set (the entry path), the call is skipped -- returns None -- when
+    the GeckoTerminal limiter would make us wait longer than that or the endpoint is backing off, so a busy API never
+    stalls a scan. None on any failure."""
+    if not pair:
+        return None
+    url = f"{GECKO}/pools/{pair}/ohlcv/minute?aggregate=1&limit={limit}"
     try:
-        d = get_json(f"{GECKO}/pools/{pair}/ohlcv/minute?aggregate=1&limit={minutes}")
-        rows = [r for r in d["data"]["attributes"]["ohlcv_list"] if r[0] >= since_epoch]
-        return min(float(r[3]) for r in rows) if rows else None
+        hit = _cached_response(url, ttl)
+        if hit is None and max_wait_s is not None:
+            lim = LIMITS["api.geckoterminal.com"]
+            if lim.next_at - time.monotonic() > max_wait_s or (backoff_state(_group_of(url)) or {}).get("active"):
+                return None
+        d = hit[1] if hit is not None else get_json(url, ttl=ttl)
+        rows = [[float(x) for x in r[:6]] for r in d["data"]["attributes"]["ohlcv_list"]]
+        return sorted(rows, key=lambda r: r[0])
     except Exception:
         return None
+
+
+def candle_low(pair, since_epoch=0, minutes=3):
+    """Lowest low of recent 1-minute candles that started at/after since_epoch (GeckoTerminal). None if none/failure."""
+    rows = candles(pair)
+    if not rows:
+        return None
+    rows = [r for r in rows[-minutes:] if r[0] >= since_epoch]
+    return min(r[3] for r in rows) if rows else None
 
 
 _RC_CACHE = {}
