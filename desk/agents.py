@@ -58,6 +58,7 @@ class Ticket:
     fee_pct: float
     expires_at: str
     seal: object = field(repr=False, compare=False, default=None)
+    tuner: dict = field(default=None, compare=False)
 
 
 class _Agent:
@@ -66,6 +67,7 @@ class _Agent:
     def __init__(self, desk):
         self.cfg, self.md, self.db, self.audit = desk.cfg, desk.md, desk.db, desk.audit
         self.cycle = lambda: desk.cycle_no
+        self.desk = desk
 
     def log(self, mint, symbol, verdict, reasons, data=None, ref=None):
         self.db.insert("signals", {"ts": clock.iso(), "cycle": self.cycle(), "trade_ref": ref, "mint": mint, "symbol": symbol,
@@ -250,17 +252,31 @@ class Risk(_Agent):
         mult = st.get("min_liq_multiple_of_size") or 0
         if mult:
             caps["liquidity"] = (tok.get("liq_usd") or 0) / mult
+        tuner_info = {}
+        tuner = getattr(self.desk, "tuner", None)
+        if tuner is not None:
+            base = float((r.get("stage_size_mult") or {}).get(tok["stage"], 1.0))
+            tmult, skip, tuner_info = tuner.entry_adjust(tok, base=base)
+            if skip:
+                return reject([skip])
+            if "per_trade_target" in caps:
+                caps["per_trade_target"] *= tmult   # auto-tuner multiplier on top of the config stage multiplier
+            tuner_info = {**tuner_info, "tuner_mult": tmult}
         binding = min(caps, key=caps.get)
         size = round(caps[binding], 2)          # start at the largest allowed and only ever shrink
         if size < r["min_trade_usd"]:
-            return reject([f"size ${size:.2f} below minimum ({binding} binding)"])
+            if tuner_info.get("tuner_mult", 1) < 1 and binding == "per_trade_target" and min(
+                    v for k, v in caps.items() if k != "per_trade_target") >= r["min_trade_usd"]:
+                size = r["min_trade_usd"]          # a tuner shrink never drops a trade below the minimum size
+            else:
+                return reject([f"size ${size:.2f} below minimum ({binding} binding)"])
         fails = strategy.filters(tok, self.cfg, size_usd=size)
         if fails:
             return reject(fails)
         tid = f"{re.sub('[^A-Za-z0-9]', '', c.symbol)[:8] or 'X'}-{c.mint[:4]}-{clock.now():%Y%m%d%H%M%S}"
         t = Ticket(tid, a, sk, tok, size, stop, {k: round(v, 2) for k, v in caps.items()}, binding,
                    round(size * loss_frac, 2), st["slippage_pct"], st["fee_pct"],
-                   clock.iso(clock.now() + datetime.timedelta(seconds=60)), seal=_RISK_SEAL)
+                   clock.iso(clock.now() + datetime.timedelta(seconds=60)), seal=_RISK_SEAL, tuner=tuner_info)
         self.log(c.mint, c.symbol, "APPROVED", [f"${size:.2f} ({binding} binding), risk ${t.risk_at_stop_usd:.2f}"],
                  {"caps": t.caps, "stop": stop}, ref=tid)
         return t
@@ -320,6 +336,12 @@ class Executor(_Agent):
                      signal_strength=(c.signal or {}).get("strength"), entry_reason=(c.signal or {}).get("text"),
                      rugcheck_status=("ok" if hc.get("available") else "unavailable"), rugcheck_flags=flags,
                      profile=self.cfg.get("profile", "default"))
+        ti = getattr(t, "tuner", None) or {}
+        trade.update(tuner_version=ti.get("tuner_version"), tuner_mult=ti.get("tuner_mult", 1.0),
+                     tuner_explore=1 if ti.get("tuner_explore") else 0)
+        rounds = getattr(self.desk, "rounds", None)
+        if rounds is not None:
+            trade["round"] = rounds.current()
         self.book._open(trade)
         self.log(c.mint, c.symbol, "PAPER_FILL", [f"bought ${t.size_usd:.2f} @ {fill:.10g}"], {"fill": fill}, ref=t.trade_id)
         self.alerts.send("trade_open", {"trade_id": t.trade_id, "symbol": c.symbol, "mint": c.mint, "url": tok["url"],
@@ -337,4 +359,10 @@ class Executor(_Agent):
         self.alerts.send("trade_close", {"trade_id": t["id"], "symbol": t["symbol"], "reason": reason, "exit_price": fill,
                                          "pnl_usd": round(t["pnl_usd"], 2), "pnl_pct": t["pnl_pct"], "mfe_pct": t["mfe_pct"],
                                          "mae_pct": t["mae_pct"], "equity": round(self.book.equity(), 2)})
+        rounds = getattr(self.desk, "rounds", None)
+        if rounds is not None:
+            try:
+                rounds.on_close(t)
+            except Exception:
+                import logging; logging.getLogger("desk").exception("round check failed (trading continues)")
         return t

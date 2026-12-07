@@ -34,6 +34,11 @@ class Desk:
         self.started_at = clock.iso()
         self.is_leader = False
         self.stop_event = threading.Event()
+        from .tuner import Tuner
+        from .rounds import Rounds
+        self.rounds = Rounds(self, self.cfg)
+        self.tuner = Tuner(self, self.cfg)
+        self.tuner_notify = None
         self.audit.append("LOGGER", "SERVICE_START", None, {"paper": True, "db": self.db.kind,
                                                              "open_positions": len(self.book.open), "cash": self.book.cash})
 
@@ -272,6 +277,10 @@ class Desk:
     def _equity_tick(self):
         with self.book.lock:
             self.book.enforce_daily_loss()
+            try:
+                self.rounds.check()   # safety net: end a round if it is full (normally done right after each close)
+            except Exception:
+                log.exception("round check failed")
             self.book.record_equity()
 
     def start(self):
@@ -324,7 +333,21 @@ def main():
     install_summary_hook(desk)
     desk.start_when_leader()
     from .telegram import start_telegram  # Telegram live feed (no-op unless TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID are set)
-    start_telegram(desk)
+    tg = start_telegram(desk)
+    if tg is not None:  # auto-tuner / round summaries go to Telegram (queued, never blocks trading)
+        import html as _html
+        desk.tuner_notify = lambda text: tg.send(_html.escape(text, quote=False))  # Telegram parse_mode=HTML
+    _orig_summary = desk.summary
+
+    def _summary_with_rounds():  # expose round + tuner state in /api/summary (for the scorecard)
+        s = _orig_summary()
+        try:
+            desk.rounds._tag_untagged()
+            s["rounds"], s["tuner"] = desk.rounds.summary(), desk.tuner.summary()
+        except Exception as e:
+            s["rounds"] = {"error": str(e)[:200]}
+        return s
+    desk.summary = _summary_with_rounds
     serve(desk, int(os.environ.get("PORT", "8080")))
 
 

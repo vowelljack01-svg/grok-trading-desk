@@ -253,6 +253,9 @@ def _round_size(desk):
 
 def build_progress(desk):
     db = desk.db
+    rounds = getattr(desk, "rounds", None)
+    if rounds is not None:
+        rounds._tag_untagged()   # rounds feature: trades without a round tag belong to the current round
     closed = db.trades("status='closed'", order="closed_at ASC, opened_at ASC", limit=5000)
     ver = getattr(desk, "config_version", None) or config_version(desk.cfg)
     windows = {f"last_{n}": metrics(closed[-n:]) for n in (10, 25, 50)}

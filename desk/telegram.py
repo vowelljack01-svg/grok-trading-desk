@@ -587,13 +587,14 @@ class TelegramFeed:
         handler = {"/status": self.cmd_status, "/positions": self.cmd_positions, "/trades": self.cmd_trades,
                    "/pause": self.cmd_pause, "/resume": self.cmd_resume, "/help": self.cmd_help,
                    "/progress": self.cmd_progress,
-                   "/start": self.cmd_help}.get(cmd)
+                   "/start": self.cmd_help, "/tuner": self.cmd_tuner, "/rounds": self.cmd_rounds}.get(cmd)
         reply = handler() if handler else f"Unknown command {esc(cmd)}. /help"
         self.send(reply, priority=True)
 
     def cmd_help(self):
         return ("<b>Commands</b>\n/status – balance, today's P&amp;L, health\n/positions – open positions with live P&amp;L\n"
                 "/trades – last 10 closed trades\n/progress – scorecard: is it getting better?\n/pause – stop NEW entries (exits keep running)\n/resume – allow new entries\n"
+                "/tuner – auto-tuner adjustments and segment results\n/rounds – trading rounds (100 closed trades each)\n"
                 "/help – this list")
 
     def cmd_status(self):
@@ -625,6 +626,24 @@ class TelegramFeed:
                          f"({pct(t.get('pnl_pct'))}) · {esc(exit_label(t.get('exit_reason')))} · "
                          f"{clock.local_str(t['closed_at'], self.desk.cfg, '%b %d %I:%M %p')}")
         lines.append(f"Sum of these: {money(total, True)}")
+        return "\n".join(lines)
+
+    def cmd_tuner(self):
+        tuner = getattr(self.desk, "tuner", None)
+        return f"<b>Auto-tuner</b>\n<pre>{esc(tuner.text())}</pre>" if tuner else "Tuner not available."
+
+    def cmd_rounds(self):
+        rounds = getattr(self.desk, "rounds", None)
+        if not rounds:
+            return "Rounds not available."
+        s = rounds.summary()
+        cs = s["round_closed_stats"]
+        lines = [f"<b>Round {s['current_round']}</b>: {s['closed_in_round']}/{s['round_size']} closed · "
+                 f"equity {usd(s['round_equity_now'])} ({money(s['round_pnl_usd'], True)} on ${rounds.start_balance:.0f})",
+                 f"Closed so far: win {cs['win_rate_pct']:.0f}% · avg ${cs['avg_usd_per_trade']:+.2f}/trade"]
+        for h in reversed(s["history"][-8:]):
+            lines.append(f"• Round {h['round']}: P&amp;L ${h['pnl_usd']:+.2f} ({h['pnl_pct_on_start']:+.1f}%) · win "
+                         f"{h['win_rate_pct']:.0f}% · tuner changes {len(h['tuner_changes'])}")
         return "\n".join(lines)
 
     def cmd_pause(self):

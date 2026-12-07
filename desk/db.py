@@ -39,6 +39,8 @@ FEATURE_COLS = {  # per-trade learning features (added by migration on existing 
     "entry_buys_5m": "INTEGER", "entry_sells_5m": "INTEGER", "signal_strength": "{real}", "entry_reason": "TEXT",
     "rugcheck_status": "TEXT", "rugcheck_flags": "TEXT", "hold_minutes": "{real}", "profile": "TEXT",
     "config_version": "TEXT",  # progress scorecard: settings hash + git sha active when the trade opened
+    "tuner_version": "INTEGER", "tuner_mult": "{real}", "tuner_explore": "INTEGER",  # auto-tuner tag at entry
+    "round": "INTEGER",  # trading round the trade was opened in
 }
 
 TRADE_COLS = ["id", "mint", "symbol", "stage", "pair", "url", "status", "opened_at", "closed_at", "entry_ref", "fill_price", "qty",

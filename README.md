@@ -108,3 +108,18 @@ from good, bad and ugly trades. The previous strict settings are saved in `confi
   signal strength, entry reason, rugcheck status + flags, exit reason, hold minutes, P&L, MFE/MAE, profile.
 - Dashboard "What it's learning": P&L / win rate by coin type and by exit reason (also `/api/summary` -> `learning`).
 - GeckoTerminal discovery: 1 call per cycle, rotating through 3 sources, each cached 3 min (was 4 calls per cycle).
+
+## Rounds and auto-tuner (paper only)
+
+- **Rounds**: every `rounds.trades_per_round` (100) closed paper trades ends a round (~2 h at ~50 trades/hour). At the round
+  end the round summary is computed, the auto-tuner evaluates that round, the paper balance is reset to $100, and a Telegram
+  round summary is sent. Open positions carry over and are re-based to their current liquidation value, so the new round starts
+  at exactly $100; a carried position's P&L from then on belongs to the new round. Every closed trade is tagged with the round
+  it closed in (`trades."round"`); full history is kept. Round 1 contains all closed trades made before rounds existed.
+- **Auto-tuner** (`desk/tuner.py`): at each round end it scores segments (coin type, liquidity band, mcap band, 5m-momentum
+  band, 6-hour entry bucket), minimum 15 trades per segment (the previous round is added only as context for small segments).
+  Clearly negative (mean <= -8%/trade and t <= -1): size multiplier -0.25 per round; at the 0.25x floor the segment is disabled
+  except for 15% exploration trades at minimum size. Clearly positive (mean >= +3%/trade and t >= 1): +0.25 per round, up to
+  1.5x. Bounds apply to the product of config `risk.stage_size_mult` and the tuner multiplier. State is in Postgres meta
+  (`tuner_state`), every change goes to the hash-chained audit log and to Telegram. `/tuner` and `/rounds` Telegram commands;
+  `/api/summary` has `rounds` and `tuner`. Trades carry `tuner_version`, `tuner_mult`, `tuner_explore`.

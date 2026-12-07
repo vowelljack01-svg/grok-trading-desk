@@ -116,5 +116,21 @@
       "bonding_curve": 0.5
     }
   },
-  "profile": "learning"
+  "profile": "learning",
+  "rounds": {
+    "enabled": true,
+    "trades_per_round": 100
+  },
+  "tuner": {
+    "enabled": true,
+    "min_n": 15,
+    "step": 0.25,
+    "min_mult": 0.25,
+    "max_mult": 1.5,
+    "explore_pct": 0.15,
+    "neg_mean_pct": -8.0,
+    "pos_mean_pct": 3.0,
+    "t_threshold": 1.0,
+    "window": 150
+  }
 }
