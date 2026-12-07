@@ -39,7 +39,8 @@ def test_ten_concurrent_positions_at_ten_percent(ldesk):
     add_coins(ldesk, 12)
     r = ldesk.scan_cycle()
     assert r["candidates"] == 10
-    assert len(r["opened"]) == 10
+    # max 2 new pump.fun entries per cycle (spread entries over time instead of bursts)
+    assert len(r["opened"]) == min(10, ldesk.cfg["scout"].get("max_new_entries_per_cycle") or 10)
     sizes = [t["size_usd"] for t in r["opened"]]
     assert all(abs(x - 10) < 0.6 for x in sizes[:-1]) and sizes[-1] >= 2   # last one shrinks to the remaining exposure room
     assert ldesk.book.exposure() <= 101

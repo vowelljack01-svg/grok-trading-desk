@@ -139,5 +139,39 @@ def test_pump_trades_tagged_pump_and_progress_by_strategy(rdesk):
 def test_revival_budget_cap(rdesk, monkeypatch):
     rv = rdesk.revival
     eq = rdesk.book.equity()
-    rdesk.book.open["Z"] = {"id": "Z", "mint": "z", "size_usd": eq * 0.30, "strategy": "revival"}
+    rdesk.book.open["Z"] = {"id": "Z", "mint": "z", "size_usd": eq * 0.30, "strategy": "revival", "entry_ref": 1, "qty": 0, "slippage_pct": 0, "fee_pct": 0}
     assert rv.risk.revival_exposure() == pytest.approx(eq * 0.30)
+
+
+def test_pump_cash_reserves_revival_budget(rdesk):
+    eq = rdesk.book.equity()
+    share = revival.cfg_of(rdesk.cfg)["budget"]["max_share_pct_of_equity"] / 100
+    assert revival.reserved_for_revival(rdesk) == pytest.approx(eq * share)
+    assert rdesk.risk.pump_cash() == pytest.approx(rdesk.book.cash - eq * share)
+    rdesk.book.open["RV"] = {"id": "RV", "mint": "rv", "size_usd": eq * share, "strategy": "revival", "entry_ref": 1, "qty": 0, "slippage_pct": 0, "fee_pct": 0}
+    assert revival.reserved_for_revival(rdesk) == pytest.approx(0, abs=1e-9)   # revival used its share
+
+
+def test_pump_max_new_entries_per_cycle(learning_cfg, tmp_path, monkeypatch):
+    from desk.service import Desk
+    from desk.db import DB
+    from conftest import FakeMD, Recorder
+    from desk.agents import Candidate
+    from desk import clock
+    assert learning_cfg["scout"]["max_new_entries_per_cycle"] == 2
+    md = FakeMD()
+    md.toks = {}
+    for i in range(5):
+        m = f"Mint{i}pump"
+        md.toks[m] = dict(__import__("conftest").tok(), mint=m, symbol=f"T{i}")
+    d = Desk(learning_cfg, db=DB(url="", sqlite_path=str(tmp_path / "b.sqlite3")), md=md, alerts=Recorder())
+    orig = d.scout.scan
+
+    def scan(tokens, held, recent):
+        cands, rows = orig(tokens, held, recent)
+        if not cands:   # force candidates so the cap is exercised regardless of signal thresholds
+            cands = [Candidate(t["mint"], t["symbol"], t["stage"], t, {"strength": 1, "text": "t"}, clock.iso()) for t in tokens]
+        return cands, rows
+    monkeypatch.setattr(d.scout, "scan", scan)
+    res = d.scan_cycle()
+    assert len(res["opened"]) <= 2

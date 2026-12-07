@@ -434,6 +434,10 @@ class RevivalRisk(Risk):
         super().__init__(desk)
         self.rcfg = rcfg
 
+    def revival_cash(self):
+        """Cash available to revival = all cash, including the slice reserved for it against the pump.fun strategy."""
+        return self.book.cash
+
     def revival_exposure(self):
         return sum(t["size_usd"] for t in self.book.open.values() if (t.get("strategy") or PUMP) == NAME)
 
@@ -464,7 +468,7 @@ class RevivalRisk(Risk):
         caps = {"revival_per_trade": eq * b["per_trade_pct_of_equity"] / 100,
                 "revival_budget": max(0.0, eq * b["max_share_pct_of_equity"] / 100 - self.revival_exposure()),
                 "total_exposure": max(0.0, eq * r["max_total_exposure_pct"] / 100 - self.book.exposure()),
-                "cash": max(0.0, self.book.cash / (1 + fee)),
+                "revival_cash": max(0.0, self.revival_cash() / (1 + fee)),
                 "liquidity": (tok.get("liq_usd") or 0) / 20}
         binding = min(caps, key=caps.get)
         size = round(caps[binding], 2)
@@ -508,6 +512,16 @@ def apply_open_tags(trade, rcfg):
 def per_trade_time_stop(pos, cfg):
     v = pos.get("time_stop_minutes")
     return float(v) if v else float(cfg["strategy"]["time_stop_minutes"])
+
+
+def reserved_for_revival(desk):
+    """Unused part of revival's budget share (max_share_pct_of_equity of equity minus revival's open exposure)."""
+    rcfg = cfg_of(desk.cfg)
+    if not rcfg.get("enabled", True):
+        return 0.0
+    eq = desk.book.equity()
+    used = sum(t["size_usd"] for t in desk.book.open.values() if is_revival(t))
+    return max(0.0, eq * rcfg["budget"]["max_share_pct_of_equity"] / 100 - used)
 
 
 # ------------------------------------------------------------------ the strategy runner
@@ -627,6 +641,13 @@ def install(desk):
         data.lookup = lookup
     else:
         desk.md.lookup = lookup
+    # 1b) reserve revival's unused budget share in cash so the pump.fun strategy cannot starve it
+    risk = desk.risk
+    if not getattr(risk, "_revival_reserve", False):
+        def pump_cash():
+            return max(0.0, desk.book.cash - reserved_for_revival(desk))
+        risk.pump_cash = pump_cash
+        risk._revival_reserve = True
     # 2) tag strategy on every opened trade (+ revival exits)
     book = desk.book
     if not getattr(book, "_strategy_tag", False):

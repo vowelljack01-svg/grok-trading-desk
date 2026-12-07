@@ -73,7 +73,11 @@ class Desk:
         self.watch = self._rank_watch(rows)
         opened = []
         locked, why = self.book.lock_state()
+        max_new = int(self.cfg["scout"].get("max_new_entries_per_cycle", 0) or 0)   # 0 = unlimited
         for c in cands:
+            if max_new and len(opened) >= max_new:
+                self.risk.log(c.mint, c.symbol, "DEFERRED", [f"max {max_new} new entries per cycle reached; spread over later cycles"])
+                continue
             if locked:
                 self.risk.log(c.mint, c.symbol, "REJECTED", [why])
                 continue

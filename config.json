@@ -51,7 +51,8 @@
     "min_vol_1h_usd": 500,
     "max_candidates_per_cycle": 10,
     "cooldown_minutes": 2,
-    "cooldown_basis": "closed_trades"
+    "cooldown_basis": "closed_trades",
+    "max_new_entries_per_cycle": 2
   },
   "filters": {
     "graduated": {

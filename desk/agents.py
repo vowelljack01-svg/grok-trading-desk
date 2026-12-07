@@ -218,6 +218,10 @@ class Risk(_Agent):
         super().__init__(desk)
         self.book = desk.book
 
+    def pump_cash(self):
+        """Cash the pump.fun strategy may use (revival install may override to reserve revival's budget share)."""
+        return self.book.cash
+
     def review(self, a: Analysis, sk: SkepticReport):
         c = a.candidate
         reject = lambda reasons: (self.log(c.mint, c.symbol, "REJECTED", reasons), None)[1]
@@ -241,7 +245,7 @@ class Risk(_Agent):
         eq = self.book.equity()
         caps = {"per_coin_cap": eq * r["per_coin_cap_pct"] / 100,
                 "total_exposure": max(0.0, eq * r["max_total_exposure_pct"] / 100 - self.book.exposure()),
-                "cash": max(0.0, self.book.cash / (1 + fee))}
+                "cash": max(0.0, self.pump_cash() / (1 + fee))}
         if r.get("per_trade_pct_of_equity"):
             caps["per_trade_target"] = eq * r["per_trade_pct_of_equity"] / 100
             # first tune (2026-12-07): bonding-curve trades lose via gap-through stops (24/29 stop-outs, avg -27%);
