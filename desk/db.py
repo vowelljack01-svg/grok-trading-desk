@@ -147,6 +147,10 @@ class DB:
             if row[c] is not None and not isinstance(row[c], str):
                 row[c] = json.dumps(row[c], default=str)
         row["trail_armed"] = int(bool(row["trail_armed"]))
+        if row.get("went_green") is not None:
+            row["went_green"] = int(bool(row["went_green"]))
+        if row.get("tuner_explore") is not None:
+            row["tuner_explore"] = int(bool(row["tuner_explore"]))
         with self.lock:
             if self.one("SELECT id FROM trades WHERE id=?", (row["id"],)):
                 sets = ", ".join(f"{c}=?" for c in TRADE_COLS[1:])
