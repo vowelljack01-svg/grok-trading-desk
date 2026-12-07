@@ -123,3 +123,17 @@ from good, bad and ugly trades. The previous strict settings are saved in `confi
   1.5x. Bounds apply to the product of config `risk.stage_size_mult` and the tuner multiplier. State is in Postgres meta
   (`tuner_state`), every change goes to the hash-chained audit log and to Telegram. `/tuner` and `/rounds` Telegram commands;
   `/api/summary` has `rounds` and `tuner`. Trades carry `tuner_version`, `tuner_mult`, `tuner_explore`.
+
+## Price paths and exit replay (paper only)
+
+- `price_path` (Postgres) stores each open position's price ticks (~4 s; full resolution for the first 10 min, then one tick per
+  20 s; opens, closes and new highs/lows always kept), tagged by `trade_id`. Trades get `mfe_at_min`, `mae_at_min`,
+  `first_green_min` (minutes after open) and `exit_variant`.
+- `desk/exits.py` replays a recorded path under an exit variant with the live conservative fill rules (gap-through fills at the
+  worse observed price). Variants: baseline, `stop8`, `arm15`, `arm20`, `nogreen3/5/10` (exit if not green within N minutes),
+  `stop8_arm20`.
+- At each round end the exit tuner (`ExitTuner`) replays every variant per coin type on trades with recorded paths (this round
+  plus the previous one). It switches a coin type's exit variant only with >= 30 such trades and a paired improvement of
+  >= 3 pts mean net %/trade with paired t >= 1.5; one switch per coin type per round; logged in the audit chain and sent to
+  Telegram. The chosen variant applies to new trades of that coin type (stop, trail-arm level, no-green exit).
+- Read-only endpoints: `/api/path?trade_id=...` (recorded path), `/api/replay` (replay report for all closed trades, no changes).

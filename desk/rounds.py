@@ -107,6 +107,17 @@ class Rounds:
                     changes = tuner.run_round(rnd, rows, self._closed_in_round(rnd - 1) if rnd > 1 else [])
                 except Exception as e:
                     log.exception("tuner failed at round end: %s", e)
+                try:
+                    from .tuner import ExitTuner
+                    lb = int(tuner.cfg.get("exit_lookback_rounds", 2))
+                    pool = list(rows)
+                    for k in range(1, lb):
+                        pool += self._closed_in_round(rnd - k) if rnd - k >= 1 else []
+                    rep = ExitTuner(tuner).review(pool, apply=True, rnd=rnd)
+                    changes = list(changes) + rep["changes"]
+                    self.last_exit_review = rep
+                except Exception as e:
+                    log.exception("exit-variant review failed at round end: %s", e)
             carried = self._rebase_open_positions()
             open_val = sum(self.book.liq_value(t) for t in self.book.open.values())
             self.book.cash = self.start_balance - open_val

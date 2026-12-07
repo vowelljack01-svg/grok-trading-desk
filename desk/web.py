@@ -1,5 +1,5 @@
 """Dashboard + JSON API on $PORT: /  /api/summary  /health  /api/audit/verify"""
-import json, logging, signal, threading
+import json, urllib.parse, logging, signal, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import clock
 
@@ -112,6 +112,14 @@ def make_handler(desk):
                 if path == "/api/trades":
                     rows = desk.db.trades("1=1", order="opened_at DESC", limit=5000)
                     return self._send(200, json.dumps(rows, default=str))
+                if path == "/api/path":
+                    tid = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("trade_id", [""])[0]
+                    return self._send(200, json.dumps(desk.paths.path(tid), default=str))
+                if path == "/api/replay":
+                    from .tuner import ExitTuner
+                    closed = [t for t in desk.db.trades("status='closed'", order="closed_at ASC", limit=5000)
+                              if (t.get("profile") or "learning") != "strict"]
+                    return self._send(200, json.dumps(ExitTuner(desk.tuner).review(closed, apply=False), default=str))
                 if path == "/api/audit/verify":
                     ok, msg = desk.audit.verify()
                     return self._send(200, json.dumps({"ok": ok, "detail": msg}))

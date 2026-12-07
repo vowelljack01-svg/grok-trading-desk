@@ -39,6 +39,8 @@ class Desk:
         self.rounds = Rounds(self, self.cfg)
         self.tuner = Tuner(self, self.cfg)
         self.tuner_notify = None
+        from .paths import PathRecorder
+        self.paths = PathRecorder(self.db, self.cfg)
         self.audit.append("LOGGER", "SERVICE_START", None, {"paper": True, "db": self.db.kind,
                                                              "open_positions": len(self.book.open), "cash": self.book.cash})
 
@@ -150,6 +152,7 @@ class Desk:
                 mid = tok["price_usd"]
                 cl = self.candle_lows.pop(t["id"], None)
                 low = cl[0] if cl and time.time() - cl[1] < 90 else None
+                self.paths.record(t, mid, low)
                 liq = tok.get("liq_usd") or 0
                 if t.get("liq_at_entry") and liq < t["liq_at_entry"] * s["collapse_liq_pct_of_entry"] / 100:
                     strategy.update_marks(t, mid)

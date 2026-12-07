@@ -76,6 +76,8 @@ def filters(tok, cfg, size_usd=None):
 def update_marks(pos, mid):
     """Update high/low water and trail state from a fresh mid price (mutates pos). Returns True if trail just armed."""
     pos["high_water"] = max(pos.get("high_water") or pos["entry_ref"], mid)
+    if mid > pos["entry_ref"]:
+        pos["went_green"] = True
     pos["low_water"] = min(pos.get("low_water") or pos["entry_ref"], mid)
     just = False
     if not pos.get("trail_armed") and pos["high_water"] >= pos["activation_price"]:
@@ -103,6 +105,9 @@ def check_exit(pos, mid, minutes_open, cfg, low=None):
         return label + (" - gapped through, filled at market" if gapped else ""), px
     if not pos.get("trail_armed") and minutes_open >= cfg["strategy"]["time_stop_minutes"]:
         return f"time stop ({cfg['strategy']['time_stop_minutes']:.0f}m, trail never armed)", mid
+    ng = pos.get("no_green_minutes")   # exit-variant: early "no follow-through" exit
+    if ng and not pos.get("trail_armed") and not pos.get("went_green") and minutes_open >= ng:
+        return f"no follow-through (not green within {ng:.0f}m)", mid
     return None, None
 
 

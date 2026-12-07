@@ -160,6 +160,10 @@ class Tuner:
         """Absolute size multiplier for a segment = config stage multiplier x tuner multiplier."""
         return round(base * self.state["mult"].get(seg, 1.0), 4)
 
+    def exit_variant(self, stage):
+        with self.lock:
+            return (self.state.get("exit_variants") or {}).get(stage, "baseline")
+
     def entry_adjust(self, tok, base=1.0):
         """Return (tuner_multiplier, skip_reason or None, info dict).
 
@@ -311,6 +315,10 @@ class Tuner:
         lines.append("Size multipliers: " + (", ".join(f"{k} {v:g}x" for k, v in s["size_multipliers"].items()) or "none (all 1x)"))
         lines.append("Disabled segments: " + (", ".join(s["disabled_segments"]) or "none") +
                      f" (exploration {int(s['explore_pct']*100)}% at min size)")
+        from . import exits as _ex
+        ev = self.state.get("exit_variants") or {}
+        lines.append("Exit variants: " + (", ".join(f"{k.replace('_', ' ')}: {v} ({_ex.describe(v)})" for k, v in ev.items())
+                                          or "baseline for all coin types"))
         lines.append("Segments (recent closed):")
         for k, v in s["segments"].items():
             if v["n"] >= 3:
@@ -320,3 +328,91 @@ class Tuner:
             for r in s["recent_changes"][-5:]:
                 lines.append(f"  {r['at'][:16]} {r['msg']}")
         return "\n".join(lines)
+
+
+def _paired_stats(diffs):
+    n = len(diffs)
+    mean = sum(diffs) / n if n else 0.0
+    if n > 1:
+        var = sum((d - mean) ** 2 for d in diffs) / (n - 1)
+        t = mean / math.sqrt(var / n) if var > 0 else (0.0 if mean == 0 else math.copysign(99, mean))
+    else:
+        t = 0.0
+    return n, mean, t
+
+
+class ExitTuner:
+    """Chooses among the bounded exit variants per coin type, using replays of recorded price paths.
+
+    At each round end, for each coin type with >= `exit_min_n` closed trades that have a recorded path, every variant is
+    replayed on those paths. A variant replaces the current one only if it beats it by >= `exit_min_gain_pct` (mean net
+    %/trade, paired on the same trades) with paired t >= `exit_t`. Only one switch per coin type per round. Trades whose
+    path is missing (opened before path recording) are skipped. Review can also be run on demand (nightly review)."""
+
+    def __init__(self, tuner):
+        self.tuner, self.db, self.desk = tuner, tuner.db, tuner.desk
+
+    def cfg(self):
+        c = self.tuner.cfg
+        return {"exit_min_n": int(c.get("exit_min_n", 30)), "exit_min_gain_pct": float(c.get("exit_min_gain_pct", 3.0)),
+                "exit_t": float(c.get("exit_t", 1.5)), "exit_lookback_rounds": int(c.get("exit_lookback_rounds", 2))}
+
+    def _paths(self, ids):
+        out = {}
+        ids = list(ids)
+        for i in range(0, len(ids), 200):
+            chunk = ids[i:i + 200]
+            rows = self.db.query(f"SELECT trade_id, t_min, mid, low, event FROM price_path WHERE trade_id IN ({','.join('?' * len(chunk))}) ORDER BY id",
+                                 tuple(chunk))
+            for r in rows:
+                out.setdefault(r["trade_id"], []).append(r)
+        return out
+
+    def review(self, trades, apply=True, rnd=None):
+        """Replay all variants per coin type. Returns a report dict; applies clear improvements if apply=True."""
+        from . import exits
+        c = self.cfg()
+        paths = self._paths([t["id"] for t in trades])
+        report = {"round": rnd, "by_stage": {}, "changes": []}
+        for stage in sorted({t.get("stage") for t in trades if t.get("stage")}):
+            usable = [t for t in trades if t.get("stage") == stage and len(paths.get(t["id"], [])) >= 2]
+            cur = self.tuner.exit_variant(stage)
+            res = {"n_with_path": len(usable), "current": cur, "variants": {}}
+            report["by_stage"][stage] = res
+            if len(usable) < c["exit_min_n"]:
+                res["note"] = f"not enough recorded paths ({len(usable)} < {c['exit_min_n']})"
+                continue
+            per = {}
+            for name in exits.VARIANTS:
+                params = exits.variant_params(name, self.desk.cfg["strategy"])
+                per[name] = [exits.replay(t, paths[t["id"]], params)["pnl_pct"] for t in usable]
+                res["variants"][name] = {"mean_pct": round(sum(per[name]) / len(usable), 2),
+                                         "win_pct": round(100 * sum(1 for x in per[name] if x > 0) / len(usable), 1),
+                                         "desc": exits.describe(name)}
+            best, best_gain, best_t = cur, 0.0, 0.0
+            for name in exits.VARIANTS:
+                if name == cur:
+                    continue
+                _, mean, t = _paired_stats([a - b for a, b in zip(per[name], per[cur])])
+                res["variants"][name].update(gain_vs_current_pct=round(mean, 2), paired_t=round(t, 2))
+                if mean >= c["exit_min_gain_pct"] and t >= c["exit_t"] and mean > best_gain:
+                    best, best_gain, best_t = name, mean, t
+            if best != cur:
+                n = len(usable)
+                msg = (f"Tuner: {stage.replace('_', ' ')} exits {cur} -> {best} ({exits.describe(best)}) — replay on {n} trades: "
+                       f"{res['variants'][best]['mean_pct']:+.1f}%/trade vs {res['variants'][cur]['mean_pct']:+.1f}% "
+                       f"(+{best_gain:.1f} pts, paired t {best_t:.1f})")
+                rec = {"stage": stage, "from": cur, "to": best, "n": n, "gain_pct": round(best_gain, 2), "t": round(best_t, 2),
+                       "msg": msg, "applied": bool(apply)}
+                report["changes"].append(rec)
+                if apply:
+                    with self.tuner.lock:
+                        self.tuner.state.setdefault("exit_variants", {})[stage] = best
+                        self.tuner.state["version"] += 1
+                        self.tuner.state["history"] = (self.tuner.state.get("history") or [])[-199:] + [
+                            {"at": clock.iso(), "version": self.tuner.state["version"], "segment": f"exits:{stage}",
+                             "action": "exit_variant", "from": cur, "to": best, "msg": msg}]
+                        self.tuner._save()
+                    self.tuner._audit("TUNER_EXIT_CHANGE", [msg], rec)
+                    self.tuner._notify(msg)
+        return report

@@ -27,6 +27,9 @@ SCHEMA = [
         exit_reason TEXT, pnl_usd {real}, pnl_pct {real}, mfe_pct {real}, mae_pct {real},
         liq_at_entry {real}, mcap_at_entry {real}, signal TEXT, ticket TEXT)""",
     """CREATE INDEX IF NOT EXISTS ix_trades_status ON trades(status)""",
+    """CREATE TABLE IF NOT EXISTS price_path (
+        id {pk}, trade_id TEXT NOT NULL, ts TEXT NOT NULL, t_min {real}, mid {real}, low {real}, event TEXT)""",
+    """CREATE INDEX IF NOT EXISTS ix_path_trade ON price_path(trade_id, id)""",
     """CREATE TABLE IF NOT EXISTS equity (id {pk}, ts TEXT NOT NULL, equity {real}, cash {real}, exposure {real}, open_positions INTEGER, source TEXT)""",
     """CREATE INDEX IF NOT EXISTS ix_eq_ts ON equity(ts)""",
     """CREATE TABLE IF NOT EXISTS audit_log (
@@ -41,6 +44,9 @@ FEATURE_COLS = {  # per-trade learning features (added by migration on existing 
     "config_version": "TEXT",  # progress scorecard: settings hash + git sha active when the trade opened
     "tuner_version": "INTEGER", "tuner_mult": "{real}", "tuner_explore": "INTEGER",  # auto-tuner tag at entry
     "round": "INTEGER",  # trading round the trade was opened in
+    "mfe_at_min": "{real}", "mae_at_min": "{real}", "first_green_min": "{real}",  # excursion timestamps (minutes after open)
+    "exit_variant": "TEXT",  # exit-rule variant active for this trade's coin type
+    "no_green_minutes": "{real}", "went_green": "INTEGER",
 }
 
 TRADE_COLS = ["id", "mint", "symbol", "stage", "pair", "url", "status", "opened_at", "closed_at", "entry_ref", "fill_price", "qty",

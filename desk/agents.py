@@ -9,7 +9,7 @@
 """
 import datetime, re
 from dataclasses import dataclass, field
-from . import clock, strategy
+from . import clock, exits, strategy
 
 _RISK_SEAL = object()  # only RiskAgent holds this; Executor refuses tickets without it
 
@@ -319,11 +319,15 @@ class Executor(_Agent):
         px = tok["price_usd"]
         fill = px * (1 + t.slippage_pct / 100)
         s = self.cfg["strategy"]
+        tuner_ = getattr(self.desk, "tuner", None)
+        variant = tuner_.exit_variant(tok["stage"]) if tuner_ is not None else "baseline"
+        vp = exits.variant_params(variant, s)
         trade = {"id": t.trade_id, "mint": c.mint, "symbol": c.symbol, "stage": tok["stage"], "pair": tok["pair"], "url": tok["url"],
                  "status": "open", "opened_at": clock.iso(), "entry_ref": px, "fill_price": fill, "qty": t.size_usd / fill,
                  "size_usd": t.size_usd, "slippage_pct": t.slippage_pct, "fee_pct": t.fee_pct,
-                 "entry_fee": t.size_usd * t.fee_pct / 100, "stop": t.stop, "activation_price": px * (1 + s["activation_pct"] / 100),
-                 "trail_pct": s["trail_pct"], "trail_armed": False, "trail_stop": None, "high_water": px, "low_water": px,
+                 "entry_fee": t.size_usd * t.fee_pct / 100, "stop": px * (1 - vp["stop_pct"] / 100), "activation_price": px * (1 + vp["activation_pct"] / 100),
+                 "trail_pct": vp["trail_pct"],
+                 "trail_armed": False, "trail_stop": None, "high_water": px, "low_water": px,
                  "last_mark": px, "last_mark_at": clock.iso(), "last_liq": tok.get("liq_usd"),
                  "liq_at_entry": tok.get("liq_usd"), "mcap_at_entry": tok.get("mcap"),
                  "signal": {**c.signal, "analyst_checks": t.analysis.checks, "skeptic": t.skeptic.verdict, "skeptic_soft": t.skeptic.soft,
@@ -335,6 +339,7 @@ class Executor(_Agent):
                      entry_pair_age_min=tok.get("pair_age_min"), entry_buys_5m=tok.get("buys_5m"), entry_sells_5m=tok.get("sells_5m"),
                      signal_strength=(c.signal or {}).get("strength"), entry_reason=(c.signal or {}).get("text"),
                      rugcheck_status=("ok" if hc.get("available") else "unavailable"), rugcheck_flags=flags,
+                     exit_variant=variant, no_green_minutes=vp.get("no_green_minutes"),
                      profile=self.cfg.get("profile", "default"))
         ti = getattr(t, "tuner", None) or {}
         trade.update(tuner_version=ti.get("tuner_version"), tuner_mult=ti.get("tuner_mult", 1.0),
@@ -343,6 +348,9 @@ class Executor(_Agent):
         if rounds is not None:
             trade["round"] = rounds.current()
         self.book._open(trade)
+        rec = getattr(self.desk, "paths", None)
+        if rec is not None:
+            rec.record(trade, px, event="open")
         self.log(c.mint, c.symbol, "PAPER_FILL", [f"bought ${t.size_usd:.2f} @ {fill:.10g}"], {"fill": fill}, ref=t.trade_id)
         self.alerts.send("trade_open", {"trade_id": t.trade_id, "symbol": c.symbol, "mint": c.mint, "url": tok["url"],
                                         "size_usd": t.size_usd, "fill_price": fill, "stop": t.stop,
@@ -353,6 +361,10 @@ class Executor(_Agent):
         fill = raw_price * (1 - trade["slippage_pct"] / 100)
         trade["mfe_pct"], trade["mae_pct"] = strategy.excursions(trade)
         trade["hold_minutes"] = round(clock.minutes_since(trade["opened_at"]), 2)
+        rec = getattr(self.desk, "paths", None)
+        if rec is not None:
+            rec.record(trade, raw_price, event="close")
+            rec.finish(trade)
         t = self.book._close(trade, fill, reason)
         self.log(t["mint"], t["symbol"], "PAPER_CLOSE", [reason, f"P&L ${t['pnl_usd']:+.2f}"],
                  {"exit": fill, "pnl": t["pnl_usd"], "mfe_pct": t["mfe_pct"], "mae_pct": t["mae_pct"]}, ref=t["id"])
