@@ -1,0 +1,148 @@
+import time
+import pytest
+from desk import clock
+from desk.telegram import TelegramFeed, start_telegram, reason_bucket
+
+
+class FakeAPI:
+    def __init__(self, updates=None):
+        self.sent = []
+        self.updates = list(updates or [])
+        self.fail_next = 0
+
+    def call(self, method, params=None, timeout=20):
+        params = params or {}
+        if method == "sendMessage":
+            if self.fail_next:
+                self.fail_next -= 1
+                return {"ok": False, "error_code": 500, "description": "boom"}
+            self.sent.append(params)
+            return {"ok": True, "result": {"message_id": len(self.sent)}}
+        if method == "getUpdates":
+            out = [u for u in self.updates if params.get("offset") is None or u["update_id"] >= params["offset"]]
+            if params.get("offset") == -1:
+                out = out[-1:]
+            return {"ok": True, "result": out}
+        return {"ok": True, "result": {}}
+
+
+def mk(desk, api=None):
+    f = TelegramFeed(desk, "tok", "6804924517", api=api or FakeAPI(), digest_s=60)
+    desk.is_leader = True
+    return f
+
+
+def trade(desk, tid, status="open", **kw):
+    t = {"id": tid, "mint": "M" + tid, "symbol": "SYM" + tid, "stage": "graduated", "url": "https://dexscreener.com/solana/P" + tid,
+         "status": status, "opened_at": clock.iso(), "entry_ref": 0.01, "fill_price": 0.0102, "qty": 1000, "size_usd": 10.2,
+         "slippage_pct": 2, "fee_pct": 0.5, "entry_fee": 0.05, "stop": 0.0088, "activation_price": 0.013,
+         "signal": {"text": "1h +20%, vol accel 3x", "skeptic": "CLEARED"}}
+    t.update(kw)
+    desk.db.upsert_trade(t)
+    return t
+
+
+def drain(feed):
+    out = []
+    while not feed.out.empty():
+        out.append(feed.out.get()[2])
+    return out
+
+
+def test_off_without_env(desk, monkeypatch):
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
+    assert start_telegram(desk) is None
+
+
+def test_buy_and_sell_detected_once(desk):
+    f = mk(desk)
+    trade(desk, "old", "closed", closed_at=clock.iso(), pnl_usd=1, pnl_pct=10, exit_reason="trailing stop (10% off high)")
+    f._baseline()
+    assert drain(f) == []  # existing trades are not replayed
+    trade(desk, "a")
+    f._check_trades()
+    msgs = drain(f)
+    assert len(msgs) == 1 and "BUY" in msgs[0] and "SYM" + "a" in msgs[0] and "dexscreener.com/solana/Pa" in msgs[0]
+    assert "graduated" in msgs[0] and "Stop" in msgs[0] and "trail arms at" in msgs[0] and "1h +20%" in msgs[0]
+    f._check_trades()
+    assert drain(f) == []  # no duplicates
+    t = desk.db.trades("id='a'")[0]
+    t.update(status="closed", closed_at=clock.iso(clock.now() + __import__("datetime").timedelta(minutes=7)), exit_price=0.009, exit_reason="stop loss (-12%)", pnl_usd=-1.3, pnl_pct=-12.7,
+             hold_minutes=7)
+    desk.db.upsert_trade(t)
+    f._check_trades()
+    msgs = drain(f)
+    assert len(msgs) == 1 and "SELL" in msgs[0] and "stop loss" in msgs[0] and "-$1.30" in msgs[0] and "held 7m" in msgs[0]
+
+
+def test_open_and_close_between_polls_sends_both(desk):
+    f = mk(desk)
+    f._baseline()
+    trade(desk, "b", "closed", closed_at=clock.iso(), exit_reason="time stop (45m, trail never armed)", pnl_usd=0.5, pnl_pct=5)
+    f._check_trades()
+    msgs = drain(f)
+    assert len(msgs) == 2 and "BUY" in msgs[0] and "SELL" in msgs[1] and "time stop" in msgs[1]
+
+
+def test_pause_blocks_new_entries_only(desk):
+    f = mk(desk)
+    assert desk.book.lock_state() == (False, None)
+    assert "paused" in f.cmd_pause().lower()
+    locked, why = desk.book.lock_state()
+    assert locked and "Telegram" in why
+    f.cmd_resume()
+    assert desk.book.lock_state() == (False, None)
+
+
+def test_commands_only_from_owner(desk):
+    api = FakeAPI()
+    f = mk(desk, api)
+    f._handle_update({"update_id": 1, "message": {"chat": {"id": 111}, "text": "/pause"}})
+    assert drain(f) == [] and not f.paused()
+    f._handle_update({"update_id": 2, "message": {"chat": {"id": 6804924517}, "text": "/status@Tookiebird_bot"}})
+    msgs = drain(f)
+    assert len(msgs) == 1 and "Status" in msgs[0]
+    for c in ("/positions", "/trades", "/help", "/nope"):
+        f._handle_update({"update_id": 3, "message": {"chat": {"id": 6804924517}, "text": c}})
+    assert len(drain(f)) == 4
+
+
+def test_digest_and_startup_render(desk):
+    f = mk(desk)
+    d = f.digest_text()
+    assert "Balance" in d and "Scanned" in d and "Health" in d
+    assert "PAPER" in f.startup_text()
+
+
+def test_sender_survives_api_failure(desk):
+    api = FakeAPI()
+    api.fail_next = 3
+    f = mk(desk, api)
+    assert f._send_one("hi") is False
+    assert f.failed == 1
+    assert f._send_one("hi2") is True
+
+
+def test_health_alert_on_change(desk):
+    f = mk(desk)
+    desk.last_scan = clock.iso()
+    f._check_health()
+    assert drain(f) == []
+    import datetime
+    desk.last_scan = clock.iso(clock.now() - datetime.timedelta(minutes=30))
+    f._check_health()
+    msgs = drain(f)
+    assert len(msgs) == 1 and "Alert" in msgs[0]
+    f._check_health()
+    assert drain(f) == []  # not repeated
+    desk.last_scan = clock.iso()
+    f._check_health()
+    msgs = drain(f)
+    assert len(msgs) == 1 and "Recovered" in msgs[0]
+
+
+@pytest.mark.parametrize("r,exp", [("not moving (1h -8%)", "not moving"), ("volume $606/1h < $1.0k", "volume"),
+                                   ("stale price (0 trades/5m)", "stale price")])
+def test_reason_bucket(r, exp):
+    assert reason_bucket(r) == exp

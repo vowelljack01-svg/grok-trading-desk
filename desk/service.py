@@ -320,6 +320,8 @@ def main():
     desk = Desk(cfg, feed=feed)
     log.info("PAPER desk up: db=%s balance=$%.2f open=%d", desk.db.kind, desk.book.equity(), len(desk.book.open))
     desk.start_when_leader()
+    from .telegram import start_telegram  # Telegram live feed (no-op unless TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID are set)
+    start_telegram(desk)
     serve(desk, int(os.environ.get("PORT", "8080")))
 
 

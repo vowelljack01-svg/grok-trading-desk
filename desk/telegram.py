@@ -1,0 +1,599 @@
+"""Telegram live feed for the PAPER desk.
+
+Env: TELEGRAM_BOT_TOKEN (secret, never logged) and TELEGRAM_CHAT_ID (the owner's chat; the only chat we answer).
+
+What it does (only on the instance holding the Postgres leader lock, i.e. when desk.is_leader):
+- instant BUY / SELL messages (detected by polling the trades table, so no hooks inside the trading code)
+- a short digest every minute (TELEGRAM_DIGEST_SECONDS, default 60)
+- alerts when a data source / the DB / scanning goes bad, and when it recovers
+- a startup message
+- commands by long-polling getUpdates: /status /positions /trades /pause /resume /help
+  (/pause blocks NEW entries only via meta key `entries_paused`; exits keep running)
+
+Every Telegram failure is caught and logged; nothing here can raise into the trading loops.
+"""
+import collections, datetime, itertools, html, json, logging, os, queue, re, threading, time, urllib.error, urllib.parse, urllib.request
+
+from . import clock, data
+
+log = logging.getLogger("desk.telegram")
+
+PAUSE_KEY = "entries_paused"
+MIN_SEND_GAP_S = 1.05
+MAX_LEN = 4000
+
+
+# ------------------------------------------------------------------ formatting helpers
+def esc(x):
+    return html.escape(str(x if x is not None else ""), quote=False)
+
+
+def money(x, sign=False):
+    """1234.5 -> '1,234.50'; with sign=True -> '+$1,234.50' / '-$3.20' (includes the $)."""
+    if x is None:
+        return "?"
+    if sign:
+        return f"{'-' if x < 0 else '+'}${abs(x):,.2f}"
+    return f"{x:,.2f}"
+
+
+def usd(x):
+    """Always shows a leading $ (negative: -$1.00)."""
+    if x is None:
+        return "?"
+    return f"{'-' if x < 0 else ''}${abs(x):,.2f}"
+
+
+def px(x):
+    if x is None:
+        return "?"
+    x = float(x)
+    if x == 0:
+        return "0"
+    return f"{x:.6g}" if x >= 1e-4 else f"{x:.4g}"
+
+
+def pct(x, sign=True):
+    if x is None:
+        return "?"
+    return f"{x:+.1f}%" if sign else f"{x:.1f}%"
+
+
+def stage_label(stage):
+    return {"graduated": "graduated", "bonding_curve": "bonding curve"}.get(stage or "", stage or "?")
+
+
+def coin_link(symbol, url=None, mint=None):
+    u = url or (f"https://dexscreener.com/solana/{mint}" if mint else None)
+    name = esc((symbol or "?").strip() or "?")
+    return f'<a href="{html.escape(u, quote=True)}">{name}</a>' if u else name
+
+
+def dur(minutes):
+    if minutes is None:
+        return "?"
+    if minutes < 1:
+        return f"{minutes * 60:.0f}s"
+    if minutes < 90:
+        return f"{minutes:.0f}m"
+    return f"{minutes / 60:.1f}h"
+
+
+def exit_label(reason):
+    r = (reason or "").lower()
+    for key, label in (("trailing", "trailing stop"), ("time stop", "time stop"), ("liquidity", "liquidity collapsed"),
+                       ("no price", "no price data")):
+        if key in r:
+            return label
+    if "stop" in r:
+        return "stop loss"
+    return reason or "closed"
+
+
+def _loads(v, default):
+    if isinstance(v, (dict, list)):
+        return v
+    if isinstance(v, str):
+        try:
+            return json.loads(v)
+        except ValueError:
+            return default
+    return default
+
+
+def reason_bucket(reason):
+    """Group similar rejection reasons by the words before the first number:
+    'volume $606/1h < $1.0k' -> 'volume'; 'not moving (1h -8%)' -> 'not moving'; 'buy/sell ratio 0.16 out of range' -> 'buy/sell ratio ... out of range'."""
+    r = reason or ""
+    m = re.search(r"\d", r)
+    if not m:
+        return r.strip() or "?"
+    head = r[:m.start()].rstrip(" (+-$,:/")
+    tail = r[m.start():]
+    m2 = re.search(r"[a-zA-Z][a-zA-Z /'-]*$", tail)
+    rest = m2.group(0).strip() if m2 else ""
+    rest = re.sub(r"^(?:[kKmMxX]\b|%|/\d*[mhd]\b|\d*[mhd]\b)\s*", "", rest).strip()
+    out = head + (" ... " + rest if rest and rest != head else "")
+    return out.strip() or r.strip()
+
+
+# ------------------------------------------------------------------ HTTP client
+class TelegramAPI:
+    def __init__(self, token):
+        self._token = token
+
+    def call(self, method, params=None, timeout=20):
+        url = f"https://api.telegram.org/bot{self._token}/{method}"
+        body = json.dumps(params or {}).encode()
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            try:
+                return json.load(e)
+            except Exception:
+                return {"ok": False, "error_code": e.code, "description": str(e.reason)}
+        except Exception as e:  # network errors: never include the URL (it carries the token)
+            return {"ok": False, "description": f"{type(e).__name__}: {str(e).replace(self._token, '***')[:150]}"}
+
+
+# ------------------------------------------------------------------ feed
+class TelegramFeed:
+    def __init__(self, desk, token, chat_id, api=None, digest_s=None):
+        self.desk = desk
+        self.chat_id = str(chat_id)
+        self.api = api or TelegramAPI(token)
+        self.digest_s = float(digest_s or os.environ.get("TELEGRAM_DIGEST_SECONDS", 60))
+        self.out = queue.PriorityQueue()
+        self._seq = itertools.count()
+        self.started = False
+        self._threads = []
+        # trade tracking
+        self.seen_open, self.seen_closed = set(), set()
+        self._baseline_done = False
+        # health
+        self.health_bad = {}          # key -> message
+        self.last_src_errors = dict(data.STATS.get("errors", {}))
+        self.last_cycle = None
+        self.last_cycle_at = time.time()
+        self.sent = self.failed = 0
+        self.update_offset = None
+        self.install_pause_hook()
+
+    # ------------------------------------------------------------ pause (new entries only)
+    def install_pause_hook(self):
+        book = self.desk.book
+        if getattr(book, "_telegram_pause_hook", False):
+            return
+        orig = book.lock_state
+
+        def lock_state():
+            locked, why = orig()
+            if locked:
+                return locked, why
+            try:
+                p = book.db.get_meta(PAUSE_KEY)
+            except Exception:
+                p = None
+            if p:
+                return True, "paused from Telegram (/pause): no new entries, exits still run"
+            return False, None
+
+        book.lock_state = lock_state
+        book._telegram_pause_hook = True
+
+    def paused(self):
+        try:
+            return bool(self.desk.db.get_meta(PAUSE_KEY))
+        except Exception:
+            return False
+
+    # ------------------------------------------------------------ lifecycle
+    def start(self):
+        if self.started:
+            return
+        self.started = True
+        for target, name in ((self._sender_loop, "tg-sender"), (self._watch_loop, "tg-watch"), (self._poll_loop, "tg-commands")):
+            t = threading.Thread(target=self._guard(target, name), name=name, daemon=True)
+            t.start()
+            self._threads.append(t)
+        log.info("telegram feed armed (waits for the leader lock before sending)")
+
+    def _guard(self, fn, name):
+        def run():
+            while not self.desk.stop_event.is_set():
+                try:
+                    fn()
+                    return
+                except Exception:
+                    log.exception("telegram %s crashed; restarting in 10s", name)
+                    self.desk.stop_event.wait(10)
+        return run
+
+    def _active(self):
+        return bool(self.desk.is_leader) and not self.desk.stop_event.is_set()
+
+    def send(self, text, priority=False):
+        self.out.put((0 if priority else 1, next(self._seq), text))
+
+    # ------------------------------------------------------------ sender (rate limited ~1 msg/s)
+    def _sender_loop(self):
+        last = 0.0
+        while not self.desk.stop_event.is_set():
+            try:
+                _, _, text = self.out.get(timeout=1)
+            except queue.Empty:
+                continue
+            wait = MIN_SEND_GAP_S - (time.monotonic() - last)
+            if wait > 0:
+                time.sleep(wait)
+            for chunk in self._chunks(text):
+                self._send_one(chunk)
+                last = time.monotonic()
+
+    @staticmethod
+    def _chunks(text):
+        if len(text) <= MAX_LEN:
+            return [text]
+        out, cur = [], ""
+        for line in text.split("\n"):
+            if len(cur) + len(line) + 1 > MAX_LEN:
+                out.append(cur)
+                cur = ""
+            cur += line + "\n"
+        if cur.strip():
+            out.append(cur)
+        return out
+
+    def _send_one(self, text):
+        for attempt in range(3):
+            r = self.api.call("sendMessage", {"chat_id": self.chat_id, "text": text, "parse_mode": "HTML",
+                                              "link_preview_options": {"is_disabled": True}}, timeout=15)
+            if r.get("ok"):
+                self.sent += 1
+                return True
+            retry = (r.get("parameters") or {}).get("retry_after")
+            log.warning("telegram sendMessage failed (%s): %s", r.get("error_code"), str(r.get("description"))[:150])
+            if retry:
+                time.sleep(min(float(retry), 30))
+            elif r.get("error_code") == 400:
+                break
+            else:
+                time.sleep(2)
+        self.failed += 1
+        return False
+
+    # ------------------------------------------------------------ watcher: startup, trades, digest, health
+    def _watch_loop(self):
+        while not self.desk.stop_event.is_set() and not self.desk.is_leader:
+            self.desk.stop_event.wait(2)
+        if self.desk.stop_event.is_set():
+            return
+        self._baseline()
+        self.send(self.startup_text(), priority=True)
+        next_digest = time.time() + self.digest_s
+        last_health = 0.0
+        while not self.desk.stop_event.is_set():
+            if not self.desk.is_leader:
+                self.desk.stop_event.wait(2)
+                continue
+            try:
+                self._check_trades()
+            except Exception:
+                log.exception("telegram trade check failed")
+            if time.time() - last_health >= 20:
+                last_health = time.time()
+                try:
+                    self._check_health()
+                except Exception:
+                    log.exception("telegram health check failed")
+            if time.time() >= next_digest:
+                next_digest = time.time() + self.digest_s
+                try:
+                    self.send(self.digest_text())
+                except Exception:
+                    log.exception("telegram digest failed")
+            self.desk.stop_event.wait(2)
+
+    def _all_trades(self):
+        return self.desk.db.trades("1=1", order="opened_at DESC", limit=500)
+
+    def _baseline(self):
+        for t in self._all_trades():
+            self.seen_open.add(t["id"])
+            if t["status"] == "closed":
+                self.seen_closed.add(t["id"])
+        self._baseline_done = True
+
+    def _check_trades(self):
+        rows = sorted(self._all_trades(), key=lambda t: t["opened_at"] or "")
+        for t in rows:
+            if t["id"] not in self.seen_open:
+                self.seen_open.add(t["id"])
+                self.send(self.buy_text(t), priority=True)
+        for t in sorted(rows, key=lambda t: t.get("closed_at") or ""):
+            if t["status"] == "closed" and t["id"] not in self.seen_closed:
+                self.seen_closed.add(t["id"])
+                self.send(self.sell_text(t), priority=True)
+
+    # ------------------------------------------------------------ messages
+    def _local(self, fmt="%I:%M %p"):
+        return clock.local_str(clock.iso(), self.desk.cfg, fmt).lstrip("0")
+
+    def _equity_line(self):
+        s = self.desk.summary()
+        return s, (f"Balance <b>{usd(s['balance'])}</b> · today <b>{money(s['today_pnl'], True)}</b> "
+                   f"({pct(s['today_pnl_pct'])}) · total {money(s['total_pnl'], True)}")
+
+    def startup_text(self):
+        s = self.desk.summary()
+        restart = self.desk.cycle_no > 0
+        lines = [f"{'🔄 Desk restarted' if restart else '✅ Desk started'} · <b>PAPER</b> · {self._local('%b %d %I:%M %p')}",
+                 f"Balance <b>{usd(s['balance'])}</b> · open positions {len(s['open'])} · closed trades {s['closed_trades']}",
+                 f"Profile: {esc(s.get('profile') or self.desk.cfg.get('profile', 'default'))}"
+                 + (" · <b>entries PAUSED</b> (/resume)" if self.paused() else ""),
+                 "You'll get every buy/sell instantly, a digest every minute, and alerts if something breaks. /help for commands."]
+        return "\n".join(lines)
+
+    def buy_text(self, t):
+        sig = _loads(t.get("signal"), {}) or {}
+        why = t.get("entry_reason") or sig.get("text") or ""
+        entry = t.get("fill_price") or t.get("entry_ref")
+        stop, arm = t.get("stop"), t.get("activation_price")
+        st = self.desk.cfg["strategy"]
+        stop_pct, arm_pct = -abs(st["stop_pct"]), abs(st["activation_pct"])  # configured rules
+        lines = [f"🟢 <b>BUY</b> {coin_link(t.get('symbol'), t.get('url'), t.get('mint'))} · {stage_label(t.get('stage'))}",
+                 f"Size {usd(t.get('size_usd'))} · entry {px(entry)}",
+                 f"Stop {px(stop)} ({pct(stop_pct, False)}) · trail arms at {px(arm)} ({pct(arm_pct)})"]
+        passed = []
+        if why:
+            passed.append(esc(why))
+        sk = sig.get("skeptic")
+        if sk:
+            soft = sig.get("skeptic_soft") or []
+            passed.append(f"RugCheck {esc(sk.lower())}" + (f" ({esc('; '.join(map(str, soft))[:160])})" if soft else ""))
+        rc = t.get("rugcheck_status")
+        if rc == "unavailable" and not sk:
+            passed.append("RugCheck unavailable")
+        if passed:
+            lines.append("Why: " + " · ".join(passed))
+        return "\n".join(lines)
+
+    def sell_text(self, t):
+        hold = None
+        if t.get("opened_at") and t.get("closed_at"):
+            try:
+                hold = (clock.parse(t["closed_at"]) - clock.parse(t["opened_at"])).total_seconds() / 60
+            except Exception:
+                hold = None
+        if hold is None:
+            hold = t.get("hold_minutes")
+        pnl = t.get("pnl_usd") or 0
+        icon = "✅" if pnl > 0 else "🔻"
+        try:
+            eq = self.desk.book.equity()
+        except Exception:
+            eq = None
+        lines = [f"{icon} <b>SELL</b> {coin_link(t.get('symbol'), t.get('url'), t.get('mint'))} · {stage_label(t.get('stage'))}"
+                 f" · {esc(exit_label(t.get('exit_reason')))}",
+                 f"P&amp;L <b>{money(pnl, True)}</b> ({pct(t.get('pnl_pct'))}) · held {dur(hold)}",
+                 f"Entry {px(t.get('fill_price'))} → exit {px(t.get('exit_price'))}",
+                 f"Balance <b>{usd(eq)}</b>"]
+        return "\n".join(lines)
+
+    def _open_lines(self, s, limit=10):
+        out = []
+        for p in s["open"][:limit]:
+            tail = " · trail ON" if p.get("trail_armed") else ""
+            out.append(f"• {coin_link(p['symbol'], p.get('url'))} {usd(p['size_usd'])} · <b>{pct(p['pnl_pct'])}</b> "
+                       f"({money(p['pnl_usd'], True)}) · {dur(p.get('minutes_open'))}{tail}")
+        if len(s["open"]) > limit:
+            out.append(f"… +{len(s['open']) - limit} more")
+        return out
+
+    def _scan_window(self, seconds):
+        since = clock.iso(clock.now() - datetime.timedelta(seconds=seconds))
+        rows = self.desk.db.query("SELECT ts, cycle, mint, symbol, stage, url, verdict, reasons, chg_1h, signal_strength "
+                                  "FROM snapshots WHERE ts >= ? ORDER BY id", (since,))
+        latest = {}
+        for r in rows:
+            latest[r["mint"]] = r  # keep newest per coin
+        cycles = {r["cycle"] for r in rows}
+        sigs = self.desk.db.query("SELECT agent, verdict, symbol, reasons FROM signals WHERE ts >= ?", (since,))
+        return list(latest.values()), len(cycles), sigs
+
+    def digest_text(self):
+        s = self.desk.summary()
+        _, eq_line = self._equity_line()
+        snaps, n_cycles, sigs = self._scan_window(self.digest_s + 5)
+        lines = [f"⏱ <b>{self._local()}</b> · PAPER" + (" · ⏸ entries paused" if self.paused() else ""), eq_line]
+        if s["open"]:
+            lines.append(f"<b>Open ({len(s['open'])})</b>")
+            lines += self._open_lines(s, 8)
+        else:
+            lines.append("Open: none")
+        grad = sum(1 for r in snaps if r["stage"] == "graduated")
+        lines.append(f"Scanned: <b>{len(snaps)}</b> coins ({grad} grad / {len(snaps) - grad} curve) in {n_cycles} scan(s)")
+        cands = [r for r in snaps if r["verdict"] == "candidate"]
+        if cands:
+            cands.sort(key=lambda r: -(r.get("signal_strength") or 0))
+            lines.append("Top candidates: " + ", ".join(
+                f"{coin_link(r['symbol'], r.get('url'))} ({pct(r.get('chg_1h'))} 1h)" for r in cands[:5]))
+        # pipeline outcomes in the window
+        pipe = collections.Counter(f"{g['agent'].lower()} {g['verdict'].lower()}" for g in sigs
+                                   if g["verdict"] in ("NOISE", "REJECTED", "NOT_FILLED", "CHALLENGED"))
+        if pipe:
+            lines.append("Desk checks: " + ", ".join(f"{k} {v}" for k, v in pipe.most_common(4)))
+        rej = collections.Counter()
+        for r in snaps:
+            if r["verdict"] in ("skip", "waiting", "watch only", "cooldown"):
+                first = (r["reasons"] or "").split("; ")[0]
+                rej[reason_bucket(first)] += 1
+        if rej:
+            lines.append("Skipped mainly: " + ", ".join(f"{esc(k)} ({v})" for k, v in rej.most_common(4)))
+        lines.append("Health: " + self.health_line(s))
+        return "\n".join(lines)
+
+    def health_line(self, s=None):
+        s = s or self.desk.summary()
+        parts = []
+        ls = s["scan"].get("last_scan")
+        parts.append(f"last scan {dur(clock.minutes_since(ls))} ago" if ls else "no scan yet")
+        if self.health_bad:
+            parts.append("⚠️ " + "; ".join(esc(v) for v in self.health_bad.values()))
+        else:
+            parts.append("ok")
+        pp = s["scan"].get("pumpportal")
+        if pp is not None:
+            parts.append("pumpportal " + ("live" if pp.get("connected") else "down"))
+        return " · ".join(parts)
+
+    # ------------------------------------------------------------ health alerts
+    def _check_health(self):
+        d = self.desk
+        bad = {}
+        # DB
+        try:
+            d.db.one("SELECT 1 AS ok")
+        except Exception as e:
+            bad["db"] = f"database error: {type(e).__name__}"
+        # scan freshness
+        ls = d.last_scan or (d.db.get_meta("last_scan") if "db" not in bad else None)
+        limit_min = max(3.0, d.cfg["timing"]["scan_interval_s"] * 3 / 60)
+        if ls and clock.minutes_since(ls) > limit_min:
+            bad["scan"] = f"no scan for {dur(clock.minutes_since(ls))}"
+        elif not ls and time.time() - self.last_cycle_at > limit_min * 60:
+            bad["scan"] = "no scan since start"
+        # per-source API errors since last check
+        errs = dict(data.STATS.get("errors", {}))
+        for host, n in errs.items():
+            delta = n - self.last_src_errors.get(host, 0)
+            if delta >= 3:
+                ok_at = data.STATS.get("last_ok", {}).get(host)
+                if not ok_at or time.time() - ok_at > 120:
+                    bad[f"src:{host}"] = f"{host} failing ({delta} errors)"
+        self.last_src_errors = errs
+        for e in (d.scan_errors or [])[:3]:
+            host = e.split(":")[0][:40]
+            bad.setdefault(f"scanerr:{host}", f"scan error: {e[:100]}")
+        # pumpportal
+        if d.feed is not None:
+            try:
+                pp = d.feed.status()
+                if not pp.get("connected") and (pp.get("last_msg_age_s") or 999) > 180:
+                    bad["pumpportal"] = "pump.fun live feed disconnected"
+            except Exception:
+                pass
+        new = {k: v for k, v in bad.items() if k not in self.health_bad}
+        recovered = {k: v for k, v in self.health_bad.items() if k not in bad}
+        self.health_bad = bad
+        for v in new.values():
+            self.send(f"⚠️ <b>Alert</b>: {esc(v)}", priority=True)
+        for v in recovered.values():
+            self.send(f"✅ <b>Recovered</b>: {esc(v)}", priority=True)
+
+    # ------------------------------------------------------------ commands
+    def _poll_loop(self):
+        # drop any backlog so old commands aren't replayed after a restart
+        r = self.api.call("getUpdates", {"timeout": 0, "offset": -1, "allowed_updates": ["message"]}, timeout=15)
+        if r.get("ok") and r.get("result"):
+            self.update_offset = r["result"][-1]["update_id"] + 1
+        while not self.desk.stop_event.is_set():
+            if not self.desk.is_leader:
+                self.desk.stop_event.wait(3)
+                continue
+            params = {"timeout": 20, "allowed_updates": ["message"]}
+            if self.update_offset is not None:
+                params["offset"] = self.update_offset
+            r = self.api.call("getUpdates", params, timeout=35)
+            if not r.get("ok"):
+                desc = str(r.get("description"))[:150]
+                if r.get("error_code") == 409:
+                    log.warning("telegram getUpdates conflict (webhook set or another poller): %s", desc)
+                    time.sleep(30)
+                else:
+                    log.warning("telegram getUpdates failed: %s", desc)
+                    time.sleep(5)
+                continue
+            for u in r.get("result", []):
+                self.update_offset = u["update_id"] + 1
+                try:
+                    self._handle_update(u)
+                except Exception:
+                    log.exception("telegram command failed")
+
+    def _handle_update(self, u):
+        msg = u.get("message") or {}
+        chat = str((msg.get("chat") or {}).get("id", ""))
+        text = (msg.get("text") or "").strip()
+        if chat != self.chat_id or not text.startswith("/"):
+            return
+        cmd = text.split()[0].split("@")[0].lower()
+        handler = {"/status": self.cmd_status, "/positions": self.cmd_positions, "/trades": self.cmd_trades,
+                   "/pause": self.cmd_pause, "/resume": self.cmd_resume, "/help": self.cmd_help,
+                   "/start": self.cmd_help}.get(cmd)
+        reply = handler() if handler else f"Unknown command {esc(cmd)}. /help"
+        self.send(reply, priority=True)
+
+    def cmd_help(self):
+        return ("<b>Commands</b>\n/status – balance, today's P&amp;L, health\n/positions – open positions with live P&amp;L\n"
+                "/trades – last 10 closed trades\n/pause – stop NEW entries (exits keep running)\n/resume – allow new entries\n"
+                "/help – this list")
+
+    def cmd_status(self):
+        s = self.desk.summary()
+        _, eq = self._equity_line()
+        wr = f"{s['win_rate']}%" if s.get("win_rate") is not None else "n/a"
+        lines = [f"📊 <b>Status</b> · PAPER · {self._local()}", eq,
+                 f"Cash {usd(s['cash'])} · exposure {usd(s['exposure'])} · open {len(s['open'])}",
+                 f"Trades today {s['trades_today']} · closed total {s['closed_trades']} · win rate {wr}",
+                 f"Entries: {'⏸ PAUSED (/resume)' if self.paused() else '▶️ active'} · profile {esc(s.get('profile') or 'default')}",
+                 "Health: " + self.health_line(s)]
+        return "\n".join(lines)
+
+    def cmd_positions(self):
+        s = self.desk.summary()
+        if not s["open"]:
+            return "No open positions."
+        return "\n".join([f"<b>Open positions ({len(s['open'])})</b>"] + self._open_lines(s, 20))
+
+    def cmd_trades(self):
+        rows = self.desk.db.trades("status='closed'", order="closed_at DESC", limit=10)
+        if not rows:
+            return "No closed trades yet."
+        lines = ["<b>Last closed trades</b>"]
+        total = 0.0
+        for t in rows:
+            total += t.get("pnl_usd") or 0
+            lines.append(f"• {coin_link(t['symbol'], t.get('url'), t.get('mint'))} <b>{money(t.get('pnl_usd') or 0, True)}</b> "
+                         f"({pct(t.get('pnl_pct'))}) · {esc(exit_label(t.get('exit_reason')))} · "
+                         f"{clock.local_str(t['closed_at'], self.desk.cfg, '%b %d %I:%M %p')}")
+        lines.append(f"Sum of these: {money(total, True)}")
+        return "\n".join(lines)
+
+    def cmd_pause(self):
+        self.desk.db.set_meta(PAUSE_KEY, True)
+        self.desk.audit.append("LOGGER", "ENTRIES_PAUSED", None, {"by": "telegram"})
+        return "⏸ New entries paused. Open positions still run their stops/trailing exits. /resume to continue."
+
+    def cmd_resume(self):
+        self.desk.db.set_meta(PAUSE_KEY, False)
+        self.desk.audit.append("LOGGER", "ENTRIES_RESUMED", None, {"by": "telegram"})
+        return "▶️ New entries resumed."
+
+
+def start_telegram(desk):
+    """Attach the Telegram feed if configured. Never raises."""
+    try:
+        token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+        chat = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+        if not token or not chat:
+            log.info("telegram feed off (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set)")
+            return None
+        feed = TelegramFeed(desk, token, chat)
+        feed.start()
+        return feed
+    except Exception:
+        log.exception("telegram feed failed to start (trading continues)")
+        return None
