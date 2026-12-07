@@ -61,7 +61,7 @@ def test_build_progress_groups_and_summary(desk):
     assert s["progress"]["closed_trades"] == 12
     txt = scorecard_text(p)
     assert "Progress scorecard" in txt and "not enough trades yet" in txt and "By settings version" in txt
-    assert digest_line(p).startswith("📊 Last 12: win")
+    assert digest_line(p).startswith("📊 Round R1: 12/100")
 
 
 def test_daily_scorecard_once_per_day(desk, monkeypatch):
@@ -81,3 +81,32 @@ def test_daily_scorecard_once_per_day(desk, monkeypatch):
     while not f.out.empty():
         msgs.append(f.out.get()[2])
     assert len(msgs) == 1 and "Daily scorecard" in msgs[0]
+
+
+def test_rounds_inferred_and_tagged(desk):
+    from desk.progress import build_rounds, digest_line, scorecard_text
+    mk = lambda i, pnl, r=None: {"id": str(i), "pnl_usd": pnl, "pnl_pct": pnl * 10, "round": r}
+    R = build_rounds([mk(i, 1 if i % 2 else -2) for i in range(240)])
+    assert R["source"] == "inferred"
+    assert [x["progress"] for x in R["rounds"]] == ["100/100", "100/100", "40/100"]
+    assert R["current"]["label"] == "R3" and not R["current"]["finished"]
+    assert R["round_trend"]["verdict"] in ("improving", "flat", "worse")
+    tagged = [mk(i, -1) for i in range(12)] + [mk(i, -1, 1) for i in range(100)] + [mk(i, 1, 2) for i in range(100)] \
+        + [mk(i, 0.5, 3) for i in range(4)]
+    R = build_rounds(tagged)
+    assert R["source"] == "tagged"
+    assert [x["label"] for x in R["rounds"]] == ["pre-1", "R1", "R2", "R3"]
+    assert R["current"]["label"] == "R3" and R["current"]["progress"] == "4/100"
+    rt = R["round_trend"]
+    assert rt["verdict"] == "improving" and rt["latest_round"] == "R2"
+    R = build_rounds(tagged[:12 + 20])  # pre-1 (12) + R1 in progress (20) -> no finished round
+    assert R["round_trend"]["verdict"] == "not enough rounds yet"
+
+
+def test_progress_payload_has_rounds(desk):
+    for i in range(35):
+        closed(desk, i, 0.5 if i % 2 else -1)
+    p = build_progress(desk)
+    assert p["rounds"]["rounds"] and p["rounds"]["current"]["progress"] == "35/100"
+    txt = scorecard_text(p)
+    assert "Current round R1" in txt and "Rounds (100 closed trades each" in txt

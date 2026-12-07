@@ -55,7 +55,7 @@ class DB:
             import psycopg
             self.kind, self.url = "postgres", url
             self._pg = psycopg
-            self.conn = psycopg.connect(url, autocommit=True)
+            self.conn = psycopg.connect(url, autocommit=True, prepare_threshold=None)
             pk, real = "BIGSERIAL PRIMARY KEY", "DOUBLE PRECISION"
         else:
             self.kind = "sqlite"
@@ -87,7 +87,7 @@ class DB:
                 self.conn.close()
             except Exception:
                 pass
-            self.conn = self._pg.connect(self.url, autocommit=True)
+            self.conn = self._pg.connect(self.url, autocommit=True, prepare_threshold=None)
 
     def execute(self, q, args=()):
         with self.lock:
@@ -185,7 +185,7 @@ class DB:
         if lc is not None and not lc.closed:
             return True
         try:
-            conn = self._pg.connect(self.url, autocommit=True)
+            conn = self._pg.connect(self.url, autocommit=True, prepare_threshold=None)
             ok = conn.execute("SELECT pg_try_advisory_lock(%s)", (LEADER_LOCK_KEY,)).fetchone()[0]
             if ok:
                 self._leader_conn = conn
