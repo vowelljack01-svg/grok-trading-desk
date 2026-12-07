@@ -49,6 +49,10 @@ FEATURE_COLS = {  # per-trade learning features (added by migration on existing 
     "no_green_minutes": "{real}", "went_green": "INTEGER",
     "strategy": "TEXT",  # trading strategy: pump (default, pump.fun momentum) | revival
     "time_stop_minutes": "{real}",  # per-trade time stop (revival uses its own)
+    # entry brain: playbook + decision + why, per-trade exit plan, partial take-profit
+    "playbook": "TEXT", "decision": "TEXT", "entry_score": "{real}", "decision_reasons": "TEXT", "entry_dist_high": "{real}",
+    "brain_version": "INTEGER", "confirmed": "INTEGER", "partial_tp_pct": "{real}", "partial_frac": "{real}",
+    "partial_taken": "INTEGER", "realized_usd": "{real}", "sell_spike_ratio": "{real}",
 }
 
 TRADE_COLS = ["id", "mint", "symbol", "stage", "pair", "url", "status", "opened_at", "closed_at", "entry_ref", "fill_price", "qty",
@@ -79,6 +83,11 @@ class DB:
         self._migrate(real)
 
     def _migrate(self, real):
+        # price_path: buy/sell ratio per tick (lets replay test sell-pressure exits)
+        if self.kind == "postgres":
+            self.execute(f"ALTER TABLE price_path ADD COLUMN IF NOT EXISTS bs {real}")
+        elif "bs" not in {r["name"] for r in self.query("PRAGMA table_info(price_path)")}:
+            self.execute(f"ALTER TABLE price_path ADD COLUMN bs {real}")
         for col, typ in FEATURE_COLS.items():
             t = typ.format(real=real)
             if self.kind == "postgres":
@@ -149,6 +158,11 @@ class DB:
             if row[c] is not None and not isinstance(row[c], str):
                 row[c] = json.dumps(row[c], default=str)
         row["trail_armed"] = int(bool(row["trail_armed"]))
+        for bcol in ("confirmed", "partial_taken"):
+            if row.get(bcol) is not None:
+                row[bcol] = int(bool(row[bcol]))
+        if isinstance(row.get("decision_reasons"), (list, dict)):
+            row["decision_reasons"] = json.dumps(row["decision_reasons"], default=str)
         if row.get("went_green") is not None:
             row["went_green"] = int(bool(row["went_green"]))
         if row.get("tuner_explore") is not None:
@@ -166,7 +180,7 @@ class DB:
         out = self.query(q, args)
         for t in out:
             t["trail_armed"] = bool(t.get("trail_armed"))
-            for c in ("signal", "ticket", "rugcheck_flags"):
+            for c in ("signal", "ticket", "rugcheck_flags", "decision_reasons"):
                 if isinstance(t.get(c), str):
                     try:
                         t[c] = json.loads(t[c])

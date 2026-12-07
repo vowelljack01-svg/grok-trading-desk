@@ -167,5 +167,27 @@
       "max_open": 3
     },
     "cooldown_minutes": 180
+  },
+  "brain": {
+    "enabled": true,
+    "explore_pct": 0.15,
+    "q_full": 0.65,
+    "q_small": 0.25,
+    "skip_ev_pct": -35.0,
+    "pullback_pct": 12.0,
+    "bounce_pct": 3.0,
+    "confirm_up_pct": 3.0,
+    "wait_minutes": 15,
+    "ridge_lambda": 40.0,
+    "_note": "v1 multi-factor entry brain + setup playbooks (2026-12-07): chase-zone curve entries (5m +30..120%) wait for pullback/confirmation; playbooks add 3-5m no-follow-through exit + 25% partial take-profit"
+  },
+  "learner": {
+    "enabled": true,
+    "every_n": 30,
+    "revert_gap_pct": 3.0,
+    "exit_min_n": 30,
+    "exit_train_gain": 3.0,
+    "exit_holdout_gain": 1.5,
+    "holdout_frac": 0.3
   }
 }

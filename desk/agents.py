@@ -118,7 +118,7 @@ class Analyst(_Agent):
         drift = abs(tok["price_usd"] - c.token["price_usd"]) / c.token["price_usd"] * 100
         s = self.cfg["strategy"]
         stage_cfg = self.cfg["filters"][tok["stage"]]
-        checks = {"signal_still_present": sig is not None,
+        checks = {"signal_still_present": sig is not None or (c.signal or {}).get("source") == "waitlist",
                   "price_drift_ok": drift <= s["max_entry_drift_pct"],
                   "stage_tradeable": tok["stage"] in s["trade_stages"],
                   "still_trading": tok["buys_5m"] + tok["sells_5m"] >= stage_cfg["min_txns_5m"]}
@@ -133,7 +133,7 @@ class Analyst(_Agent):
         px = tok["price_usd"]
         a = Analysis(c, "SUPPORTED" if all(checks.values()) else "NOISE", tok,
                      stop=px * (1 - s["stop_pct"] / 100), activation_price=px * (1 + s["activation_pct"] / 100),
-                     checks=checks, reasons=reasons or [sig["text"]])
+                     checks=checks, reasons=reasons or [(sig or c.signal)["text"]])
         self.log(c.mint, c.symbol, a.verdict, a.reasons, {"checks": checks, "price": px, "stop": a.stop, "activation": a.activation_price})
         return a
 
@@ -277,12 +277,34 @@ class Risk(_Agent):
         fails = strategy.filters(tok, self.cfg, size_usd=size)
         if fails:
             return reject(fails)
+        brain = getattr(self.desk, "brain", None)
+        decision = None
+        if brain is not None:
+            decision = brain.decide(tok, c.signal, flags=len(sk.soft or []))
+        if decision:
+            # multi-factor entry brain: enter / enter small / wait for pullback or confirmation / skip / explore
+            tuner_info = {**tuner_info, "brain": decision}
+            if decision["size_mult"] <= 0:
+                self.log(c.mint, c.symbol, "WAITING" if decision["action"].startswith("wait") else "REJECTED",
+                         [f"brain: {decision['action']} ({decision['playbook']}, score {decision['ev']:+.1f})"] + decision["reasons"],
+                         {"brain": {k: decision[k] for k in ("action", "playbook", "ev", "reasons", "version")}})
+                return None
+            others = min([v for k, v in caps.items() if k != "per_trade_target"] or [size])
+            size = round(min(size * decision["size_mult"], others), 2)
+            if size < r["min_trade_usd"]:
+                if others < r["min_trade_usd"]:
+                    return reject([f"size ${size:.2f} below minimum"])
+                size = r["min_trade_usd"]    # brain shrink never drops below the minimum trade size
         tid = f"{re.sub('[^A-Za-z0-9]', '', c.symbol)[:8] or 'X'}-{c.mint[:4]}-{clock.now():%Y%m%d%H%M%S}"
         t = Ticket(tid, a, sk, tok, size, stop, {k: round(v, 2) for k, v in caps.items()}, binding,
                    round(size * loss_frac, 2), st["slippage_pct"], st["fee_pct"],
                    clock.iso(clock.now() + datetime.timedelta(seconds=60)), seal=_RISK_SEAL, tuner=tuner_info)
-        self.log(c.mint, c.symbol, "APPROVED", [f"${size:.2f} ({binding} binding), risk ${t.risk_at_stop_usd:.2f}"],
-                 {"caps": t.caps, "stop": stop}, ref=tid)
+        why = []
+        if decision:
+            why = [f"brain: {decision['action']} as {decision['playbook']} (score {decision['ev']:+.1f})"] + decision["reasons"]
+        self.log(c.mint, c.symbol, "APPROVED", [f"${size:.2f} ({binding} binding), risk ${t.risk_at_stop_usd:.2f}"] + why,
+                 {"caps": t.caps, "stop": stop, "brain": {k: decision[k] for k in ("action", "playbook", "ev", "version")} if decision else None},
+                 ref=tid)
         return t
 
     @staticmethod
@@ -326,6 +348,11 @@ class Executor(_Agent):
         tuner_ = getattr(self.desk, "tuner", None)
         variant = tuner_.exit_variant(tok["stage"]) if tuner_ is not None else "baseline"
         vp = exits.variant_params(variant, s)
+        dec = (getattr(t, "tuner", None) or {}).get("brain")
+        if dec:   # the playbook's exit plan replaces the stage-level exit variant
+            vp = {**vp, **{k: dec["plan"].get(k) for k in ("stop_pct", "activation_pct", "trail_pct", "time_stop_minutes",
+                                                           "no_green_minutes")}}
+            variant = f"playbook:{dec['playbook']}"
         trade = {"id": t.trade_id, "mint": c.mint, "symbol": c.symbol, "stage": tok["stage"], "pair": tok["pair"], "url": tok["url"],
                  "status": "open", "opened_at": clock.iso(), "entry_ref": px, "fill_price": fill, "qty": t.size_usd / fill,
                  "size_usd": t.size_usd, "slippage_pct": t.slippage_pct, "fee_pct": t.fee_pct,
@@ -345,6 +372,12 @@ class Executor(_Agent):
                      rugcheck_status=("ok" if hc.get("available") else "unavailable"), rugcheck_flags=flags,
                      exit_variant=variant, no_green_minutes=vp.get("no_green_minutes"),
                      profile=self.cfg.get("profile", "default"))
+        if dec:
+            trade.update(playbook=dec["playbook"], decision=dec["action"], entry_score=dec["ev"],
+                         decision_reasons=dec["reasons"], entry_dist_high=dec.get("dist_high"), brain_version=dec["version"],
+                         confirmed=bool(dec.get("confirmed")), time_stop_minutes=vp.get("time_stop_minutes"),
+                         partial_tp_pct=dec["plan"].get("partial_tp_pct"), partial_frac=dec["plan"].get("partial_frac"),
+                         partial_taken=False, realized_usd=0.0, sell_spike_ratio=dec["plan"].get("sell_spike_ratio"))
         ti = getattr(t, "tuner", None) or {}
         trade.update(tuner_version=ti.get("tuner_version"), tuner_mult=ti.get("tuner_mult", 1.0),
                      tuner_explore=1 if ti.get("tuner_explore") else 0)
@@ -360,6 +393,17 @@ class Executor(_Agent):
                                         "size_usd": t.size_usd, "fill_price": fill, "stop": t.stop,
                                         "trail_arms_at": trade["activation_price"], "equity": round(self.book.equity(), 2)})
         return trade
+
+    def partial(self, trade, raw_price, frac, reason):
+        """Sell a fraction of an open paper position (partial take-profit); the rest keeps its exits."""
+        fill = raw_price * (1 - trade["slippage_pct"] / 100)
+        got = self.book._partial(trade, fill, frac)
+        self.log(trade["mint"], trade["symbol"], "PAPER_PARTIAL", [reason, f"sold {frac:.0%} for ${got:+.2f} net"],
+                 {"fill": fill, "frac": frac}, ref=trade["id"])
+        rec = getattr(self.desk, "paths", None)
+        if rec is not None:
+            rec.record(trade, raw_price, event="partial")
+        return got
 
     def close(self, trade, raw_price, reason):
         fill = raw_price * (1 - trade["slippage_pct"] / 100)

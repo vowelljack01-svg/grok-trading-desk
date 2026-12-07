@@ -1,7 +1,7 @@
 """Long-running desk: scan loop (~45s), mark loop (~4s), equity snapshots, and the dashboard server."""
 import collections, datetime, logging, os, sys, threading, time
 from . import clock, config, data, strategy
-from .agents import Analyst, Executor, Risk, Scout, Skeptic
+from .agents import Analyst, Candidate, Executor, Risk, Scout, Skeptic
 from .alerts import Alerts
 from .book import Book
 from .db import DB
@@ -41,6 +41,10 @@ class Desk:
         self.tuner_notify = None
         from .paths import PathRecorder
         self.paths = PathRecorder(self.db, self.cfg)
+        from .brain import Brain
+        self.brain = Brain(self, self.cfg)
+        from .learner import Learner
+        self.learner = Learner(self, self.cfg)
         self.audit.append("LOGGER", "SERVICE_START", None, {"paper": True, "db": self.db.kind,
                                                              "open_positions": len(self.book.open), "cash": self.book.cash})
 
@@ -71,6 +75,24 @@ class Desk:
             cands, rows = self.scout.scan(list(toks.values()), set(t["mint"] for t in self.book.open.values()), self.recent_mints())
         self._store_snapshots(rows)
         self.watch = self._rank_watch(rows)
+        # entry brain waitlist: setups parked for a pullback/confirmation are re-checked on fresh prices every scan
+        cands = [c for c in cands if not self.brain.waiting(c.mint)]
+        held = set(t["mint"] for t in self.book.open.values())
+        wtoks = dict(toks)
+        need = [m for m in list(self.brain.waitlist) if m not in wtoks]
+        if need:
+            try:
+                wtoks.update(self.md.lookup(need[:30]))
+            except Exception as e:
+                log.warning("waitlist lookup failed: %s", e)
+        for tok, w in self.brain.check_waitlist(wtoks):
+            if tok["mint"] in held:
+                continue
+            sig = {"strength": 0.0, "source": "waitlist", "wait_kind": w["kind"], "playbook": w["playbook"],
+                   "text": f"{w['kind'].replace('_', ' ')} fired: price {tok['price_usd']:.4g} (waited from {w['ref']:.4g}, "
+                           f"high {w['high']:.4g}, low {w['low']:.4g})"}
+            self.scout.log(tok["mint"], tok["symbol"], "PROPOSE", [sig["text"]], {"signal": sig})
+            cands.insert(0, Candidate(tok["mint"], tok["symbol"], tok["stage"], tok, sig, clock.iso()))
         opened = []
         locked, why = self.book.lock_state()
         max_new = int(self.cfg["scout"].get("max_new_entries_per_cycle", 0) or 0)   # 0 = unlimited
@@ -168,7 +190,10 @@ class Desk:
                 mid = tok["price_usd"]
                 cl = self.candle_lows.pop(t["id"], None)
                 low = cl[0] if cl and time.time() - cl[1] < 90 else None
-                self.paths.record(t, mid, low)
+                bsr = None
+                if tok.get("buys_5m") is not None and tok.get("sells_5m") is not None:
+                    bsr = (tok["buys_5m"] + 1) / (tok["sells_5m"] + 1)
+                self.paths.record(t, mid, low, bs=bsr)
                 liq = tok.get("liq_usd") or 0
                 if tok.get("price_source") == "geckoterminal":
                     liq = t.get("last_liq") or t.get("liq_at_entry") or 0   # fallback price carries no liquidity info
@@ -179,6 +204,8 @@ class Desk:
                     continue
                 was_armed = t.get("trail_armed")
                 reason, px = strategy.check_exit(t, mid, minutes_open, self.cfg, low=low)
+                if not reason:
+                    reason, px = self._playbook_actions(t, tok, mid, minutes_open)
                 t.update(last_mark=mid, last_mark_at=clock.iso(), last_liq=liq)
                 if reason:
                     closed.append(self.executor.close(t, px, reason))
@@ -289,6 +316,19 @@ class Desk:
                 log.exception("%s loop error", name)
             self.stop_event.wait(max(0.5, interval - (time.monotonic() - t0)))
 
+    def _playbook_actions(self, t, tok, mid, minutes_open):
+        """Playbook extras (pump strategy): partial take-profit at the target, and an early exit when sellers take over
+        (5m sells >= sell_spike_ratio x buys, at least 10 sells) before the trail has armed. Returns (reason, px) to close."""
+        tp, frac = t.get("partial_tp_pct"), t.get("partial_frac")
+        if tp and frac and not t.get("partial_taken") and mid >= t["entry_ref"] * (1 + tp / 100):
+            self.executor.partial(t, mid, frac, f"partial take-profit: +{tp:.0f}% target hit, selling {frac:.0%}, trailing the rest")
+        sr = t.get("sell_spike_ratio")
+        b, s_ = tok.get("buys_5m"), tok.get("sells_5m")
+        if sr and b is not None and s_ is not None and not t.get("trail_armed") and minutes_open >= 1 and s_ >= 10 \
+                and (s_ + 1) / (b + 1) >= sr:
+            return f"sell-pressure spike (5m sells {s_} vs buys {b})", mid
+        return None, None
+
     def candle_cycle(self):
         """Catch wicks between price checks: 1m candle lows (GeckoTerminal) for open positions."""
         for t in list(self.book.open.values()):
@@ -303,6 +343,10 @@ class Desk:
                 self.rounds.check()   # safety net: end a round if it is full (normally done right after each close)
             except Exception:
                 log.exception("round check failed")
+            try:
+                self.learner.maybe_run()   # every 30 closed pump trades: revert-check, refit brain, re-pick exits
+            except Exception:
+                log.exception("learner failed")
             self.book.record_equity()
 
     def start(self):

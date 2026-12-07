@@ -60,11 +60,21 @@ def net_pnl_pct(trade, raw_exit):
 
 
 def replay(trade, path, params):
-    """Simulate one exit variant on a recorded path. Returns dict(pnl_pct, reason, t_min, complete)."""
+    """Simulate one exit plan on a recorded path. Returns dict(pnl_pct, reason, t_min, complete).
+
+    Supports partial take-profit (partial_tp_pct / partial_frac: sell that fraction the first time the mid reaches the
+    target; the rest keeps running) and a sell-pressure exit when the path carries a buy/sell ratio (bs column)."""
     e = trade["entry_ref"]
     stop = e * (1 - params["stop_pct"] / 100)
     act = e * (1 + params["activation_pct"] / 100)
+    tp = params.get("partial_tp_pct")
+    frac = params.get("partial_frac") or 0.0
+    tp_px = e * (1 + tp / 100) if tp else None
+    banked, left = 0.0, 1.0
     hw, armed, trail_stop, green = e, False, None, False
+
+    def done(px, reason, t):
+        return {"pnl_pct": banked + left * net_pnl_pct(trade, px), "reason": reason, "t_min": t, "complete": True}
     for p in path:
         mid, t = p["mid"], p["t_min"] or 0.0
         if mid is None:
@@ -75,6 +85,8 @@ def replay(trade, path, params):
         hw = max(hw, mid)
         if mid > e:
             green = True
+        if tp_px and left == 1.0 and frac and mid >= tp_px:
+            banked, left = frac * net_pnl_pct(trade, mid), 1.0 - frac
         if not armed and hw >= act:
             armed = True
         if armed:
@@ -84,11 +96,15 @@ def replay(trade, path, params):
             eff, kind = trail_stop, "trail"
         probe = min(mid, low) if low is not None else mid
         if probe <= eff:
-            px = mid if mid <= eff else eff
-            return {"pnl_pct": net_pnl_pct(trade, px), "reason": kind, "t_min": t, "complete": True}
+            return done(mid if mid <= eff else eff, kind, t)
         ng = params.get("no_green_minutes")
         if ng and not green and not armed and t >= ng:
-            return {"pnl_pct": net_pnl_pct(trade, mid), "reason": "no_green", "t_min": t, "complete": True}
+            return done(mid, "no_green", t)
+        sr = params.get("sell_spike_ratio")
+        bs = p.get("bs")
+        if sr and bs is not None and bs > 0 and not armed and t >= 1 and 1.0 / bs >= sr:
+            return done(mid, "sell_spike", t)
         if not armed and t >= params["time_stop_minutes"]:
-            return {"pnl_pct": net_pnl_pct(trade, mid), "reason": "time", "t_min": t, "complete": True}
-    return {"pnl_pct": trade.get("pnl_pct") or 0.0, "reason": "actual", "t_min": trade.get("hold_minutes"), "complete": False}
+            return done(mid, "time", t)
+    actual = trade.get("pnl_pct") or 0.0
+    return {"pnl_pct": banked + left * actual, "reason": "actual", "t_min": trade.get("hold_minutes"), "complete": False}

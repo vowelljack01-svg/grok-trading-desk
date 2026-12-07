@@ -101,8 +101,7 @@ def check_exit(pos, mid, minutes_open, cfg, low=None):
     if probe <= eff:
         gapped = mid <= eff
         px = mid if gapped else eff
-        stop_pct = (1 - pos["stop"] / pos["entry_ref"]) * 100 if pos.get("strategy") == "revival" and pos.get("entry_ref") \
-            else cfg["strategy"]["stop_pct"]
+        stop_pct = (1 - pos["stop"] / pos["entry_ref"]) * 100 if pos.get("entry_ref") else cfg["strategy"]["stop_pct"]
         label = (f"trailing stop ({pos['trail_pct']:.0f}% off high)" if kind == "trail" else f"stop loss (-{stop_pct:.0f}%)")
         return label + (" - gapped through, filled at market" if gapped else ""), px
     tsm = pos.get("time_stop_minutes") or cfg["strategy"]["time_stop_minutes"]   # per-trade (revival strategy) or global

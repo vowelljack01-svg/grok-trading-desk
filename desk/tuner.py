@@ -307,6 +307,7 @@ class Tuner:
                     "explore_pct": self.cfg["explore_pct"],
                     "segments": {k: stats(v) for k, v in sorted(segs.items())},
                     "recent_changes": (st.get("history") or [])[-10:],
+                    "learner": self.desk.learner.summary() if getattr(self.desk, "learner", None) else None,
                     "bounds": {"min_mult": self.cfg["min_mult"], "max_mult": self.cfg["max_mult"], "step": self.cfg["step"],
                                "min_n": self.cfg["min_n"]}}
 
@@ -364,7 +365,7 @@ class ExitTuner:
         ids = list(ids)
         for i in range(0, len(ids), 200):
             chunk = ids[i:i + 200]
-            rows = self.db.query(f"SELECT trade_id, t_min, mid, low, event FROM price_path WHERE trade_id IN ({','.join('?' * len(chunk))}) ORDER BY id",
+            rows = self.db.query(f"SELECT trade_id, t_min, mid, low, event, bs FROM price_path WHERE trade_id IN ({','.join('?' * len(chunk))}) ORDER BY id",
                                  tuple(chunk))
             for r in rows:
                 out.setdefault(r["trade_id"], []).append(r)

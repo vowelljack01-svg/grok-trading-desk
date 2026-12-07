@@ -121,14 +121,29 @@ class Book:
             self.db.upsert_trade(t)
             self.save_cash()
 
+    def _partial(self, t, exit_fill, frac):
+        """Sell `frac` of the position's quantity. Proceeds go to cash and to t['realized_usd'] (net of the exit fee)."""
+        with self.lock:
+            q = t["qty"] * frac
+            proceeds = q * exit_fill
+            fee = proceeds * t["fee_pct"] / 100
+            self.cash += proceeds - fee
+            t["qty"] -= q
+            t["realized_usd"] = (t.get("realized_usd") or 0.0) + proceeds - fee
+            t["partial_fees"] = (t.get("partial_fees") or 0.0) + fee
+            t["partial_taken"] = True
+            self.db.upsert_trade(t)
+            self.save_cash()
+            return proceeds - fee
+
     def _close(self, t, exit_fill, reason):
         with self.lock:
             proceeds = t["qty"] * exit_fill
             exit_fee = proceeds * t["fee_pct"] / 100
             self.cash += proceeds - exit_fee
             t.update(status="closed", closed_at=clock.iso(), exit_price=exit_fill, exit_fee=exit_fee,
-                     fees_usd=t["entry_fee"] + exit_fee, exit_reason=reason,
-                     pnl_usd=round(proceeds - exit_fee - t["size_usd"] - t["entry_fee"], 6))
+                     fees_usd=t["entry_fee"] + exit_fee + (t.get("partial_fees") or 0.0), exit_reason=reason,
+                     pnl_usd=round((t.get("realized_usd") or 0.0) + proceeds - exit_fee - t["size_usd"] - t["entry_fee"], 6))
             t["pnl_pct"] = round(t["pnl_usd"] / t["size_usd"] * 100, 2)
             self.open.pop(t["id"], None)
             self.db.upsert_trade(t)
