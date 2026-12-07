@@ -89,6 +89,15 @@ def origin_evidence(mint, pairs):
     return why
 
 
+# Mints allowed to build without pump.fun origin evidence (revival strategy: older non-pump memecoins).
+ANY_ORIGIN_MINTS = set()
+
+
+def allow_any_origin(mint):
+    if mint:
+        ANY_ORIGIN_MINTS.add(mint)
+
+
 def build_token(mint, pairs, now_ms=None):
     """Normalise DexScreener pairs of one mint into a token record with a stage tag."""
     now_ms = now_ms or time.time() * 1000
@@ -96,8 +105,11 @@ def build_token(mint, pairs, now_ms=None):
     if not pairs:
         return None
     ev = origin_evidence(mint, pairs)
-    if not ev:
+    relaxed = not ev and mint in ANY_ORIGIN_MINTS
+    if not ev and not relaxed:
         return None
+    if relaxed:
+        ev = ["non-pump (revival universe)"]
     liq = lambda p: _f((p.get("liquidity") or {}).get("usd"), 0)
     grad = [p for p in pairs if p.get("dexId") in GRAD_DEX and liq(p) >= 1000]
     curve = [p for p in pairs if p.get("dexId") in CURVE_DEX]
@@ -105,6 +117,8 @@ def build_token(mint, pairs, now_ms=None):
         stage, best = "graduated", max(grad, key=liq)
     elif curve:
         stage, best = "bonding_curve", max(curve, key=lambda p: p.get("pairCreatedAt") or 0)
+    elif relaxed and max(map(liq, pairs)) >= 1000:
+        stage, best = "graduated", max(pairs, key=liq)   # other Solana AMM (revival universe only)
     else:
         return None
     pc = lambda k: _f((best.get("priceChange") or {}).get(k))

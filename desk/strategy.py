@@ -101,10 +101,13 @@ def check_exit(pos, mid, minutes_open, cfg, low=None):
     if probe <= eff:
         gapped = mid <= eff
         px = mid if gapped else eff
-        label = (f"trailing stop ({pos['trail_pct']:.0f}% off high)" if kind == "trail" else f"stop loss (-{cfg['strategy']['stop_pct']:.0f}%)")
+        stop_pct = (1 - pos["stop"] / pos["entry_ref"]) * 100 if pos.get("strategy") == "revival" and pos.get("entry_ref") \
+            else cfg["strategy"]["stop_pct"]
+        label = (f"trailing stop ({pos['trail_pct']:.0f}% off high)" if kind == "trail" else f"stop loss (-{stop_pct:.0f}%)")
         return label + (" - gapped through, filled at market" if gapped else ""), px
-    if not pos.get("trail_armed") and minutes_open >= cfg["strategy"]["time_stop_minutes"]:
-        return f"time stop ({cfg['strategy']['time_stop_minutes']:.0f}m, trail never armed)", mid
+    tsm = pos.get("time_stop_minutes") or cfg["strategy"]["time_stop_minutes"]   # per-trade (revival strategy) or global
+    if not pos.get("trail_armed") and minutes_open >= tsm:
+        return f"time stop ({tsm:.0f}m, trail never armed)", mid
     ng = pos.get("no_green_minutes")   # exit-variant: early "no follow-through" exit
     if ng and not pos.get("trail_armed") and not pos.get("went_green") and minutes_open >= ng:
         return f"no follow-through (not green within {ng:.0f}m)", mid

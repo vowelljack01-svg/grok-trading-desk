@@ -31,6 +31,7 @@ h3{margin:0 0 6px;font-size:15px;color:var(--mut);font-weight:600;text-transform
 <div class="mut" style="margin-top:10px">Equity curve (account balance)</div><svg id="peq" viewBox="0 0 300 120" preserveAspectRatio="none"></svg>
 <div class="mut" style="margin-top:6px">Rolling expectancy: avg $ per trade over the last 25 closed trades</div><svg id="pre" viewBox="0 0 300 120" preserveAspectRatio="none"></svg>
 <div id="pdet"></div></div>
+<div class="card"><h3>Revival strategy <span class="mut">paper · older memecoins picking back up</span></h3><div id="rev"></div></div>
 <div class="card"><h3>Coins it's watching</h3><div id="watch"></div></div>
 <div class="mut" style="text-align:center;padding:10px">Simulated trades only. No real money, wallet or orders. Auto-refreshes every 10s.</div>
 </div><script>
@@ -49,7 +50,7 @@ $("wr").textContent=d.win_rate==null?"–":d.win_rate+"%";$("nt").textContent=d.
 const h=d.equity_history.map(p=>p.equity);if(h.length>1){const mn=Math.min(...h),mx=Math.max(...h),rg=(mx-mn)||1;
 const pts=h.map((v,i)=>`${(i/(h.length-1)*300).toFixed(1)},${(112-(v-mn)/rg*104).toFixed(1)}`).join(" ");
 $("ch").innerHTML=`<polyline fill="none" stroke="${h[h.length-1]>=h[0]?"#22c55e":"#ef4444"}" stroke-width="2" points="${pts}"/><text x="2" y="10" fill="#8a93a6" font-size="9">${usd(mx)}</text><text x="2" y="118" fill="#8a93a6" font-size="9">${usd(mn)}</text>`}
-$("open").innerHTML=d.open.length?d.open.map(o=>`<div class="item"><div class="row"><a href="${esc(o.url)}" target="_blank">${esc(o.symbol)}</a><span class="${sg(o.pnl_usd)}">${usd(o.pnl_usd)} (${o.pnl_pct}%)</span></div>
+$("open").innerHTML=d.open.length?d.open.map(o=>`<div class="item"><div class="row"><a href="${esc(o.url)}" target="_blank">${esc(o.symbol)}</a>${o.strategy&&o.strategy!=="pump"?` <span class="mut">[${esc(o.strategy)}]</span>`:""}<span class="${sg(o.pnl_usd)}">${usd(o.pnl_usd)} (${o.pnl_pct}%)</span></div>
 <div class="mut">${usd(o.size_usd)} · ${o.minutes_open}m open · ${o.trail_armed?"🟢 trailing stop "+px(o.trail_stop):"stop "+px(o.stop)+" · trail arms at "+px(o.trail_arms_at)}</div></div>`).join(""):'<div class="mut">None right now</div>';
 $("recent").innerHTML=d.recent.length?d.recent.map(t=>`<div class="item"><div class="row"><a href="${esc(t.url)}" target="_blank">${esc(t.symbol)}</a><span class="${sg(t.pnl_usd)}">${t.pnl_usd>=0?"+":""}${usd(t.pnl_usd)}</span></div><div class="mut">${esc(t.reason)} · ${esc(t.closed_local)}</div></div>`).join(""):'<div class="mut">No closed trades yet</div>';
 const L=d.learning||{};const tbl=(title,rows)=>`<div class="mut" style="margin-top:8px">${title}</div>`+(rows&&rows.length?rows.map(r=>`<div class="item"><div class="row"><span>${esc(r.group.replace("_"," "))}</span><span class="${sg(r.pnl_usd)}">${r.pnl_usd>=0?"+":""}${usd(r.pnl_usd)}</span></div><div class="mut">${r.trades} trade${r.trades==1?"":"s"} · win ${r.win_rate==null?"–":r.win_rate+"%"}${r.avg_hold_min!=null?" · avg hold "+r.avg_hold_min+"m":""}</div></div>`).join(""):'<div class="mut">No closed trades yet</div>');
@@ -70,6 +71,7 @@ if(R.rounds&&R.rounds.length){h+=`<div style="overflow-x:auto;margin-top:8px"><t
 h+=wl("Last 10",W.last_10)+wl("Last 25",W.last_25)+wl("Last 50",W.last_50)+wl("All-time",W.all_time);
 const gt=(title,rows)=>rows&&rows.length?`<div class="mut" style="margin-top:8px">${title}</div>`+rows.map(r=>`<div class="item"><div class="row"><span>${esc(String(r.group).replace("_"," "))}</span><span class="${sg(r.pnl_usd)}">${m(r.pnl_usd)}</span></div><div class="mut">${r.trades} trades · win ${r.win_rate}% · avg ${m(r.expectancy_usd)}/trade · PF ${pf(r.profit_factor)}</div></div>`).join(""):"";
 h+=gt("By day (Chicago)",(P.by_day||[]).slice().reverse())+gt("By settings version",P.by_config_version)+gt("By coin type",P.by_coin_type)+gt("By exit reason",P.by_exit_reason);
+h+=gt("By strategy",P.by_strategy);
 $("prog").innerHTML=h;
 const line=(id,vals,zero)=>{const el=$(id);if(!vals||vals.length<2){el.innerHTML='<text x="4" y="60" fill="#8a93a6" font-size="11">Not enough data yet</text>';return}
 let mn=Math.min(...vals),mx=Math.max(...vals);if(zero){mn=Math.min(mn,0);mx=Math.max(mx,0)}const rg=(mx-mn)||1;
@@ -80,6 +82,12 @@ line("peq",(P.equity_curve||[]).map(p=>p.equity),false);line("pre",(P.rolling_ex
 $("watch").innerHTML=d.watch.length?d.watch.map(w=>`<div class="item"><div class="row"><a href="${esc(w.url)}" target="_blank">${esc(w.symbol)}</a><span class="mut">${w.chg_1h==null?"":(w.chg_1h>0?"+":"")+w.chg_1h+"% 1h"}</span></div><div class="mut">${esc(w.plain)}</div></div>`).join(""):'<div class="mut">First scan running…</div>';
 }catch(e){$("st").textContent="OFFLINE"}}
 load();setInterval(load,10000);
+(()=>{const R=d.revival;const el=$("rev");if(!el)return;if(!R||R.error){el.innerHTML='<div class="mut">Revival unavailable</div>';return}
+const L=R.last_scan||{};const U=L.universe||{};
+let h=`<div class="mut">Last scan #${esc(L.scan??"–")}: ${U.discovered??0} discovered · ${L.in_universe??0} in universe (age ≥3d, liq ≥$50k, mcap $500k–$100M) · ${L.candidates??0} candidates · ${R.open_positions||0} open · exposure $${(R.exposure_usd||0).toFixed(2)} / budget $${(R.budget_usd||0).toFixed(2)}</div>`;
+const ex=R.exits||{};h+=`<div class="mut">Exits: stop ${ex.stop_pct}% · trail arms +${ex.activation_pct}%, gives back ${ex.trail_pct}% · time stop ${ex.time_stop_minutes}m · X sentiment: ${esc((R.x_sentiment||{}).status||"disabled")}</div>`;
+h+=(L.top||[]).map(t=>`<div class="item"><div class="row"><a href="${esc(t.url)}" target="_blank">${esc(t.symbol)}</a><span class="mut">${esc(t.verdict)}</span></div><div class="mut">${esc((t.reasons||[]).join("; "))} · age ${t.age_days??"?"}d · liq ${t.liq?("$"+Math.round(t.liq/1000)+"k"):"?"} · mcap ${t.mcap?("$"+(t.mcap/1e6).toFixed(2)+"M"):"?"} · 1h ${t.chg_1h==null?"?":t.chg_1h+"%"} · social ${t.social_score}</div></div>`).join("");
+el.innerHTML=h;})();
 </script></body></html>"""
 
 

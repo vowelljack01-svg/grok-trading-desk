@@ -87,6 +87,8 @@ def segments_of(tok_or_trade, stage=None, opened_at=None):
         out.append(b)
     if hr is not None:
         out.append(f"hour:{hr // 6 * 6:02d}-{hr // 6 * 6 + 6:02d}utc")
+    if d.get("strategy") and d.get("strategy") != "pump":   # strategy segment (revival); pump trades keep old keys
+        out.append(f"strategy:{d['strategy']}")
     return out
 
 
@@ -374,6 +376,7 @@ class ExitTuner:
         c = self.cfg()
         paths = self._paths([t["id"] for t in trades])
         report = {"round": rnd, "by_stage": {}, "changes": []}
+        trades = [t for t in trades if (t.get("strategy") or "pump") == "pump"]   # revival has its own fixed exits
         for stage in sorted({t.get("stage") for t in trades if t.get("stage")}):
             usable = [t for t in trades if t.get("stage") == stage and len(paths.get(t["id"], [])) >= 2]
             cur = self.tuner.exit_variant(stage)

@@ -472,6 +472,10 @@ class TelegramFeed:
         dl = progress.digest_line(s.get("progress"))
         if dl:
             lines.append(dl)
+        from .revival import revival_digest_line
+        rl = revival_digest_line(s.get("revival"))
+        if rl:
+            lines.append(rl)
         lines.append("Health: " + self.health_line(s))
         return "\n".join(lines)
 

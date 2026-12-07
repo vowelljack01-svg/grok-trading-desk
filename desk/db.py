@@ -47,6 +47,8 @@ FEATURE_COLS = {  # per-trade learning features (added by migration on existing 
     "mfe_at_min": "{real}", "mae_at_min": "{real}", "first_green_min": "{real}",  # excursion timestamps (minutes after open)
     "exit_variant": "TEXT",  # exit-rule variant active for this trade's coin type
     "no_green_minutes": "{real}", "went_green": "INTEGER",
+    "strategy": "TEXT",  # trading strategy: pump (default, pump.fun momentum) | revival
+    "time_stop_minutes": "{real}",  # per-trade time stop (revival uses its own)
 }
 
 TRADE_COLS = ["id", "mint", "symbol", "stage", "pair", "url", "status", "opened_at", "closed_at", "entry_ref", "fill_price", "qty",

@@ -264,6 +264,9 @@ def build_progress(desk):
     by_ver = _group(closed, lambda t: t.get("config_version") or UNTAGGED)
     by_stage = _group(closed, lambda t: t.get("stage") or "unknown")
     by_exit = _group(closed, lambda t: _exit_bucket(t.get("exit_reason")))
+    by_strategy = _group(closed, lambda t: t.get("strategy") or "pump")
+    by_strategy.setdefault("pump", [])
+    by_strategy.setdefault("revival", [])
     lst = lambda g, order=None: [{"group": k, **metrics(v)} for k, v in (sorted(g.items(), key=order) if order else
                                                                          sorted(g.items(), key=lambda kv: -len(kv[1])))]
     # rolling 25-trade expectancy after each closed trade
@@ -291,6 +294,7 @@ def build_progress(desk):
         "by_config_version": lst(by_ver),
         "by_coin_type": lst(by_stage),
         "by_exit_reason": lst(by_exit),
+        "by_strategy": lst(by_strategy),
         "realized_curve": cum_curve,
         "rolling_expectancy": rolling,
         "equity_curve": [{"ts": e["ts"], "equity": _r(e["equity"])} for e in eq],
@@ -372,6 +376,14 @@ def window_line(label, m):
             f"({m['expectancy_pct']:+.1f}%) · PF {_pf(m['profit_factor'])}")
 
 
+def strategy_counts(p):
+    """' · pump 50 / revival 3' suffix for the digest (closed trades per strategy)."""
+    rows = (p or {}).get("by_strategy") or []
+    if not any(r["group"] == "revival" for r in rows):
+        return ""
+    return " · " + " / ".join(f"{esc_label(r['group'])} {r['trades']}" for r in sorted(rows, key=lambda r: r["group"] != "pump"))
+
+
 def digest_line(p):
     """One short line for the minute digest."""
     if not p or p.get("error"):
@@ -383,7 +395,8 @@ def digest_line(p):
         verdict = rt["verdict"] if rt.get("verdict") and rt["verdict"] != "not enough rounds yet" else p["trend"]["verdict"]
         basis = "" if rt.get("verdict") and rt["verdict"] != "not enough rounds yet" else " (25-trade)"
         return (f"📊 Round {esc_label(cur['label'])}: {cur['progress']} · P&amp;L {_usd(cur['pnl_usd'], True)} on $100 · "
-                f"win {_p(cur['win_rate'])} · avg {_usd(cur['expectancy_usd'], True)}/trade · trend: {trend_icon(verdict)}{basis}")
+                f"win {_p(cur['win_rate'])} · avg {_usd(cur['expectancy_usd'], True)}/trade · trend: {trend_icon(verdict)}{basis}"
+                + strategy_counts(p))
     m = p["windows"]["last_25"]
     if not m["trades"]:
         return "📊 Progress: no closed trades yet · /progress"
@@ -443,4 +456,6 @@ def scorecard_text(p, title="📈 <b>Progress scorecard</b>"):
         lines += ["", "<b>By coin type</b>"] + _group_lines(p["by_coin_type"])
     if p["by_exit_reason"]:
         lines += ["", "<b>By exit reason</b>"] + _group_lines(p["by_exit_reason"])
+    if p.get("by_strategy"):
+        lines += ["", "<b>By strategy</b>"] + _group_lines(p["by_strategy"])
     return "\n".join(lines)

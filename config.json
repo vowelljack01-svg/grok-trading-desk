@@ -132,5 +132,39 @@
     "pos_mean_pct": 3.0,
     "t_threshold": 1.0,
     "window": 150
+  },
+  "revival": {
+    "enabled": true,
+    "scan_interval_s": 120,
+    "discovery_cache_s": 300,
+    "universe": {
+      "min_age_days": 3,
+      "min_liquidity_usd": 50000,
+      "min_mcap_usd": 500000,
+      "max_mcap_usd": 100000000
+    },
+    "signal": {
+      "min_vol_spike_5m": 3.0,
+      "min_vol_spike_1h": 3.0,
+      "min_chg_1h_pct": 3.0,
+      "min_chg_5m_pct": 0.0,
+      "max_chg_1h_pct": 100.0,
+      "buy_sell_ratio_min": 1.0,
+      "buy_sell_ratio_max": 6.0,
+      "min_txn_accel": 1.2,
+      "min_txns_1h": 30
+    },
+    "exits": {
+      "stop_pct": 8,
+      "activation_pct": 15,
+      "trail_pct": 7,
+      "time_stop_minutes": 90
+    },
+    "budget": {
+      "max_share_pct_of_equity": 30,
+      "per_trade_pct_of_equity": 10,
+      "max_open": 3
+    },
+    "cooldown_minutes": 180
   }
 }

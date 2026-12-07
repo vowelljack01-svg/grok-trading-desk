@@ -189,6 +189,7 @@ class Desk:
                           "pnl_usd": round(b.liq_value(t) - t["size_usd"] - t["entry_fee"], 2),
                           "pnl_pct": round((b.liq_value(t) - t["size_usd"] - t["entry_fee"]) / (t["size_usd"] + t["entry_fee"]) * 100, 1),
                           "stop": t["stop"], "trail_armed": t["trail_armed"], "trail_stop": t["trail_stop"],
+                          "strategy": t.get("strategy") or "pump",
                           "trail_arms_at": t["activation_price"], "high": t["high_water"],
                           "minutes_open": round(clock.minutes_since(t["opened_at"]), 1),
                           "exit_rule": (f"trailing stop at {t['trail_stop']:.6g}" if t["trail_armed"]
@@ -215,7 +216,7 @@ class Desk:
             "daily_loss_budget": b.daily_loss_budget(),
             "exposure": round(b.exposure(), 2), "loss_streak": b.loss_streak(),
             "open": open_rows,
-            "recent": [{"symbol": t["symbol"], "url": t["url"], "pnl_usd": round(t["pnl_usd"] or 0, 2), "pnl_pct": t["pnl_pct"],
+            "recent": [{"strategy": t.get("strategy") or "pump", "symbol": t["symbol"], "url": t["url"], "pnl_usd": round(t["pnl_usd"] or 0, 2), "pnl_pct": t["pnl_pct"],
                         "reason": t["exit_reason"], "closed_local": clock.local_str(t["closed_at"], self.cfg, "%b %d %I:%M %p"),
                         "mfe_pct": t["mfe_pct"], "mae_pct": t["mae_pct"], "fees_usd": round(t["fees_usd"] or 0, 2)} for t in closed[:10]],
             "watch": self.watch[:5],
@@ -334,6 +335,8 @@ def main():
     from .progress import install_summary_hook, install_version_tag  # progress scorecard + per-trade config version
     install_version_tag(desk)
     install_summary_hook(desk)
+    from .revival import install as install_revival  # second PAPER strategy: older memecoins picking back up
+    install_revival(desk)
     desk.start_when_leader()
     from .telegram import start_telegram  # Telegram live feed (no-op unless TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID are set)
     tg = start_telegram(desk)
