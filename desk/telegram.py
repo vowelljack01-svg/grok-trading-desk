@@ -364,8 +364,12 @@ class TelegramFeed:
 
     def _equity_line(self):
         s = self.desk.summary()
-        return s, (f"Balance <b>{usd(s['balance'])}</b> · today <b>{money(s['today_pnl'], True)}</b> "
-                   f"({pct(s['today_pnl_pct'])}) · total {money(s['total_pnl'], True)}")
+        r = s.get("rounds") or {}
+        if r.get("enabled") and r.get("current_round") is not None:
+            return s, (f"🎯 Round {r['current_round']}: <b>{usd(r.get('round_equity_now', s['balance']))}</b> "
+                       f"({money(r.get('round_pnl_usd', 0), True)}, {pct(r.get('round_pnl_pct', 0))}) on $100 · "
+                       f"{r.get('closed_in_round', 0)}/{r.get('round_size', 100)} trades")
+        return s, f"Balance <b>{usd(s['balance'])}</b>"
 
     def startup_text(self):
         s = self.desk.summary()
@@ -646,7 +650,7 @@ class TelegramFeed:
         self.send(reply, priority=True)
 
     def cmd_help(self):
-        return ("<b>Commands</b>\n/status – balance, today's P&amp;L, health\n/positions – open positions with live P&amp;L\n"
+        return ("<b>Commands</b>\n/status – this round's balance and P&amp;L, health\n/positions – open positions with live P&amp;L\n"
                 "/trades – last 10 closed trades\n/progress – scorecard: is it getting better?\n/pause – stop NEW entries (exits keep running)\n/resume – allow new entries\n"
                 "/tuner – auto-tuner adjustments and segment results\n/rounds – trading rounds (100 closed trades each)\n"
                 "/help – this list")
@@ -657,7 +661,7 @@ class TelegramFeed:
         wr = f"{s['win_rate']}%" if s.get("win_rate") is not None else "n/a"
         lines = [f"📊 <b>Status</b> · PAPER · {self._local()}", eq,
                  f"Cash {usd(s['cash'])} · exposure {usd(s['exposure'])} · open {len(s['open'])}",
-                 f"Trades today {s['trades_today']} · closed total {s['closed_trades']} · win rate {wr}",
+                 f"Round win rate {((s.get('rounds') or {}).get('round_closed_stats') or {}).get('win_rate_pct', 'n/a')}%",
                  f"Entries: {'⏸ PAUSED (/resume)' if self.paused() else '▶️ active'} · profile {esc(s.get('profile') or 'default')}",
                  "Health: " + self.health_line(s)]
         return "\n".join(lines)
