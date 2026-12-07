@@ -60,8 +60,8 @@ def test_build_progress_groups_and_summary(desk):
     s = desk.summary()
     assert s["progress"]["closed_trades"] == 12
     txt = scorecard_text(p)
-    assert "Progress scorecard" in txt and "not enough trades yet" in txt and "By settings version" in txt
-    assert digest_line(p).startswith("📊 Round R1: 12/100")
+    assert "Progress scorecard" in txt and "not enough rounds yet" in txt and "this round" in txt
+    assert digest_line(p).startswith("📊 Round 1: $100.00 (+$0.00) · 12/100")
 
 
 def test_daily_scorecard_once_per_day(desk, monkeypatch):
@@ -109,4 +109,4 @@ def test_progress_payload_has_rounds(desk):
     p = build_progress(desk)
     assert p["rounds"]["rounds"] and p["rounds"]["current"]["progress"] == "35/100"
     txt = scorecard_text(p)
-    assert "Current round R1" in txt and "Rounds (100 closed trades each" in txt
+    assert "🎯 <b>Round 1: $" in txt and "Round-by-round" in txt

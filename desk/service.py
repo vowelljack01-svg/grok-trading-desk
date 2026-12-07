@@ -432,6 +432,20 @@ def main():
     from .progress import install_summary_hook, install_version_tag  # progress scorecard + per-trade config version
     install_version_tag(desk)
     install_summary_hook(desk)
+    _orig_summary_headline = desk.summary
+
+    def _summary_with_headline():  # headline P&L = current round vs its $100 start; calendar-day P&L kept as today_*
+        s = _orig_summary_headline()
+        try:
+            r = getattr(desk, "rounds", None)
+            if r is not None:
+                s["headline"] = r.headline()
+                from .rounds import comparison
+                s["round_comparison"] = comparison(desk)
+        except Exception as e:
+            s["headline"] = {"error": str(e)[:200]}
+        return s
+    desk.summary = _summary_with_headline
     from .revival import install as install_revival  # second PAPER strategy: older memecoins picking back up
     install_revival(desk)
     desk.start_when_leader()

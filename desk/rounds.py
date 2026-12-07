@@ -162,7 +162,22 @@ class Rounds:
         else:
             lines.append("Tuner: no changes this round")
         lines.append(f"Round {rec['round'] + 1} starts now.")
+        try:
+            lines += ["", comparison_text(RoundComparison(self).build())]
+        except Exception as e:
+            log.warning("round comparison failed: %s", e)
         return "\n".join(lines)
+
+    def headline(self):
+        """Headline P&L = current balance vs the current round's $100 start (resets to $0 at each round end)."""
+        cur = self.current()
+        eq = self.book.equity()
+        n = len(self._closed_in_round(cur))
+        pnl = round(eq - self.start_balance, 2)
+        return {"round": cur, "label": f"Round {cur}", "start_balance": self.start_balance,
+                "started_at": self.state.get("started_at"), "balance": round(eq, 2),
+                "pnl_usd": pnl, "pnl_pct": round(pnl / self.start_balance * 100, 2) if self.start_balance else None,
+                "closed": n, "size": self.round_size, "progress": f"{n}/{self.round_size}"}
 
     def summary(self):
         cur = self.current()
@@ -176,3 +191,194 @@ class Rounds:
                 "round_pnl_pct": round((eq - self.start_balance) / self.start_balance * 100, 2),
                 "round_closed_stats": self.round_stats(rows),
                 "history": (self.state.get("history") or [])[-20:]}
+
+
+# ------------------------------------------------------------------ round-by-round comparison
+def _avg(xs):
+    xs = [x for x in xs if x is not None]
+    return sum(xs) / len(xs) if xs else None
+
+
+def _r2(x, n=2):
+    return None if x is None else round(x, n)
+
+
+def _exit_kind(reason):
+    r = (reason or "").lower()
+    if "trailing" in r:
+        return "trailing"
+    if "time stop" in r:
+        return "time"
+    if "stop" in r:
+        return "stop"
+    return "other"
+
+
+class RoundComparison:
+    """Round-by-round scorecard: each completed round + the current round, and an overall trend verdict."""
+
+    def __init__(self, rounds):
+        self.rounds = rounds
+        self.desk, self.db = rounds.desk, rounds.db
+
+    def _row(self, rnd, rows, finished, rec=None):
+        start = self.rounds.start_balance
+        pn = [float(r.get("pnl_usd") or 0) for r in rows]
+        wins = [p for p in pn if p > 0]
+        losses = [p for p in pn if p <= 0]
+        gw, gl = sum(wins), -sum(losses)
+        stops = [float(r.get("pnl_usd") or 0) for r in rows if _exit_kind(r.get("exit_reason")) == "stop"]
+        by_strategy = {}
+        for r in rows:
+            by_strategy.setdefault(r.get("strategy") or "pump", []).append(float(r.get("pnl_usd") or 0))
+        strat = {k: {"trades": len(v), "pnl_usd": round(sum(v), 2), "avg_usd": round(sum(v) / len(v), 3),
+                     "win_rate": round(100 * sum(1 for p in v if p > 0) / len(v), 1)} for k, v in by_strategy.items()}
+        best = worst = None
+        if len(strat) >= 2:
+            ranked = sorted(strat, key=lambda k: strat[k]["avg_usd"])
+            worst, best = ranked[0], ranked[-1]
+        elif strat:
+            best = next(iter(strat))
+        if finished:
+            eq_before = (rec or {}).get("equity_before_reset")
+            pnl = round(eq_before - start, 2) if eq_before is not None else round(sum(pn), 2)
+            basis = "balance at round end vs $100 start" if eq_before is not None else "closed trades"
+        else:
+            pnl = round(self.desk.book.equity() - start, 2)
+            basis = "current balance (incl. open positions) vs $100 start"
+        started = (rec or {}).get("started_at") if finished else self.rounds.state.get("started_at")
+        return {
+            "round": rnd, "label": f"R{rnd}", "finished": finished, "in_progress": not finished,
+            "closed": len(rows), "size": self.rounds.round_size, "progress": f"{len(rows)}/{self.rounds.round_size}",
+            "pnl_usd": pnl, "pnl_pct": round(pnl / start * 100, 2) if start else None, "pnl_basis": basis,
+            "closed_pnl_usd": round(sum(pn), 2),
+            "win_rate": round(100 * len(wins) / len(rows), 1) if rows else None,
+            "avg_win_usd": _r2(gw / len(wins)) if wins else None,
+            "avg_loss_usd": _r2(-gl / len(losses)) if losses else None,
+            "profit_factor": _r2(gw / gl) if gl > 0 else (None if not wins else "inf"),
+            "avg_usd_per_trade": _r2(sum(pn) / len(pn), 3) if pn else None,
+            "stop_loss_trades": len(stops), "stop_loss_avg_usd": _r2(sum(stops) / len(stops)) if stops else None,
+            "by_strategy": strat, "best_strategy": best, "worst_strategy": worst,
+            "tuner_changes": list((rec or {}).get("tuner_changes") or []),
+            "started_at": started, "ended_at": (rec or {}).get("ended_at") if finished else None,
+            "baseline_note": ("Round 1 began before round tracking existed; its baseline is the $100 starting balance."
+                              if rnd == 1 else None),
+        }
+
+    def build(self):
+        cur = self.rounds.current()
+        hist = {int(h["round"]): h for h in (self.rounds.state.get("history") or [])}
+        out = []
+        for rnd in range(1, cur):
+            out.append(self._row(rnd, self.rounds._closed_in_round(rnd), True, hist.get(rnd)))
+        out.append(self._row(cur, self.rounds._closed_in_round(cur), False))
+        finished = [r for r in out if r["finished"]]
+        return {"start_balance": self.rounds.start_balance, "rounds": out, "current": out[-1],
+                "finished_count": len(finished), "trend": self.trend(finished, out[-1])}
+
+    @staticmethod
+    def trend(finished, current=None):
+        """Latest round vs previous round and vs the average of earlier rounds.
+
+        Uses the latest COMPLETED round when there is one (a round in progress is shown but not judged until it
+        ends), otherwise says not enough rounds yet."""
+        if len(finished) < 2:
+            return {"verdict": "not enough rounds yet",
+                    "detail": f"need 2+ completed rounds to compare; have {len(finished)}"
+                              + (" (round 1 in progress)" if not finished else " (round 2 in progress)")}
+        last, prev_one, earlier = finished[-1], finished[-2], finished[:-1]
+
+        def d(a, b):
+            return None if a is None or b is None else round(a - b, 2)
+        avg_prev_pnl = _avg([r["pnl_usd"] for r in earlier])
+        avg_prev_win = _avg([r["win_rate"] for r in earlier])
+        avg_prev_exp = _avg([r["avg_usd_per_trade"] for r in earlier])
+        vs_prev = {"round": prev_one["label"], "pnl_usd": d(last["pnl_usd"], prev_one["pnl_usd"]),
+                   "win_rate_pts": d(last["win_rate"], prev_one["win_rate"]),
+                   "avg_usd_per_trade": d(last["avg_usd_per_trade"], prev_one["avg_usd_per_trade"])}
+        vs_avg = {"rounds": [r["label"] for r in earlier], "pnl_usd": d(last["pnl_usd"], avg_prev_pnl),
+                  "win_rate_pts": d(last["win_rate"], avg_prev_win),
+                  "avg_usd_per_trade": d(last["avg_usd_per_trade"], avg_prev_exp)}
+        # verdict on avg $/trade (comparable across rounds) with a band of max($0.10, 20% of |reference|)
+        ref = avg_prev_exp if avg_prev_exp is not None else prev_one["avg_usd_per_trade"]
+        delta = d(last["avg_usd_per_trade"], ref)
+        band = max(0.10, 0.20 * abs(ref or 0))
+        verdict = "not enough rounds yet" if delta is None else (
+            "improving" if delta > band else "lagging" if delta < -band else "flat")
+        return {"verdict": verdict, "latest_round": last["label"], "vs_previous": vs_prev, "vs_earlier_avg": vs_avg,
+                "band_usd_per_trade": round(band, 3)}
+
+
+def comparison(desk):
+    rounds = getattr(desk, "rounds", None)
+    if rounds is None:
+        return None
+    return RoundComparison(rounds).build()
+
+
+def _money(x, sign=True):
+    if x is None:
+        return "–"
+    s = f"${abs(x):,.2f}"
+    return (("-" if x < 0 else "+") if sign else ("-" if x < 0 else "")) + s
+
+
+def _pf(x):
+    return "–" if x is None else ("∞" if x == "inf" else f"{x:.2f}")
+
+
+def _pts(x):
+    return "–" if x is None else f"{x:+.1f} pts"
+
+
+def trend_text(tr):
+    if not tr or tr.get("verdict") == "not enough rounds yet":
+        return "Trend: not enough rounds yet" + (f" ({tr['detail']})" if tr and tr.get("detail") else "")
+    icon = {"improving": "📈 Improving", "lagging": "📉 Lagging", "flat": "➖ Flat"}.get(tr["verdict"], tr["verdict"])
+    vp, va = tr["vs_previous"], tr["vs_earlier_avg"]
+    parts = [f"{tr['latest_round']} vs {vp['round']}: win {_pts(vp['win_rate_pts'])}, P&L {_money(vp['pnl_usd'])}"]
+    if len(va["rounds"]) >= 1 and va["rounds"] != [vp["round"]]:
+        parts.append(f"{tr['latest_round']} vs avg of {', '.join(va['rounds'])}: win {_pts(va['win_rate_pts'])}, "
+                     f"P&L {_money(va['pnl_usd'])}")
+    elif len(va["rounds"]) >= 1:
+        parts.append(f"{tr['latest_round']} vs earlier-rounds avg: win {_pts(va['win_rate_pts'])}, P&L {_money(va['pnl_usd'])}")
+    return f"{icon}: " + " · ".join(parts)
+
+
+def comparison_text(comp, html_escape=True):
+    """Plain-text round-by-round table + trend (Telegram /rounds, round-end message, nightly review)."""
+    import html as _html
+    if not comp:
+        return "Rounds not available."
+    lines = [f"<b>Round-by-round</b> (each round = {comp['rounds'][0]['size'] if comp['rounds'] else 100} closed trades, "
+             f"${comp['start_balance']:.0f} start)"]
+    table = ["Rnd  Trades   P&L       Win   AvgW   AvgL   PF    StopAvg"]
+    for r in comp["rounds"]:
+        mark = "" if r["finished"] else "*"
+        table.append(f"{(r['label'] + mark):<4} {r['progress']:<8} {_money(r['pnl_usd']):<9} "
+                     f"{('–' if r['win_rate'] is None else str(round(r['win_rate'])) + '%'):<5} "
+                     f"{_money(r['avg_win_usd'], False):<6} {_money(r['avg_loss_usd']):<6} {_pf(r['profit_factor']):<5} "
+                     f"{_money(r['stop_loss_avg_usd'])}")
+    body = "\n".join(table)
+    lines.append("<pre>" + (_html.escape(body) if html_escape else body) + "</pre>")
+    if any(not r["finished"] for r in comp["rounds"]):
+        lines.append("<i>* = round in progress</i>")
+    for r in comp["rounds"]:
+        bits = []
+        if r["best_strategy"] and r["worst_strategy"] and r["best_strategy"] != r["worst_strategy"]:
+            bs, ws = r["by_strategy"][r["best_strategy"]], r["by_strategy"][r["worst_strategy"]]
+            bits.append(f"best strategy {r['best_strategy']} ({_money(bs['avg_usd'])}/trade) · worst {r['worst_strategy']} "
+                        f"({_money(ws['avg_usd'])}/trade)")
+        elif r["best_strategy"]:
+            bits.append(f"strategy {r['best_strategy']} only")
+        if r["finished"]:
+            bits.append(f"tuner changes at round end: {len(r['tuner_changes'])}")
+        if bits:
+            lines.append(f"{r['label']}: " + " · ".join(bits))
+        for m in r["tuner_changes"][:4]:
+            lines.append(f"   • {_html.escape(m) if html_escape else m}")
+    lines.append(trend_text(comp["trend"]))
+    notes = [r["baseline_note"] for r in comp["rounds"] if r.get("baseline_note")]
+    if notes:
+        lines.append(f"<i>{notes[0]}</i>")
+    return "\n".join(lines)

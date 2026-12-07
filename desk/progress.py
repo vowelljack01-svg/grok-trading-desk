@@ -254,6 +254,7 @@ def _round_size(desk):
 def build_progress(desk):
     db = desk.db
     rounds = getattr(desk, "rounds", None)
+    rounds_obj = rounds
     if rounds is not None:
         rounds._tag_untagged()   # rounds feature: trades without a round tag belong to the current round
     closed = db.trades("status='closed'", order="closed_at ASC, opened_at ASC", limit=5000)
@@ -267,6 +268,21 @@ def build_progress(desk):
     by_strategy = _group(closed, lambda t: t.get("strategy") or "pump")
     by_strategy.setdefault("pump", [])
     by_strategy.setdefault("revival", [])
+    # current-round scope: the scorecard headline + breakdowns use only trades closed in the current round
+    cur_round = rounds_obj.current() if rounds_obj is not None else _meta_current_round(db)
+
+    def _in_cur(t):  # same rule as rounds._closed_in_round: untagged closed trades belong to round 1
+        return (_round_of(t) or 1) == cur_round
+    in_round = [t for t in closed if _in_cur(t)] if cur_round is not None else closed
+    cr_stage = _group(in_round, lambda t: t.get("stage") or "unknown")
+    cr_exit = _group(in_round, lambda t: _exit_bucket(t.get("exit_reason")))
+    cr_strategy = _group(in_round, lambda t: t.get("strategy") or "pump")
+    headline = None
+    if rounds_obj is not None:
+        try:
+            headline = rounds_obj.headline()
+        except Exception:
+            headline = None
     lst = lambda g, order=None: [{"group": k, **metrics(v)} for k, v in (sorted(g.items(), key=order) if order else
                                                                          sorted(g.items(), key=lambda kv: -len(kv[1])))]
     # rolling 25-trade expectancy after each closed trade
@@ -295,10 +311,22 @@ def build_progress(desk):
         "by_coin_type": lst(by_stage),
         "by_exit_reason": lst(by_exit),
         "by_strategy": lst(by_strategy),
+        "round_comparison": _comparison(desk),
+        "headline": headline,
+        "current_round": {"round": cur_round, "metrics": metrics(in_round),
+                          "by_coin_type": lst(cr_stage), "by_exit_reason": lst(cr_exit), "by_strategy": lst(cr_strategy)},
         "realized_curve": cum_curve,
         "rolling_expectancy": rolling,
         "equity_curve": [{"ts": e["ts"], "equity": _r(e["equity"])} for e in eq],
     }
+
+
+def _comparison(desk):
+    try:
+        from .rounds import comparison
+        return comparison(desk)
+    except Exception as e:
+        return {"error": str(e)[:200]}
 
 
 def install_summary_hook(desk):
@@ -366,7 +394,8 @@ def rounds_table(R):
 
 
 def trend_icon(v):
-    return {"improving": "📈 improving", "worse": "📉 worse", "flat": "➡️ flat"}.get(v, "⏳ not enough trades yet")
+    return {"improving": "📈 improving", "worse": "📉 worse", "lagging": "📉 lagging", "flat": "➡️ flat"}.get(
+        v, "⏳ not enough rounds yet")
 
 
 def window_line(label, m):
@@ -378,30 +407,33 @@ def window_line(label, m):
 
 def strategy_counts(p):
     """' · pump 50 / revival 3' suffix for the digest (closed trades per strategy)."""
-    rows = (p or {}).get("by_strategy") or []
+    rows = ((p or {}).get("current_round") or {}).get("by_strategy") or []  # this round only
+    rows = [r for r in rows if r.get("trades")]
     if not any(r["group"] == "revival" for r in rows):
         return ""
     return " · " + " / ".join(f"{esc_label(r['group'])} {r['trades']}" for r in sorted(rows, key=lambda r: r["group"] != "pump"))
 
 
-def digest_line(p):
-    """One short line for the minute digest."""
+def digest_line(p, top_shown=False):
+    """One short line for the minute digest: CURRENT round only (P&L = balance vs the round's $100 start)."""
     if not p or p.get("error"):
         return None
-    R = p.get("rounds") or {}
-    cur = R.get("current")
-    rt = R.get("round_trend") or {}
-    if cur and cur.get("closed") is not None and R.get("rounds"):
-        verdict = rt["verdict"] if rt.get("verdict") and rt["verdict"] != "not enough rounds yet" else p["trend"]["verdict"]
-        basis = "" if rt.get("verdict") and rt["verdict"] != "not enough rounds yet" else " (25-trade)"
-        return (f"📊 Round {esc_label(cur['label'])}: {cur['progress']} · P&amp;L {_usd(cur['pnl_usd'], True)} on $100 · "
-                f"win {_p(cur['win_rate'])} · avg {_usd(cur['expectancy_usd'], True)}/trade · trend: {trend_icon(verdict)}{basis}"
-                + strategy_counts(p))
-    m = p["windows"]["last_25"]
-    if not m["trades"]:
-        return "📊 Progress: no closed trades yet · /progress"
-    return (f"📊 Last {m['trades']}: win {m['win_rate']}% · avg {_usd(m['expectancy_usd'], True)}/trade · "
-            f"trend: {trend_icon(p['trend']['verdict'])}")
+    h = p.get("headline") or {}
+    m = (p.get("current_round") or {}).get("metrics") or {}
+    rc = p.get("round_comparison") or {}
+    tr = (rc.get("trend") or {}) if isinstance(rc, dict) and not rc.get("error") else {}
+    if h and not h.get("error"):
+        tv = tr.get("verdict") or "not enough rounds yet"
+        if top_shown:  # the digest's top line already shows the round balance + P&L
+            return ((f"📊 This round: win {_p(m['win_rate'])} · avg {_usd(m['expectancy_usd'], True)}/trade" if m.get("trades")
+                     else "📊 This round: no closed trades yet") + f" · round trend: {trend_icon(tv)}" + strategy_counts(p))
+        return (f"📊 {esc_label(h['label'])}: {_usd(h["balance"]) if h.get('balance') is not None else '?'} ({_usd(h['pnl_usd'], True)}) · {h['progress']} trades"
+                + (f" · win {_p(m['win_rate'])} · avg {_usd(m['expectancy_usd'], True)}/trade" if m.get("trades") else "")
+                + f" · round trend: {trend_icon(tv)}" + strategy_counts(p))
+    if not m.get("trades"):
+        return "📊 Progress: no closed trades this round yet · /progress"
+    return (f"📊 This round: {m['trades']} closed · win {m['win_rate']}% · avg {_usd(m['expectancy_usd'], True)}/trade"
+            + " · /progress")
 
 
 def _group_lines(rows, limit=6):
@@ -413,49 +445,45 @@ def _group_lines(rows, limit=6):
 
 
 def scorecard_text(p, title="📈 <b>Progress scorecard</b>"):
+    """Scorecard scoped to the CURRENT round (P&L = balance vs the round's $100 start). All-time / earlier-round
+    figures appear only in the round-by-round section at the end."""
     if not p or p.get("error"):
         return "Progress scorecard unavailable right now."
-    w = p["windows"]
-    t = p["trend"]
-    lines = [f"{title} · PAPER", f"Settings version now: <code>{p['config_version']}</code>", ""]
-    R = p.get("rounds") or {}
-    cur = R.get("current")
-    if cur:
-        lines.append(f"🎯 <b>Current round {esc_label(cur['label'])}</b>: {cur['progress']} closed · "
-                     f"P&amp;L <b>{_usd(cur['pnl_usd'], True)}</b> on $100 · win {_p(cur['win_rate'])} · "
-                     f"avg {_usd(cur['expectancy_usd'], True)}/trade")
-    rt = R.get("round_trend") or {}
-    if rt.get("verdict") and rt["verdict"] != "not enough rounds yet":
-        lines.append(f"<b>Round trend:</b> {trend_icon(rt['verdict'])} — latest finished {esc_label(rt['latest_round'])} avg "
-                     f"{_usd(rt['latest_expectancy_usd'], True)}/trade vs earlier rounds "
-                     f"{_usd(rt['previous_expectancy_usd'], True)}/trade ({_usd(rt['delta_expectancy_usd'], True)})")
+    h = p.get("headline") or {}
+    CR = p.get("current_round") or {}
+    m = CR.get("metrics") or {}
+    label = h.get("label") or (f"Round {CR.get('round')}" if CR.get("round") else "Current round")
+    prog = h.get("progress") or f"{m.get('trades', 0)}/100"
+    pnl = h.get("pnl_usd") if h and not h.get("error") else m.get("pnl_usd")
+    pnl_pct = h.get("pnl_pct") if h and not h.get("error") else None
+    bal = h.get("balance")
+    lines = [f"🎯 <b>{esc_label(label)}: {_usd(bal) if bal is not None else '?'}</b> (<b>{_usd(pnl, True)}</b>"
+             + (f", {pnl_pct:+.1f}%" if pnl_pct is not None else "") + f" on $100 start) · {prog} trades",
+             f"{title} · PAPER · settings <code>{p['config_version']}</code>", ""]
+    if m.get("trades"):
+        lines.append(f"Closed in this round: win {_p(m['win_rate'])} · avg {_usd(m['expectancy_usd'], True)}/trade · "
+                     f"avg win {_usd(m['avg_win_usd'], True)} vs avg loss {_usd(m['avg_loss_usd'], True)} · "
+                     f"PF {_pf(m['profit_factor'])}")
     else:
-        lines.append("<b>Trend:</b> " + trend_icon(t["verdict"]) + " (last 25 vs previous 25)")
-        if "delta_expectancy_usd" in t:
-            lines.append(f"Last 25 avg {_usd(t['last']['expectancy_usd'], True)}/trade vs previous 25 "
-                         f"{_usd(t['previous']['expectancy_usd'], True)}/trade ({_usd(t['delta_expectancy_usd'], True)})")
-        else:
-            lines.append(f"<i>{t['detail']}</i>")
-        if rt.get("detail"):
-            lines.append(f"<i>Round-over-round: {rt['detail']}</i>")
-    if R.get("rounds"):
-        lines += ["", f"<b>Rounds ({R.get('size', ROUND_SIZE)} closed trades each, $100 start)</b>", "<pre>" + rounds_table(R) + "</pre>"]
-    lines.append("")
-    for key, label in (("last_10", "Last 10"), ("last_25", "Last 25"), ("last_50", "Last 50"), ("all_time", "All-time")):
-        line = window_line(label, w[key])
-        m = w[key]
-        if m["trades"]:
-            line += (f"\n   avg win {_usd(m['avg_win_usd'], True)} vs avg loss {_usd(m['avg_loss_usd'], True)} · "
-                     f"max DD {_usd(m['max_drawdown_usd'])} · total {_usd(m['pnl_usd'], True)}")
-        lines.append(line)
+        lines.append("No closed trades in this round yet.")
+    rc = p.get("round_comparison") or {}
+    tr = rc.get("trend") if isinstance(rc, dict) else None
+    if tr:
+        from .rounds import trend_text
+        lines.append(trend_text(tr))
+    for key, title in (("by_coin_type", "By coin type"), ("by_exit_reason", "By exit reason"), ("by_strategy", "By strategy")):
+        if CR.get(key):
+            lines += ["", f"<b>{title} (this round)</b>"] + _group_lines(CR[key])
+    if rc and not rc.get("error"):
+        from .rounds import comparison_text
+        lines += ["", comparison_text(rc)]
+    # cumulative context, clearly labelled and kept out of the headline
+    cum = []
     if p["by_day"]:
-        lines += ["", "<b>By day (Chicago)</b>"] + _group_lines(p["by_day"][::-1], 5)
-    if p["by_config_version"]:
-        lines += ["", "<b>By settings version</b>"] + _group_lines(p["by_config_version"], 5)
-    if p["by_coin_type"]:
-        lines += ["", "<b>By coin type</b>"] + _group_lines(p["by_coin_type"])
-    if p["by_exit_reason"]:
-        lines += ["", "<b>By exit reason</b>"] + _group_lines(p["by_exit_reason"])
-    if p.get("by_strategy"):
-        lines += ["", "<b>By strategy</b>"] + _group_lines(p["by_strategy"])
+        cum += ["<b>By calendar day (Chicago, all rounds)</b>"] + _group_lines(p["by_day"][::-1], 5)
+    at = (p.get("windows") or {}).get("all_time") or {}
+    if at.get("trades"):
+        cum.append(f"All-time closed trades: {at['trades']} · win {_p(at['win_rate'])} · total {_usd(at['pnl_usd'], True)}")
+    if cum:
+        lines += ["", "<i>Cumulative history (all rounds):</i>"] + cum
     return "\n".join(lines)

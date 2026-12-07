@@ -375,7 +375,7 @@ class TelegramFeed:
         s = self.desk.summary()
         restart = self.desk.cycle_no > 0
         lines = [f"{'🔄 Desk restarted' if restart else '✅ Desk started'} · <b>PAPER</b> · {self._local('%b %d %I:%M %p')}",
-                 f"Balance <b>{usd(s['balance'])}</b> · open positions {len(s['open'])} · closed trades {s['closed_trades']}",
+                 self._equity_line()[1] + f" · open positions {len(s['open'])}",
                  f"Profile: {esc(s.get('profile') or self.desk.cfg.get('profile', 'default'))}"
                  + (" · <b>entries PAUSED</b> (/resume)" if self.paused() else ""),
                  "You'll get every buy/sell instantly, a digest every minute, and alerts if something breaks. /help for commands."]
@@ -490,7 +490,7 @@ class TelegramFeed:
                 rej[reason_bucket(first)] += 1
         if rej:
             lines.append("Skipped mainly: " + ", ".join(f"{esc(k)} ({v})" for k, v in rej.most_common(4)))
-        dl = progress.digest_line(s.get("progress"))
+        dl = progress.digest_line(s.get("progress"), top_shown=bool((s.get("rounds") or {}).get("enabled") and (s.get("rounds") or {}).get("current_round") is not None))
         if dl:
             lines.append(dl)
         from .revival import revival_digest_line
@@ -658,7 +658,6 @@ class TelegramFeed:
     def cmd_status(self):
         s = self.desk.summary()
         _, eq = self._equity_line()
-        wr = f"{s['win_rate']}%" if s.get("win_rate") is not None else "n/a"
         lines = [f"📊 <b>Status</b> · PAPER · {self._local()}", eq,
                  f"Cash {usd(s['cash'])} · exposure {usd(s['exposure'])} · open {len(s['open'])}",
                  f"Round win rate {((s.get('rounds') or {}).get('round_closed_stats') or {}).get('win_rate_pct', 'n/a')}%",
@@ -699,9 +698,13 @@ class TelegramFeed:
         lines = [f"<b>Round {s['current_round']}</b>: {s['closed_in_round']}/{s['round_size']} closed · "
                  f"equity {usd(s['round_equity_now'])} ({money(s['round_pnl_usd'], True)} on ${rounds.start_balance:.0f})",
                  f"Closed so far: win {cs['win_rate_pct']:.0f}% · avg ${cs['avg_usd_per_trade']:+.2f}/trade"]
-        for h in reversed(s["history"][-8:]):
-            lines.append(f"• Round {h['round']}: P&amp;L ${h['pnl_usd']:+.2f} ({h['pnl_pct_on_start']:+.1f}%) · win "
-                         f"{h['win_rate_pct']:.0f}% · tuner changes {len(h['tuner_changes'])}")
+        from .rounds import comparison, comparison_text
+        try:
+            lines += ["", comparison_text(comparison(self.desk))]
+        except Exception as e:
+            lines.append(f"Round comparison unavailable ({esc(str(e)[:80])})")
+        lines += ["", f"<i>Cumulative (not the headline): calendar-day P&amp;L {money(self.desk.summary()['today_pnl'], True)} · "
+                      f"all-rounds realized {money(sum((h.get('pnl_usd') or 0) for h in s['history']) + cs['pnl_usd'], True)}</i>"]
         return "\n".join(lines)
 
     def cmd_pause(self):
