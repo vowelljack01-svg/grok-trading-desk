@@ -1,5 +1,5 @@
 """Dashboard + JSON API on $PORT: /  /api/summary  /health  /api/audit/verify"""
-import json, logging
+import json, logging, signal, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import clock
 
@@ -94,5 +94,15 @@ def make_handler(desk):
 
 def serve(desk, port):
     srv = ThreadingHTTPServer(("0.0.0.0", port), make_handler(desk))
+    srv.daemon_threads = True
     log.info("dashboard on :%s", port)
+
+    def _term(*_):
+        log.info("SIGTERM: shutting down (releases the leader lock)")
+        desk.stop_event.set()
+        threading.Thread(target=srv.shutdown, daemon=True).start()
+    signal.signal(signal.SIGTERM, _term)
+    signal.signal(signal.SIGINT, _term)
     srv.serve_forever()
+    srv.server_close()
+    desk.db.close()

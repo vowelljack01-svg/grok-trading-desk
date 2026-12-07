@@ -1,5 +1,5 @@
 """Long-running desk: scan loop (~45s), mark loop (~4s), equity snapshots, and the dashboard server."""
-import datetime, logging, os, threading, time
+import datetime, logging, os, sys, threading, time
 from . import clock, config, data, strategy
 from .agents import Analyst, Executor, Risk, Scout, Skeptic
 from .alerts import Alerts
@@ -32,6 +32,7 @@ class Desk:
         self.watch, self.last_scan, self.scan_errors, self.universe_stats = [], None, [], {}
         self.last_mark_ok, self.candle_lows = None, {}
         self.started_at = clock.iso()
+        self.is_leader = False
         self.stop_event = threading.Event()
         self.audit.append("LOGGER", "SERVICE_START", None, {"paper": True, "db": self.db.kind,
                                                              "open_positions": len(self.book.open), "cash": self.book.cash})
@@ -82,6 +83,7 @@ class Desk:
                 log.exception("pipeline error for %s", c.symbol)
                 self.audit.append("LOGGER", "PIPELINE_ERROR", c.mint, {"error": str(e)[:200]})
         self.last_scan = clock.iso()
+        self.db.set_meta("last_scan", self.last_scan)
         log.info("cycle %s: %s mints, %s usable, %s candidates, %s opened, %s errors", self.cycle_no, len(mints), len(toks),
                  len(cands), len(opened), len(errs))
         if self.cycle_no % 50 == 0:
@@ -184,6 +186,10 @@ class Desk:
             hist = b.db.query("SELECT ts, equity FROM equity ORDER BY id DESC LIMIT 600")[::-1]
             n_today = sum(1 for t in b.db.trades("1=1", order="opened_at DESC", limit=200)
                           if clock.local_day(self.cfg, clock.parse(t["opened_at"])) == today)
+        if self.last_scan is None and self.db.kind == "postgres":
+            ls = self.db.get_meta("last_scan")
+            if ls:
+                self.last_scan = ls
         stale = self.last_scan is None or clock.minutes_since(self.last_scan) > 5
         status = "LOCKED" if locked else ("STARTING" if self.last_scan is None else "DATA STALE" if stale else "SCANNING")
         return {
@@ -203,6 +209,7 @@ class Desk:
             "watch": self.watch[:5],
             "equity_history": [{"ts": h["ts"], "equity": round(h["equity"], 2)} for h in hist],
             "scan": {"cycle": self.cycle_no, "last_scan": self.last_scan, "last_mark": self.last_mark_ok, "universe": self.universe_stats,
+                     "leader": self.is_leader,
                      "errors": self.scan_errors[:5], "pumpportal": self.feed.status() if self.feed else None, "api_calls": data.STATS["calls"]},
             "config": {"stop_pct": self.cfg["strategy"]["stop_pct"], "activation_pct": self.cfg["strategy"]["activation_pct"],
                        "trail_pct": self.cfg["strategy"]["trail_pct"], "time_stop_minutes": self.cfg["strategy"]["time_stop_minutes"],
@@ -212,6 +219,9 @@ class Desk:
     # ---------------------------------------------------------------- loops
     def _loop(self, fn, interval, name):
         while not self.stop_event.is_set():
+            if self.db.leader_lost():
+                log.error("leader lock connection lost: stopping this instance so it cannot trade alongside a new leader")
+                os._exit(1)
             t0 = time.monotonic()
             try:
                 fn()
@@ -238,9 +248,36 @@ class Desk:
                              (self._equity_tick, tm["equity_snapshot_interval_s"], "equity")):
             threading.Thread(target=self._loop, args=(fn, iv, name), name=name, daemon=True).start()
 
+    # ---------------------------------------------------------------- single writer (leader) lock
+    def _leader_loop(self):
+        """Only one process may trade at a time. During a rolling deploy the old and new containers briefly overlap;
+        the new one serves the dashboard but waits until the old one releases the Postgres advisory lock."""
+        waited = False
+        while not self.stop_event.is_set():
+            if self.db.try_leader_lock():
+                self.is_leader = True
+                log.info("leader lock acquired%s: trading loops start", " (after waiting for the previous instance)" if waited else "")
+                self.cycle_no = int(self.db.get_meta("cycle_no", 0))
+                self.book.recover()
+                self.audit.append("LOGGER", "LEADER_ACQUIRED", None, {"waited": waited})
+                self.start()
+                return
+            if not waited:
+                log.info("another desk instance holds the leader lock; dashboard is up, trading waits")
+                waited = True
+            self.stop_event.wait(5)
+
+    def start_when_leader(self):
+        if self.db.kind != "postgres":
+            self.is_leader = True
+            self.start()
+            return
+        threading.Thread(target=self._leader_loop, name="leader", daemon=True).start()
+
 
 def main():
-    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+                        stream=sys.stdout)  # stdout: Railway tags stderr lines as errors
     from .pumpportal import PumpPortalFeed
     from .web import serve
     cfg = config.load()
@@ -249,7 +286,7 @@ def main():
         feed = PumpPortalFeed(cfg["universe"].get("pumpportal_recent_migrations", 60)).start()
     desk = Desk(cfg, feed=feed)
     log.info("PAPER desk up: db=%s balance=$%.2f open=%d", desk.db.kind, desk.book.equity(), len(desk.book.open))
-    desk.start()
+    desk.start_when_leader()
     serve(desk, int(os.environ.get("PORT", "8080")))
 
 

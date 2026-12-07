@@ -1,7 +1,9 @@
 """Storage: Postgres via DATABASE_URL, SQLite fallback (DESK_SQLITE_PATH, default ./desk.sqlite3).
 
 The audit_log table is append-only: this module exposes no update/delete for it."""
-import json, os, sqlite3, threading
+import json, logging, os, sqlite3, threading
+
+LEADER_LOCK_KEY = 727001
 
 SCHEMA = [
     """CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT)""",
@@ -74,10 +76,16 @@ class DB:
             try:
                 return self._exec(q, args)
             except Exception as e:
-                if self.kind == "postgres" and ("closed" in str(e).lower() or "connection" in str(e).lower()):
+                if self._is_conn_error(e):
                     self._reconnect()
                     return self._exec(q, args)
                 raise
+
+    def _is_conn_error(self, e):
+        if self.kind != "postgres":
+            return False
+        errs = tuple(x for x in (getattr(self._pg, "OperationalError", None), getattr(self._pg, "InterfaceError", None)) if x)
+        return (bool(errs) and isinstance(e, errs)) or bool(getattr(self.conn, "closed", False))
 
     def _exec(self, q, args):
         cur = self.conn.cursor()
@@ -149,6 +157,38 @@ class DB:
         with self.lock:
             cur = self.conn.cursor()
             cur.executemany(q, data)
+
+    def try_leader_lock(self):
+        """Postgres session-level advisory lock on a dedicated connection, held until this process exits/disconnects.
+        SQLite (local, single process) always succeeds."""
+        if self.kind != "postgres":
+            return True
+        lc = getattr(self, "_leader_conn", None)
+        if lc is not None and not lc.closed:
+            return True
+        try:
+            conn = self._pg.connect(self.url, autocommit=True)
+            ok = conn.execute("SELECT pg_try_advisory_lock(%s)", (LEADER_LOCK_KEY,)).fetchone()[0]
+            if ok:
+                self._leader_conn = conn
+                return True
+            conn.close()
+        except Exception as e:
+            logging.getLogger("desk.db").warning("leader lock check failed: %s", e)
+        return False
+
+    def leader_lost(self):
+        """True if we held the Postgres leader lock and its connection dropped (another instance may now lead)."""
+        lc = getattr(self, "_leader_conn", None)
+        return self.kind == "postgres" and lc is not None and lc.closed
+
+    def close(self):
+        for c in (getattr(self, "_leader_conn", None), self.conn):
+            try:
+                if c is not None:
+                    c.close()
+            except Exception:
+                pass
 
     def prune_snapshots(self, before_iso):
         self.execute("DELETE FROM snapshots WHERE ts < ?", (before_iso,))

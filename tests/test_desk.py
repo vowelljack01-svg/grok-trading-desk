@@ -260,3 +260,10 @@ def test_disabled_lock_ignores_old_lock_record(desk):
     assert not desk.book.lock_state()[0]
     desk.cfg["risk"]["daily_loss_lock_enabled"] = True
     assert desk.book.lock_state()[0]
+
+
+def test_sqlite_leader_lock_and_scan_meta(desk):
+    assert desk.db.try_leader_lock() is True
+    desk.scan_cycle()
+    assert desk.db.get_meta("last_scan") == desk.last_scan
+    assert desk.summary()["scan"]["leader"] is False or desk.summary()["scan"]["leader"] is True

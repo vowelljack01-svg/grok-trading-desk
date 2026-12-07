@@ -85,5 +85,9 @@ snapshot resolution, so treat it as an approximation.
 3. Add a Postgres database to the project; on the service set `DATABASE_URL=${{Postgres.DATABASE_URL}}`.
 4. Optional: `ALERT_WEBHOOK_URL`. Settings -> Networking -> Generate Domain to open the dashboard.
 5. Keep **1 replica** (the book lives in one process).
+6. Single-writer guard: with Postgres the trading loops only start once the process holds a Postgres advisory lock.
+   During a rolling deploy the new container serves the dashboard but waits until the old one exits (SIGTERM closes the
+   lock connection). If the lock connection drops while running, the process exits and Railway restarts it.
+   `railway.json` also sets `overlapSeconds: 0`. `/api/summary` shows `scan.leader`.
 
 Snapshots are pruned after `timing.snapshot_retention_days` (3) to keep the database small.

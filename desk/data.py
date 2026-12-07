@@ -5,7 +5,7 @@ Every host has its own client-side rate limiter so the service stays inside the 
   GeckoTerminal ~30 req/min                                                       -> we pace at <=24/min
   RugCheck      undocumented free tier                                            -> we pace at <=20/min, and cache 10 min
 """
-import json, threading, time, urllib.parse, urllib.request
+import json, threading, time, urllib.error, urllib.parse, urllib.request
 
 UA = "grok-trading-desk-paper/2.0"
 CURVE_DEX = {"pumpfun"}
@@ -18,6 +18,7 @@ RUGCHECK = "https://api.rugcheck.xyz/v1/tokens"
 class RateLimiter:
     def __init__(self, min_interval_s):
         self.min_interval = min_interval_s
+        self.base_interval = min_interval_s
         self.lock = threading.Lock()
         self.next_at = 0.0
 
@@ -28,8 +29,18 @@ class RateLimiter:
                 time.sleep(self.next_at - t)
             self.next_at = max(t, self.next_at) + self.min_interval
 
+    def penalize(self):
+        """Got a 429: slow this host down (up to 4x) and pause briefly."""
+        with self.lock:
+            self.min_interval = min(self.min_interval * 1.5, self.base_interval * 4)
+            self.next_at = max(self.next_at, time.monotonic() + 10)
 
-LIMITS = {"api.dexscreener.com": RateLimiter(0.4), "api.geckoterminal.com": RateLimiter(2.5), "api.rugcheck.xyz": RateLimiter(3.0)}
+    def relax(self):
+        with self.lock:
+            self.min_interval = max(self.base_interval, self.min_interval * 0.95)
+
+
+LIMITS = {"api.dexscreener.com": RateLimiter(0.4), "api.geckoterminal.com": RateLimiter(3.0), "api.rugcheck.xyz": RateLimiter(3.0)}
 STATS = {"calls": {}, "errors": {}, "last_ok": {}}
 
 
@@ -47,7 +58,14 @@ def get_json(url, headers=None, timeout=12):
         with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout) as r:
             out = json.load(r)
         STATS["last_ok"][host] = time.time()
+        if lim:
+            lim.relax()
         return out
+    except urllib.error.HTTPError as e:
+        STATS["errors"][host] = STATS["errors"].get(host, 0) + 1
+        if e.code == 429 and lim:
+            lim.penalize()
+        raise
     except Exception:
         STATS["errors"][host] = STATS["errors"].get(host, 0) + 1
         raise
