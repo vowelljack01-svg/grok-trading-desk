@@ -13,13 +13,16 @@ What it does (only on the instance holding the Postgres leader lock, i.e. when d
 Every Telegram failure is caught and logged; nothing here can raise into the trading loops.
 """
 import collections, datetime, itertools, html, json, logging, os, queue, re, threading, time, urllib.error, urllib.parse, urllib.request
+from zoneinfo import ZoneInfo
 
-from . import clock, data
+from . import clock, data, progress
 
 log = logging.getLogger("desk.telegram")
 
 PAUSE_KEY = "entries_paused"
 OFFSET_KEY = "telegram_update_offset"
+DAILY_KEY = "telegram_daily_scorecard_day"
+DAILY_SCORECARD_HOUR = 20
 MIN_SEND_GAP_S = 1.05
 MAX_LEN = 4000
 
@@ -295,7 +298,27 @@ class TelegramFeed:
                     self.send(self.digest_text())
                 except Exception:
                     log.exception("telegram digest failed")
+            try:
+                self._check_daily_scorecard()
+            except Exception:
+                log.exception("telegram daily scorecard failed")
             self.desk.stop_event.wait(2)
+
+    def _check_daily_scorecard(self):
+        """Daily scorecard at 8:00 PM Chicago (once per Chicago day; sent late if the desk was down at 8)."""
+        tz = ZoneInfo(self.desk.cfg.get("timezone", "America/Chicago"))
+        now = clock.now().astimezone(tz)
+        if now.hour < DAILY_SCORECARD_HOUR:
+            return
+        day = now.date().isoformat()
+        if self.desk.db.get_meta(DAILY_KEY) == day:
+            return
+        self.desk.db.set_meta(DAILY_KEY, day)
+        self.send(progress.scorecard_text(progress.build_progress(self.desk), title=f"🌙 <b>Daily scorecard</b> · {now.strftime('%b %d')}"),
+                  priority=True)
+
+    def cmd_progress(self):
+        return progress.scorecard_text(progress.build_progress(self.desk))
 
     def _all_trades(self):
         return self.desk.db.trades("1=1", order="opened_at DESC", limit=500)
@@ -446,6 +469,9 @@ class TelegramFeed:
                 rej[reason_bucket(first)] += 1
         if rej:
             lines.append("Skipped mainly: " + ", ".join(f"{esc(k)} ({v})" for k, v in rej.most_common(4)))
+        dl = progress.digest_line(s.get("progress"))
+        if dl:
+            lines.append(dl)
         lines.append("Health: " + self.health_line(s))
         return "\n".join(lines)
 
@@ -560,13 +586,14 @@ class TelegramFeed:
         cmd = text.split()[0].split("@")[0].lower()
         handler = {"/status": self.cmd_status, "/positions": self.cmd_positions, "/trades": self.cmd_trades,
                    "/pause": self.cmd_pause, "/resume": self.cmd_resume, "/help": self.cmd_help,
+                   "/progress": self.cmd_progress,
                    "/start": self.cmd_help}.get(cmd)
         reply = handler() if handler else f"Unknown command {esc(cmd)}. /help"
         self.send(reply, priority=True)
 
     def cmd_help(self):
         return ("<b>Commands</b>\n/status – balance, today's P&amp;L, health\n/positions – open positions with live P&amp;L\n"
-                "/trades – last 10 closed trades\n/pause – stop NEW entries (exits keep running)\n/resume – allow new entries\n"
+                "/trades – last 10 closed trades\n/progress – scorecard: is it getting better?\n/pause – stop NEW entries (exits keep running)\n/resume – allow new entries\n"
                 "/help – this list")
 
     def cmd_status(self):

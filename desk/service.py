@@ -319,6 +319,9 @@ def main():
         feed = PumpPortalFeed(cfg["universe"].get("pumpportal_recent_migrations", 60)).start()
     desk = Desk(cfg, feed=feed)
     log.info("PAPER desk up: db=%s balance=$%.2f open=%d", desk.db.kind, desk.book.equity(), len(desk.book.open))
+    from .progress import install_summary_hook, install_version_tag  # progress scorecard + per-trade config version
+    install_version_tag(desk)
+    install_summary_hook(desk)
     desk.start_when_leader()
     from .telegram import start_telegram  # Telegram live feed (no-op unless TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID are set)
     start_telegram(desk)

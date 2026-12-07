@@ -27,6 +27,10 @@ h3{margin:0 0 6px;font-size:15px;color:var(--mut);font-weight:600;text-transform
 <div class="card"><h3>Open trades</h3><div id="open"></div></div>
 <div class="card"><h3>Recent trades</h3><div id="recent"></div></div>
 <div class="card"><h3>What it's learning <span id="prof" class="mut"></span></h3><div id="learn"></div></div>
+<div class="card"><h3>Is it getting better?</h3><div id="prog"></div>
+<div class="mut" style="margin-top:10px">Equity curve (account balance)</div><svg id="peq" viewBox="0 0 300 120" preserveAspectRatio="none"></svg>
+<div class="mut" style="margin-top:6px">Rolling expectancy: avg $ per trade over the last 25 closed trades</div><svg id="pre" viewBox="0 0 300 120" preserveAspectRatio="none"></svg>
+<div id="pdet"></div></div>
 <div class="card"><h3>Coins it's watching</h3><div id="watch"></div></div>
 <div class="mut" style="text-align:center;padding:10px">Simulated trades only. No real money, wallet or orders. Auto-refreshes every 10s.</div>
 </div><script>
@@ -50,6 +54,23 @@ $("open").innerHTML=d.open.length?d.open.map(o=>`<div class="item"><div class="r
 $("recent").innerHTML=d.recent.length?d.recent.map(t=>`<div class="item"><div class="row"><a href="${esc(t.url)}" target="_blank">${esc(t.symbol)}</a><span class="${sg(t.pnl_usd)}">${t.pnl_usd>=0?"+":""}${usd(t.pnl_usd)}</span></div><div class="mut">${esc(t.reason)} · ${esc(t.closed_local)}</div></div>`).join(""):'<div class="mut">No closed trades yet</div>';
 const L=d.learning||{};const tbl=(title,rows)=>`<div class="mut" style="margin-top:8px">${title}</div>`+(rows&&rows.length?rows.map(r=>`<div class="item"><div class="row"><span>${esc(r.group.replace("_"," "))}</span><span class="${sg(r.pnl_usd)}">${r.pnl_usd>=0?"+":""}${usd(r.pnl_usd)}</span></div><div class="mut">${r.trades} trade${r.trades==1?"":"s"} · win ${r.win_rate==null?"–":r.win_rate+"%"}${r.avg_hold_min!=null?" · avg hold "+r.avg_hold_min+"m":""}</div></div>`).join(""):'<div class="mut">No closed trades yet</div>');
 $("prof").textContent=d.profile?("· "+d.profile+" mode"):"";$("learn").innerHTML=tbl("By coin type",L.by_coin_type)+tbl("By exit reason",L.by_exit_reason);
+(()=>{const P=d.progress;if(!P||P.error){$("prog").innerHTML='<div class="mut">Scorecard unavailable</div>';return}
+const W=P.windows,T=P.trend;const icon={improving:"📈 Improving",worse:"📉 Worse",flat:"➡️ Flat"}[T.verdict]||"⏳ Not enough trades yet";
+const pf=x=>x==null?"–":x==="inf"?"∞":x.toFixed(2);const m=x=>x==null?"–":(x>=0?"+":"-")+"$"+Math.abs(x).toFixed(2);
+const wl=(lab,w)=>w.trades?`<div class="item"><div class="row"><span>${lab}</span><span class="${sg(w.expectancy_usd)}">${m(w.expectancy_usd)}/trade</span></div>
+<div class="mut">${w.trades} trades · win ${w.win_rate}% · avg win ${m(w.avg_win_usd)} vs avg loss ${m(w.avg_loss_usd)} · PF ${pf(w.profit_factor)} · max DD $${(w.max_drawdown_usd||0).toFixed(2)}</div></div>`:`<div class="item"><div class="row"><span>${lab}</span><span class="mut">no closed trades</span></div></div>`;
+let h=`<div style="font-size:22px;font-weight:700">${icon}</div><div class="mut">${T.delta_expectancy_usd!=null?`Last 25 avg ${m(T.last.expectancy_usd)}/trade vs previous 25 ${m(T.previous.expectancy_usd)}/trade`:`Last 25: ${T.last.trades} trades · the 25 before: ${T.previous.trades} (need ${T.min_trades_each}+ in each)`}</div>`;
+h+=`<div class="mut" style="margin-top:6px">Settings version now: <code>${esc(P.config_version)}</code></div>`;
+h+=wl("Last 10",W.last_10)+wl("Last 25",W.last_25)+wl("Last 50",W.last_50)+wl("All-time",W.all_time);
+const gt=(title,rows)=>rows&&rows.length?`<div class="mut" style="margin-top:8px">${title}</div>`+rows.map(r=>`<div class="item"><div class="row"><span>${esc(String(r.group).replace("_"," "))}</span><span class="${sg(r.pnl_usd)}">${m(r.pnl_usd)}</span></div><div class="mut">${r.trades} trades · win ${r.win_rate}% · avg ${m(r.expectancy_usd)}/trade · PF ${pf(r.profit_factor)}</div></div>`).join(""):"";
+h+=gt("By day (Chicago)",(P.by_day||[]).slice().reverse())+gt("By settings version",P.by_config_version)+gt("By coin type",P.by_coin_type)+gt("By exit reason",P.by_exit_reason);
+$("prog").innerHTML=h;
+const line=(id,vals,zero)=>{const el=$(id);if(!vals||vals.length<2){el.innerHTML='<text x="4" y="60" fill="#8a93a6" font-size="11">Not enough data yet</text>';return}
+let mn=Math.min(...vals),mx=Math.max(...vals);if(zero){mn=Math.min(mn,0);mx=Math.max(mx,0)}const rg=(mx-mn)||1;
+const y=v=>(112-(v-mn)/rg*104).toFixed(1);const pts=vals.map((v,i)=>`${(i/(vals.length-1)*300).toFixed(1)},${y(v)}`).join(" ");
+const zl=zero?`<line x1="0" x2="300" y1="${y(0)}" y2="${y(0)}" stroke="#3a4050" stroke-dasharray="4 3"/>`:"";
+const last=vals[vals.length-1];el.innerHTML=zl+`<polyline fill="none" stroke="${(zero?last>=0:last>=vals[0])?"#22c55e":"#ef4444"}" stroke-width="2" points="${pts}"/><text x="2" y="10" fill="#8a93a6" font-size="9">${zero?m(mx):usd(mx)}</text><text x="2" y="118" fill="#8a93a6" font-size="9">${zero?m(mn):usd(mn)}</text>`};
+line("peq",(P.equity_curve||[]).map(p=>p.equity),false);line("pre",(P.rolling_expectancy||[]).map(p=>p.expectancy_usd),true);})();
 $("watch").innerHTML=d.watch.length?d.watch.map(w=>`<div class="item"><div class="row"><a href="${esc(w.url)}" target="_blank">${esc(w.symbol)}</a><span class="mut">${w.chg_1h==null?"":(w.chg_1h>0?"+":"")+w.chg_1h+"% 1h"}</span></div><div class="mut">${esc(w.plain)}</div></div>`).join(""):'<div class="mut">First scan running…</div>';
 }catch(e){$("st").textContent="OFFLINE"}}
 load();setInterval(load,10000);
