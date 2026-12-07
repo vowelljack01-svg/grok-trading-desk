@@ -69,6 +69,59 @@ def _group_of(url):
     return dex_group(url) if host == "api.dexscreener.com" else host
 
 
+# ---- request priority (DexScreener 'dex-data' group): open-position marks first.
+# A client-side token bucket keeps total DexScreener data calls well under the published ~300/min, and keeps a reserve
+# that only the mark loop may spend; after a 429 back-off ends, marks get the first calls (others wait a little longer).
+_PRIO = threading.local()
+DEX_BUCKET = {"cap": 40.0, "rate": 100.0 / 60, "tokens": 40.0, "at": time.monotonic(), "reserve": 15.0,
+              "low_wait_s": 1.0, "low_after_backoff_s": 15.0}
+_BUCKET_LOCK = threading.Lock()
+STATS.setdefault("budget_denied", 0)
+
+
+class priority:
+    """with data.priority("mark"): ... -> requests in this thread are open-position marks (top priority)."""
+    def __init__(self, level):
+        self.level = level
+
+    def __enter__(self):
+        self.prev = getattr(_PRIO, "level", None)
+        _PRIO.level = self.level
+
+    def __exit__(self, *a):
+        _PRIO.level = self.prev
+
+
+def is_mark():
+    return getattr(_PRIO, "level", None) == "mark"
+
+
+def _take_dex_token(url):
+    """Spend one bucket token for a dex-data call; low-priority calls keep the reserve for marks. Raises a 429-style
+    error (no network call made) when a low-priority call can't get a token within low_wait_s."""
+    b = DEX_BUCKET
+    deadline = time.monotonic() + (0 if is_mark() else b["low_wait_s"])
+    while True:
+        with _BUCKET_LOCK:
+            t = time.monotonic()
+            b["tokens"] = min(b["cap"], b["tokens"] + (t - b["at"]) * b["rate"])
+            b["at"] = t
+            floor = 1.0 if is_mark() else 1.0 + b["reserve"]
+            ended = _BACKOFF_ENDED.get("dex-data", 0)
+            if not is_mark() and time.time() - ended < b["low_after_backoff_s"]:
+                floor = 1e9            # just out of a back-off: marks go first
+            if b["tokens"] >= floor:
+                b["tokens"] -= 1
+                return
+        if time.monotonic() >= deadline:
+            STATS["budget_denied"] += 1
+            raise urllib.error.HTTPError(url, 429, "Too Many Requests (budget reserved for marks)", None, None)
+        time.sleep(0.25)
+
+
+_BACKOFF_ENDED = {}
+
+
 def is_rate_limited(e):
     return isinstance(e, urllib.error.HTTPError) and e.code == 429
 
@@ -99,6 +152,9 @@ def get_json(url, headers=None, timeout=12, ttl=0, stale_ok=True):
         if hit:
             return hit[1]
     b = _BACKOFF.get(group)
+    if b and time.time() >= b["until"] and not b.get("ended_noted"):
+        _BACKOFF_ENDED[group] = time.time()
+        b["ended_noted"] = True
     if b and time.time() < b["until"]:
         hit = _cached_response(url, DEX_STALE_MAX_S) if stale_ok else None
         if hit:
@@ -106,6 +162,8 @@ def get_json(url, headers=None, timeout=12, ttl=0, stale_ok=True):
             return hit[1]
         raise urllib.error.HTTPError(url, 429, "Too Many Requests (backing off)", None, None)
     host = urllib.parse.urlparse(url).netloc
+    if group == "dex-data":
+        _take_dex_token(url)
     lim = LIMITS.get(host)
     if lim:
         lim.wait()
@@ -257,11 +315,17 @@ def token_pairs(mints, ttl=PAIR_TTL_S):
     return out
 
 
-def lookup(mints):
-    """DexScreener batch lookup (<=30 mints/call). {mint: token}. Raises on total failure."""
+PIPELINE_PAIR_TTL_S = 15.0  # scan/pipeline/waitlist re-checks reuse pairs this fresh (the scan's own batch lookup)
+
+
+def lookup(mints, ttl=None):
+    """DexScreener batch lookup (<=30 mints/call). {mint: token}. Raises on total failure.
+    Marks (data.priority("mark")) use the short pair cache; everything else reuses pairs up to PIPELINE_PAIR_TTL_S old."""
     out = {}
     now = time.time() * 1000
-    for m, pairs in token_pairs(mints).items():
+    if ttl is None:
+        ttl = PAIR_TTL_S if is_mark() else PIPELINE_PAIR_TTL_S
+    for m, pairs in token_pairs(mints, ttl=ttl).items():
         t = build_token(m, pairs, now)
         if t:
             out[m] = t

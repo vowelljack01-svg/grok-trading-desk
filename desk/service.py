@@ -82,7 +82,9 @@ class Desk:
         cands = [c for c in cands if not self.brain.waiting(c.mint)]
         held = set(t["mint"] for t in self.book.open.values())
         try:
-            self.shadow.update(toks)
+            # counterfactuals: prices from this scan's batch lookup every scan; one extra batched lookup for coins that
+            # dropped out of the scan universe only every 4th scan (low priority; skipped when the budget is tight)
+            self.shadow.update(toks, allow_lookup=self.cycle_no % 4 == 0)
         except Exception:
             log.exception("shadow update failed")
         wtoks = dict(toks)
@@ -170,7 +172,8 @@ class Desk:
             return []
         trades = list(self.book.open.values())
         try:
-            toks = self.md.lookup([t["mint"] for t in trades])
+            with data.priority("mark"):    # open-position marks get the top share of the DexScreener budget
+                toks = self.md.lookup([t["mint"] for t in trades])
         except Exception as e:
             log.warning("mark lookup failed: %s", e)
             toks = None

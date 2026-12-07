@@ -52,12 +52,12 @@ class ShadowTracker:
                 if st["row"]["mint"] == mint:
                     st["entered"] = True
 
-    def update(self, toks):
-        """Feed fresh prices (dict mint -> tok). Looks up any missing mints in one batched call."""
+    def update(self, toks, allow_lookup=True):
+        """Feed fresh prices (dict mint -> tok). Optionally looks up missing mints in one batched (<=30) call."""
         if not self.active:
             return
         need = [st["row"]["mint"] for st in self.active.values() if st["row"]["mint"] not in toks]
-        if need:
+        if need and allow_lookup:
             try:
                 toks = {**toks, **self.desk.md.lookup(list(dict.fromkeys(need))[:30])}
             except Exception as e:

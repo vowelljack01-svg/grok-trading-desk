@@ -189,3 +189,19 @@ def test_dev_sell_watch_exits_position(desk):
     closed = desk.mark_cycle()
     row = desk.db.one("SELECT exit_reason FROM trades WHERE id=?", (t["id"],))
     assert row["exit_reason"].startswith("dev sold")
+
+
+def test_dex_budget_keeps_reserve_for_marks():
+    import urllib.error
+    from desk import data
+    b = data.DEX_BUCKET
+    old = dict(b)
+    try:
+        b.update(tokens=10.0, at=time.monotonic(), rate=0.0, low_wait_s=0.0)
+        with pytest.raises(urllib.error.HTTPError):
+            data._take_dex_token("https://api.dexscreener.com/tokens/v1/solana/x")   # below reserve: denied
+        with data.priority("mark"):
+            data._take_dex_token("https://api.dexscreener.com/tokens/v1/solana/x")   # marks may use the reserve
+        assert b["tokens"] == pytest.approx(9.0)
+    finally:
+        b.update(old)
