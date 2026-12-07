@@ -242,6 +242,9 @@ class Risk(_Agent):
                 "cash": max(0.0, self.book.cash / (1 + fee))}
         if r.get("per_trade_pct_of_equity"):
             caps["per_trade_target"] = eq * r["per_trade_pct_of_equity"] / 100
+            # first tune (2026-12-07): bonding-curve trades lose via gap-through stops (24/29 stop-outs, avg -27%);
+            # halve their size. RISK still applies every cap, so this can only shrink.
+            caps["per_trade_target"] *= float((r.get("stage_size_mult") or {}).get(tok["stage"], 1.0))
         if r.get("risk_per_trade_check_enabled", True):
             caps["risk_per_trade"] = eq * r["max_risk_per_trade_pct"] / 100 / loss_frac
         mult = st.get("min_liq_multiple_of_size") or 0

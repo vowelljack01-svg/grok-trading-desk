@@ -111,7 +111,10 @@
       "cooldown_minutes": 60
     },
     "per_trade_pct_of_equity": 10,
-    "risk_per_trade_check_enabled": false
+    "risk_per_trade_check_enabled": false,
+    "stage_size_mult": {
+      "bonding_curve": 0.5
+    }
   },
   "profile": "learning"
 }
