@@ -19,6 +19,7 @@ from . import clock, data
 log = logging.getLogger("desk.telegram")
 
 PAUSE_KEY = "entries_paused"
+OFFSET_KEY = "telegram_update_offset"
 MIN_SEND_GAP_S = 1.05
 MAX_LEN = 4000
 
@@ -400,6 +401,12 @@ class TelegramFeed:
         for r in rows:
             latest[r["mint"]] = r  # keep newest per coin
         cycles = {r["cycle"] for r in rows}
+        if not rows:  # no scan finished inside the window: fall back to the most recent scan
+            last = self.desk.db.one("SELECT MAX(cycle) AS c FROM snapshots")
+            if last and last["c"] is not None:
+                rows = self.desk.db.query("SELECT ts, cycle, mint, symbol, stage, url, verdict, reasons, chg_1h, signal_strength "
+                                          "FROM snapshots WHERE cycle = ?", (last["c"],))
+                latest = {r["mint"]: r for r in rows}
         sigs = self.desk.db.query("SELECT agent, verdict, symbol, reasons FROM signals WHERE ts >= ?", (since,))
         return list(latest.values()), len(cycles), sigs
 
@@ -410,11 +417,18 @@ class TelegramFeed:
         lines = [f"⏱ <b>{self._local()}</b> · PAPER" + (" · ⏸ entries paused" if self.paused() else ""), eq_line]
         if s["open"]:
             lines.append(f"<b>Open ({len(s['open'])})</b>")
-            lines += self._open_lines(s, 8)
+            lines += self._open_lines(s, 12)
         else:
             lines.append("Open: none")
         grad = sum(1 for r in snaps if r["stage"] == "graduated")
-        lines.append(f"Scanned: <b>{len(snaps)}</b> coins ({grad} grad / {len(snaps) - grad} curve) in {n_cycles} scan(s)")
+        if n_cycles:
+            lines.append(f"Scanned: <b>{len(snaps)}</b> coins ({grad} grad / {len(snaps) - grad} curve) in {n_cycles} scan(s)")
+        elif snaps:
+            age = dur(clock.minutes_since(max(r["ts"] for r in snaps)))
+            lines.append(f"No scan finished this minute · last scan ({age} ago): <b>{len(snaps)}</b> coins "
+                         f"({grad} grad / {len(snaps) - grad} curve)")
+        else:
+            lines.append("Scanned: no scans yet")
         cands = [r for r in snaps if r["verdict"] == "candidate"]
         if cands:
             cands.sort(key=lambda r: -(r.get("signal_strength") or 0))
@@ -435,10 +449,18 @@ class TelegramFeed:
         lines.append("Health: " + self.health_line(s))
         return "\n".join(lines)
 
+    def _last_scan(self):
+        if self.desk.last_scan:
+            return self.desk.last_scan
+        try:
+            return self.desk.db.get_meta("last_scan")
+        except Exception:
+            return None
+
     def health_line(self, s=None):
         s = s or self.desk.summary()
         parts = []
-        ls = s["scan"].get("last_scan")
+        ls = s["scan"].get("last_scan") or self._last_scan()
         parts.append(f"last scan {dur(clock.minutes_since(ls))} ago" if ls else "no scan yet")
         if self.health_bad:
             parts.append("⚠️ " + "; ".join(esc(v) for v in self.health_bad.values()))
@@ -459,7 +481,7 @@ class TelegramFeed:
         except Exception as e:
             bad["db"] = f"database error: {type(e).__name__}"
         # scan freshness
-        ls = d.last_scan or (d.db.get_meta("last_scan") if "db" not in bad else None)
+        ls = self._last_scan() if "db" not in bad else d.last_scan
         limit_min = max(3.0, d.cfg["timing"]["scan_interval_s"] * 3 / 60)
         if ls and clock.minutes_since(ls) > limit_min:
             bad["scan"] = f"no scan for {dur(clock.minutes_since(ls))}"
@@ -495,10 +517,12 @@ class TelegramFeed:
 
     # ------------------------------------------------------------ commands
     def _poll_loop(self):
-        # drop any backlog so old commands aren't replayed after a restart
-        r = self.api.call("getUpdates", {"timeout": 0, "offset": -1, "allowed_updates": ["message"]}, timeout=15)
-        if r.get("ok") and r.get("result"):
-            self.update_offset = r["result"][-1]["update_id"] + 1
+        # Continue after the last update we handled (persisted in meta) so commands sent while the desk was
+        # restarting are still answered, and already-handled ones are never replayed.
+        try:
+            self.update_offset = self.desk.db.get_meta(OFFSET_KEY)
+        except Exception:
+            self.update_offset = None
         while not self.desk.stop_event.is_set():
             if not self.desk.is_leader:
                 self.desk.stop_event.wait(3)
@@ -522,6 +546,10 @@ class TelegramFeed:
                     self._handle_update(u)
                 except Exception:
                     log.exception("telegram command failed")
+                try:
+                    self.desk.db.set_meta(OFFSET_KEY, self.update_offset)
+                except Exception:
+                    log.warning("telegram: could not persist update offset")
 
     def _handle_update(self, u):
         msg = u.get("message") or {}
