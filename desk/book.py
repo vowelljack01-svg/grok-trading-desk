@@ -19,6 +19,7 @@ class Book:
                 self.db.set_meta("cash", start)
                 self.audit.append("LOGGER", "BOOK_INIT", None, {"starting_balance": start, "paper": True})
             self.starting_balance = float(start)
+            self._breach_day = None
             self.cash = float(self.db.get_meta("cash", start))
             self.open = {t["id"]: t for t in self.db.trades("status='open'", order="opened_at")}
 
@@ -55,22 +56,49 @@ class Book:
         if os.environ.get("DESK_PAUSED", "").lower() in ("1", "true", "yes"):
             return True, "paused by operator (DESK_PAUSED)"
         lk = self.db.get_meta("lock")
-        if lk and lk.get("day") == clock.local_day(self.cfg):
+        if self.loss_lock_enabled() and lk and lk.get("day") == clock.local_day(self.cfg):
             return True, lk["reason"]
         return False, None
 
-    def enforce_daily_loss(self):
+    def loss_lock_enabled(self):
+        """Owner change: in paper mode the daily loss limit does NOT lock the desk unless explicitly enabled."""
+        return bool(self.cfg["risk"].get("daily_loss_lock_enabled", False))
+
+    def daily_loss_budget(self):
+        """Today's P&L vs the daily loss budget (for the dashboard, whether or not the lock is enabled)."""
         pnl, start = self.daily_pnl()
         limit = start * self.cfg["risk"]["daily_loss_limit_pct"] / 100
-        locked, _ = self.lock_state()
-        if not locked and start > 0 and pnl <= -limit:
+        used = max(0.0, -pnl)
+        breached = start > 0 and pnl <= -limit
+        return {"today_pnl": round(pnl, 2), "limit_usd": round(limit, 2), "limit_pct": self.cfg["risk"]["daily_loss_limit_pct"],
+                "used_usd": round(used, 2), "used_pct_of_budget": round(used / limit * 100, 1) if limit else 0.0,
+                "breached": breached, "lock_enabled": self.loss_lock_enabled()}
+
+    def enforce_daily_loss(self):
+        """Returns True if NEW entries are blocked by the daily-loss lock.
+
+        Owner change: in paper mode the daily loss limit does not lock the desk (risk.daily_loss_lock_enabled, default
+        false). The breach is still logged once per Chicago day and shown on the dashboard."""
+        pnl, start = self.daily_pnl()
+        limit = start * self.cfg["risk"]["daily_loss_limit_pct"] / 100
+        if not (start > 0 and pnl <= -limit):
+            return self.lock_state()[0]
+        if not self.loss_lock_enabled():
+            today = clock.local_day(self.cfg)
+            if self._breach_day != today:
+                self._breach_day = today
+                self.audit.append("RISK", "DAILY_LOSS_BREACH", None,
+                                  {"today_pnl": round(pnl, 2), "limit_usd": round(limit, 2),
+                                   "note": "daily_loss_lock_enabled=false (paper): keep trading"})
+            return False
+        if not self.lock_state()[0]:
             reason = (f"daily loss limit hit: {pnl:+.2f} today (limit -{self.cfg['risk']['daily_loss_limit_pct']}% = "
                       f"-${limit:.2f}); no new trades until tomorrow ({self.cfg['timezone']})")
             self.db.set_meta("lock", {"day": clock.local_day(self.cfg), "reason": reason, "at": clock.iso()})
             self.audit.append("RISK", "DESK_LOCK", None, {"reason": reason, "equity": self.equity()})
             self.alerts.send("desk_lock", {"reason": reason, "equity": round(self.equity(), 2)})
             return True
-        return locked
+        return self.lock_state()[0]
 
     def loss_streak(self):
         ls = self.cfg["risk"]["loss_streak"]

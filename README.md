@@ -25,6 +25,12 @@ trail is unarmed. Gap-through is conservative: if the price is already below the
 price; a 1-minute candle wick below the stop (GeckoTerminal, checked every 60s) fills at the stop. Every fill pays
 the stage slippage + fee (graduated: 2% + 0.5% each way). Loss-streak pause exists but is off.
 
+**Daily loss limit (owner change):** `risk.daily_loss_lock_enabled` defaults to **false**, so in paper mode hitting
+the 30% daily loss budget does **not** lock the desk; it keeps trading to collect data. The dashboard shows a
+"Today's loss vs budget" bar (`daily_loss_budget` in `/api/summary`), and the breach is audit-logged once per
+Chicago day as `DAILY_LOSS_BREACH`. Set it to `true` (or `DESK__risk__daily_loss_lock_enabled=true`) to restore the
+lock-until-next-Chicago-day behaviour. `DESK_PAUSED=1` still blocks new entries either way.
+
 Data (free, keyless, client-side rate-limited): DexScreener, GeckoTerminal, RugCheck, plus PumpPortal's free
 websocket (`wss://pumpportal.fun/api/data`, migrations feed the scout; data only, never trades).
 

@@ -91,6 +91,7 @@
     "per_coin_cap_pct": 40,
     "max_total_exposure_pct": 50,
     "daily_loss_limit_pct": 30,
+    "daily_loss_lock_enabled": false,
     "min_trade_usd": 10,
     "loss_streak": {"pause_enabled": false, "pause_after": 3, "cooldown_minutes": 60}
   }

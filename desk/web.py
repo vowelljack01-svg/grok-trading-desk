@@ -19,6 +19,9 @@ h3{margin:0 0 6px;font-size:15px;color:var(--mut);font-weight:600;text-transform
 <div class="card"><div class="row"><span class="pill" id="st">…</span><span class="mut">PAPER MONEY · <span id="upd"></span></span></div>
 <div id="lock" class="mut" style="margin-top:6px"></div>
 <div class="big" id="bal">$–</div><div id="today"></div></div>
+<div class="card"><div class="row"><h3 style="margin:0">Today's loss vs budget</h3><span id="bud" class="mut"></span></div>
+<div style="background:#262a33;border-radius:99px;height:10px;margin-top:8px;overflow:hidden"><div id="bar" style="height:10px;width:0;background:var(--g);border-radius:99px"></div></div>
+<div id="budnote" class="mut" style="margin-top:6px"></div></div>
 <div class="card grid"><div><b id="wr">–</b><span class="mut">win rate</span></div><div><b id="nt">–</b><span class="mut">trades today</span></div><div><b id="tot">–</b><span class="mut">all-time</span></div></div>
 <div class="card"><h3>Balance</h3><svg id="ch" viewBox="0 0 300 120" preserveAspectRatio="none"></svg></div>
 <div class="card"><h3>Open trades</h3><div id="open"></div></div>
@@ -33,6 +36,10 @@ async function load(){try{const d=await (await fetch("/api/summary",{cache:"no-s
 const st=$("st");st.textContent=d.status;st.style.background=d.status=="SCANNING"?"#14532d":d.status=="LOCKED"?"#7f1d1d":"#713f12";
 $("lock").textContent=d.lock_reason?("Locked: "+d.lock_reason):"";$("upd").textContent=d.updated_local;
 $("bal").textContent=usd(d.balance);$("today").innerHTML=`<span class="${sg(d.today_pnl)}">${d.today_pnl>=0?"+":""}${usd(d.today_pnl)} today (${d.today_pnl_pct}%)</span>`;
+const b=d.daily_loss_budget||{};const pct=Math.min(100,b.used_pct_of_budget||0);
+$("bud").textContent=`${usd(b.used_usd||0)} of ${usd(b.limit_usd||0)} (${b.limit_pct}%)`;
+const bar=$("bar");bar.style.width=pct+"%";bar.style.background=pct>=100?"#ef4444":pct>=60?"#eab308":"#22c55e";
+$("budnote").textContent=b.breached?(b.lock_enabled?"Over the daily loss budget - desk locked.":"Over the daily loss budget - still trading (paper, lock off)."):(b.lock_enabled?"Desk locks at the budget.":"Lock is off (paper): keeps trading past the budget.");
 $("wr").textContent=d.win_rate==null?"–":d.win_rate+"%";$("nt").textContent=d.trades_today;$("tot").innerHTML=`<span class="${sg(d.total_pnl)}">${usd(d.total_pnl)}</span>`;
 const h=d.equity_history.map(p=>p.equity);if(h.length>1){const mn=Math.min(...h),mx=Math.max(...h),rg=(mx-mn)||1;
 const pts=h.map((v,i)=>`${(i/(h.length-1)*300).toFixed(1)},${(112-(v-mn)/rg*104).toFixed(1)}`).join(" ");

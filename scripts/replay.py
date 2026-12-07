@@ -55,7 +55,7 @@ def run(cfg, rows):
                 last_seen[m] = now
                 del openp[m]
         eq = equity(prices)
-        if eq - day_start <= -day_start * rk["daily_loss_limit_pct"] / 100:
+        if rk.get("daily_loss_lock_enabled", False) and eq - day_start <= -day_start * rk["daily_loss_limit_pct"] / 100:
             locked_day = d
         if locked_day == d:
             continue

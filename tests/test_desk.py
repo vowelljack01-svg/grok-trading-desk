@@ -194,6 +194,7 @@ def test_time_stop_only_unarmed(desk):
 
 # ---------------------------------------------------------------- daily lock + recovery
 def test_daily_lock_until_next_chicago_day(desk):
+    desk.cfg["risk"]["daily_loss_lock_enabled"] = True
     open_trade(desk)
     desk.md.toks[MINT] = tok(0.0001)          # -99% gap: lose ~$40 > $30 limit
     desk.mark_cycle()
@@ -234,3 +235,28 @@ def test_summary_shape(desk):
     for k in ("status", "balance", "today_pnl", "win_rate", "trades_today", "open", "recent", "watch", "equity_history", "lock_reason"):
         assert k in s
     assert s["open"][0]["exit_rule"].startswith("stop")
+
+
+def test_daily_loss_lock_off_by_default_keeps_trading(desk):
+    assert desk.cfg["risk"]["daily_loss_lock_enabled"] is False
+    open_trade(desk)
+    desk.md.toks[MINT] = tok(0.0001)          # lose ~$40 > $30 budget
+    desk.mark_cycle()
+    assert not desk.book.lock_state()[0]
+    b = desk.book.daily_loss_budget()
+    assert b["breached"] and b["used_usd"] > b["limit_usd"] and b["lock_enabled"] is False
+    s = desk.summary()
+    assert s["status"] != "LOCKED" and s["daily_loss_budget"]["breached"]
+    assert not any(e == "desk_lock" for e, _ in desk.alerts.events)
+    ev = [r["event"] for r in desk.db.query("SELECT event FROM audit_log")]
+    assert ev.count("DAILY_LOSS_BREACH") == 1
+    m2 = "LOCKmint1111111111111111111111111111111pump"
+    desk.md.toks = {m2: tok(mint=m2)}
+    assert len(desk.scan_cycle()["opened"]) == 1   # keeps trading past the budget
+
+
+def test_disabled_lock_ignores_old_lock_record(desk):
+    desk.db.set_meta("lock", {"day": clock.local_day(desk.cfg), "reason": "old lock", "at": clock.iso()})
+    assert not desk.book.lock_state()[0]
+    desk.cfg["risk"]["daily_loss_lock_enabled"] = True
+    assert desk.book.lock_state()[0]
