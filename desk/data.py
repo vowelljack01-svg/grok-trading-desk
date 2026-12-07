@@ -41,10 +41,70 @@ class RateLimiter:
 
 
 LIMITS = {"api.dexscreener.com": RateLimiter(0.4), "api.geckoterminal.com": RateLimiter(3.0), "api.rugcheck.xyz": RateLimiter(3.0)}
-STATS = {"calls": {}, "errors": {}, "last_ok": {}}
+STATS = {"calls": {}, "errors": {}, "last_ok": {}, "rate_limited": {}, "stale_served": {}}
+
+# DexScreener limits are per client IP and per endpoint group: ~60 req/min shared by the profile/boost/CTO lists,
+# ~300 req/min shared by search + token/pair lookups. Railway egress IPs can be shared with other tenants, so we
+# stay well under both, back off hard on 429, and serve the last good response instead of failing.
+DEX_LIST_TTL_S = 240        # profile/boost/CTO lists change slowly
+DEX_BACKOFF_BASE_S = 30     # first 429 -> pause this endpoint group 30s, then 60s, 120s (cap)
+DEX_BACKOFF_MAX_S = 120
+DEX_STALE_MAX_S = 900       # serve a cached response for up to 15 min while the group is backed off / failing
+
+_RESP_CACHE = {}            # url -> (fetched_at, payload)
+_RESP_LOCK = threading.Lock()
+_BACKOFF = {}               # group -> {"until": ts, "strikes": n, "since": ts, "count": n}
 
 
-def get_json(url, headers=None, timeout=12):
+def dex_group(url):
+    """Rate-limit group for a DexScreener URL: 'dex-lists' (60/min) or 'dex-data' (300/min)."""
+    path = urllib.parse.urlparse(url).path
+    if any(k in path for k in ("token-profiles", "token-boosts", "community-takeovers", "/orders/", "/ads/")):
+        return "dex-lists"
+    return "dex-data"
+
+
+def _group_of(url):
+    host = urllib.parse.urlparse(url).netloc
+    return dex_group(url) if host == "api.dexscreener.com" else host
+
+
+def is_rate_limited(e):
+    return isinstance(e, urllib.error.HTTPError) and e.code == 429
+
+
+def backoff_state(group):
+    b = _BACKOFF.get(group)
+    if not b:
+        return None
+    return {"active": time.time() < b["until"], "remaining_s": max(0, round(b["until"] - time.time())),
+            "since": b["since"], "count": b["count"]}
+
+
+def _cached_response(url, max_age):
+    with _RESP_LOCK:
+        hit = _RESP_CACHE.get(url)
+    if hit and time.time() - hit[0] <= max_age:
+        return hit
+    return None
+
+
+def get_json(url, headers=None, timeout=12, ttl=0, stale_ok=True):
+    """GET JSON with optional caching (ttl), 429 back-off per endpoint group and stale-while-failing fallback."""
+    group = _group_of(url)
+    if not ttl and group == "dex-lists":
+        ttl = DEX_LIST_TTL_S      # shared by the pump.fun discovery and the revival discovery
+    if ttl:
+        hit = _cached_response(url, ttl)
+        if hit:
+            return hit[1]
+    b = _BACKOFF.get(group)
+    if b and time.time() < b["until"]:
+        hit = _cached_response(url, DEX_STALE_MAX_S) if stale_ok else None
+        if hit:
+            STATS["stale_served"][group] = STATS["stale_served"].get(group, 0) + 1
+            return hit[1]
+        raise urllib.error.HTTPError(url, 429, "Too Many Requests (backing off)", None, None)
     host = urllib.parse.urlparse(url).netloc
     lim = LIMITS.get(host)
     if lim:
@@ -58,16 +118,32 @@ def get_json(url, headers=None, timeout=12):
         with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=timeout) as r:
             out = json.load(r)
         STATS["last_ok"][host] = time.time()
-        if lim:
-            lim.relax()
+        with _RESP_LOCK:
+            _RESP_CACHE[url] = (time.time(), out)
+            if len(_RESP_CACHE) > 500:
+                for k in sorted(_RESP_CACHE, key=lambda k: _RESP_CACHE[k][0])[:100]:
+                    _RESP_CACHE.pop(k, None)
+        if b:
+            _BACKOFF.pop(group, None)
         return out
     except urllib.error.HTTPError as e:
         STATS["errors"][host] = STATS["errors"].get(host, 0) + 1
-        if e.code == 429 and lim:
-            lim.penalize()
+        if e.code == 429:
+            STATS["rate_limited"][group] = STATS["rate_limited"].get(group, 0) + 1
+            prev = _BACKOFF.get(group) or {"strikes": 0, "since": time.time(), "count": 0}
+            strikes = prev["strikes"] + 1
+            _BACKOFF[group] = {"until": time.time() + min(DEX_BACKOFF_BASE_S * 2 ** (strikes - 1), DEX_BACKOFF_MAX_S),
+                               "strikes": strikes, "since": prev["since"], "count": prev["count"] + 1}
+            hit = _cached_response(url, DEX_STALE_MAX_S) if stale_ok else None
+            if hit:
+                STATS["stale_served"][group] = STATS["stale_served"].get(group, 0) + 1
+                return hit[1]
         raise
     except Exception:
         STATS["errors"][host] = STATS["errors"].get(host, 0) + 1
+        hit = _cached_response(url, DEX_STALE_MAX_S) if stale_ok else None
+        if hit:
+            return hit[1]
         raise
 
 
@@ -137,21 +213,72 @@ def build_token(mint, pairs, now_ms=None):
     }
 
 
-def lookup(mints):
-    """DexScreener batch lookup (<=30 mints/call). {mint: token}. Raises on total failure."""
+PAIR_TTL_S = 3.0            # reuse raw pairs fetched this recently (marks every 4s, scans, revival, analyst/risk re-checks)
+PAIR_STALE_MAX_S = 120.0    # if DexScreener fails, reuse pairs up to 2 min old rather than losing the price
+_PAIR_CACHE = {}            # mint -> (fetched_at, [pairs])
+
+
+def token_pairs(mints, ttl=PAIR_TTL_S):
+    """Raw DexScreener pairs per mint, batched <=30 mints/call, cached per mint. {mint: [pairs]}.
+    Raises only if a batch fails and no cached pairs exist for its mints."""
     out, mints = {}, list(dict.fromkeys(m for m in mints if m))
-    now = time.time() * 1000
-    for i in range(0, len(mints), 30):
-        chunk = mints[i:i + 30]
-        data = get_json(f"{DEX}/tokens/v1/solana/" + ",".join(chunk))
+    now = time.time()
+    todo = []
+    for m in mints:
+        hit = _PAIR_CACHE.get(m)
+        if hit and now - hit[0] < ttl:
+            out[m] = hit[1]
+        else:
+            todo.append(m)
+    err = None
+    for i in range(0, len(todo), 30):
+        chunk = todo[i:i + 30]
+        try:
+            data = get_json(f"{DEX}/tokens/v1/solana/" + ",".join(chunk), stale_ok=False)
+        except Exception as e:
+            err = e
+            for m in chunk:
+                hit = _PAIR_CACHE.get(m)
+                if hit and time.time() - hit[0] <= PAIR_STALE_MAX_S:
+                    out[m] = hit[1]
+            continue
         by = {}
         for p in data if isinstance(data, list) else []:
             by.setdefault((p.get("baseToken") or {}).get("address"), []).append(p)
+        t = time.time()
         for m in chunk:
-            t = build_token(m, by.get(m, []), now)
-            if t:
-                out[m] = t
+            out[m] = by.get(m, [])
+            _PAIR_CACHE[m] = (t, out[m])
+    if err is not None and not out:
+        raise err
+    if len(_PAIR_CACHE) > 3000:
+        for k in sorted(_PAIR_CACHE, key=lambda k: _PAIR_CACHE[k][0])[:1000]:
+            _PAIR_CACHE.pop(k, None)
     return out
+
+
+def lookup(mints):
+    """DexScreener batch lookup (<=30 mints/call). {mint: token}. Raises on total failure."""
+    out = {}
+    now = time.time() * 1000
+    for m, pairs in token_pairs(mints).items():
+        t = build_token(m, pairs, now)
+        if t:
+            out[m] = t
+    return out
+
+
+def gecko_prices(mints):
+    """Fallback prices from GeckoTerminal simple token price (one call, up to 30 mints). {mint: price}."""
+    mints = list(dict.fromkeys(m for m in mints if m))[:30]
+    if not mints:
+        return {}
+    try:
+        d = get_json(f"{GECKO.replace('/networks/solana', '')}/simple/networks/solana/token_price/" + ",".join(mints))
+        tp = ((d or {}).get("data") or {}).get("attributes", {}).get("token_prices") or {}
+        return {m: _f(tp.get(m)) for m in mints if _f(tp.get(m))}
+    except Exception:
+        return {}
 
 
 def _pumpish(m, dexid=None):
@@ -171,7 +298,7 @@ def discover(ucfg, extra_mints=()):
         add(m, "pumpportal:migration")
     for q in ucfg.get("search_queries", []):
         try:
-            for p in get_json(f"{DEX}/latest/dex/search?q=" + urllib.parse.quote(q)).get("pairs", []) or []:
+            for p in get_json(f"{DEX}/latest/dex/search?q=" + urllib.parse.quote(q), ttl=90).get("pairs", []) or []:
                 m = (p.get("baseToken") or {}).get("address")
                 if p.get("chainId") == "solana" and _pumpish(m, p.get("dexId")):
                     add(m, "dexscreener:search")

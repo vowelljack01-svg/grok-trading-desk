@@ -17,6 +17,22 @@ from zoneinfo import ZoneInfo
 
 from . import clock, data, progress
 
+# health alert debounce (seconds)
+HEALTH_CONFIRM_S = 180     # a problem must persist this long before Telegram gets an alert
+HEALTH_CLEAR_S = 300       # ...and stay clear this long before a single 'recovered' message
+HEALTH_REALERT_S = 1800    # at most one repeat alert per problem per 30 min
+
+
+def _source_name(err):
+    e = (err or "").lower()
+    if e.startswith("dex") or "dexscreener" in e:
+        return "DexScreener"
+    if e.startswith("gecko"):
+        return "GeckoTerminal"
+    if "rugcheck" in e:
+        return "RugCheck"
+    return (err or "?").split(":")[0][:40]
+
 log = logging.getLogger("desk.telegram")
 
 PAUSE_KEY = "entries_paused"
@@ -158,6 +174,7 @@ class TelegramFeed:
         self._baseline_done = False
         # health
         self.health_bad = {}          # key -> message
+        self.health_state = {}        # key -> debounce state for Telegram alerts
         self.last_src_errors = dict(data.STATS.get("errors", {}))
         self.last_cycle = None
         self.last_cycle_at = time.time()
@@ -492,8 +509,12 @@ class TelegramFeed:
         parts = []
         ls = s["scan"].get("last_scan") or self._last_scan()
         parts.append(f"last scan {dur(clock.minutes_since(ls))} ago" if ls else "no scan yet")
-        if self.health_bad:
-            parts.append("⚠️ " + "; ".join(esc(v) for v in self.health_bad.values()))
+        confirmed = [k for k in self.health_bad if (self.health_state.get(k) or {}).get("alerted")]
+        transient = [k for k in self.health_bad if k not in confirmed]
+        if confirmed:
+            parts.append("⚠️ " + "; ".join(esc(self.health_bad[k]) for k in confirmed))
+        elif transient:
+            parts.append("ok (brief " + ", ".join(esc(k.split(":", 1)[-1]) for k in transient) + " hiccup, retrying)")
         else:
             parts.append("ok")
         pp = s["scan"].get("pumpportal")
@@ -526,9 +547,15 @@ class TelegramFeed:
                 if not ok_at or time.time() - ok_at > 120:
                     bad[f"src:{host}"] = f"{host} failing ({delta} errors)"
         self.last_src_errors = errs
-        for e in (d.scan_errors or [])[:3]:
-            host = e.split(":")[0][:40]
-            bad.setdefault(f"scanerr:{host}", f"scan error: {e[:100]}")
+        # data-source errors of the last scan: one entry per source (not per endpoint), so a burst of 429s on
+        # several DexScreener endpoints is a single condition instead of several flapping alerts
+        for e in (d.scan_errors or [])[:5]:
+            srcname = _source_name(e)
+            bad.setdefault(f"scanerr:{srcname}", f"{srcname} scan errors (e.g. {e[:80]})")
+        rv = getattr(d, "revival", None)
+        for e in ((getattr(rv, "last", None) or {}).get("errors") or [])[:3]:
+            srcname = _source_name(e)
+            bad.setdefault(f"scanerr:{srcname}", f"{srcname} scan errors (e.g. {e[:80]})")
         # pumpportal
         if d.feed is not None:
             try:
@@ -537,13 +564,36 @@ class TelegramFeed:
                     bad["pumpportal"] = "pump.fun live feed disconnected"
             except Exception:
                 pass
-        new = {k: v for k, v in bad.items() if k not in self.health_bad}
-        recovered = {k: v for k, v in self.health_bad.items() if k not in bad}
         self.health_bad = bad
-        for v in new.values():
-            self.send(f"⚠️ <b>Alert</b>: {esc(v)}", priority=True)
-        for v in recovered.values():
-            self.send(f"✅ <b>Recovered</b>: {esc(v)}", priority=True)
+        self._debounce_health(bad)
+
+    def _debounce_health(self, bad):
+        """Telegram health messages without spam:
+        - a problem must persist HEALTH_CONFIRM_S before one alert is sent,
+        - at most one alert per problem per HEALTH_REALERT_S,
+        - one 'recovered' message only if an alert was sent, and only after the problem stayed clear
+          HEALTH_CLEAR_S (so flapping rate limits don't alternate alert/recovered)."""
+        now = time.time()
+        st = self.health_state   # key -> {"first_bad", "last_bad", "alerted_at", "alerted"}
+        for k in bad:
+            e = st.setdefault(k, {"first_bad": now, "last_bad": now, "alerted_at": 0.0, "alerted": False})
+            if now - e["last_bad"] > HEALTH_CLEAR_S:
+                e["first_bad"] = now          # a fresh episode
+            e["last_bad"] = now
+            confirm = HEALTH_CONFIRM_S if k.startswith(("src:", "scanerr:")) else 0   # data-source hiccups are debounced
+            if now - e["first_bad"] >= confirm and (not e["alerted"] or now - e["alerted_at"] >= HEALTH_REALERT_S):
+                e["alerted"], e["alerted_at"] = True, now
+                mins = (now - e["first_bad"]) / 60
+                self.send(f"⚠️ <b>Alert</b>: {esc(bad[k])} · ongoing {mins:.0f} min", priority=True)
+        for k in list(st):
+            e = st[k]
+            if k in bad:
+                continue
+            clear = HEALTH_CLEAR_S if k.startswith(("src:", "scanerr:")) else 0
+            if now - e["last_bad"] >= clear:
+                if e["alerted"]:
+                    self.send(f"✅ <b>Recovered</b>: {esc(k.split(':', 1)[-1])} back to normal", priority=True)
+                st.pop(k, None)
 
     # ------------------------------------------------------------ commands
     def _poll_loop(self):

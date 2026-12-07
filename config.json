@@ -137,7 +137,7 @@
   "revival": {
     "enabled": true,
     "scan_interval_s": 120,
-    "discovery_cache_s": 300,
+    "discovery_cache_s": 600,
     "universe": {
       "min_age_days": 3,
       "min_liquidity_usd": 50000,

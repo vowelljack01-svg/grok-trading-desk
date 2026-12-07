@@ -35,7 +35,7 @@ CURRENT = contextvars.ContextVar("desk_strategy", default=None)
 DEFAULTS = {
     "enabled": True,
     "scan_interval_s": 120,
-    "discovery_cache_s": 300,
+    "discovery_cache_s": 600,
     "universe": {
         "min_age_days": 3,
         "min_liquidity_usd": 50000,
@@ -137,7 +137,7 @@ def _link_kinds(links):
 def discover(rcfg):
     """Collect candidate mints + social hints from free lists. Returns ({mint: hints}, by_source, errors)."""
     u = rcfg["universe"]
-    ttl = float(rcfg.get("discovery_cache_s", 300))
+    ttl = float(rcfg.get("discovery_cache_s", 600))
     found, src, errs = {}, {}, []
 
     def add(m, source, links=None, boost=None, trending=False):
@@ -199,28 +199,8 @@ def discover(rcfg):
 
 
 def token_pairs(mints, ttl=45):
-    """DexScreener token lookup keeping the raw pairs (for token age, 24h txns, profile links). {mint: [pairs]}"""
-    out = {}
-    todo = []
-    now = time.time()
-    with _CACHE_LOCK:
-        for m in dict.fromkeys(mints):
-            hit = _CACHE.get("pairs:" + m)
-            if hit and now - hit[0] < ttl:
-                out[m] = hit[1]
-            else:
-                todo.append(m)
-    for i in range(0, len(todo), 30):
-        chunk = todo[i:i + 30]
-        d = data.get_json(f"{data.DEX}/tokens/v1/solana/" + ",".join(chunk))
-        by = {}
-        for p in d if isinstance(d, list) else []:
-            by.setdefault((p.get("baseToken") or {}).get("address"), []).append(p)
-        for m in chunk:
-            out[m] = by.get(m, [])
-            with _CACHE_LOCK:
-                _CACHE["pairs:" + m] = (time.time(), out[m])
-    return out
+    """Raw DexScreener pairs per mint via the shared per-mint cache in desk.data (no duplicate requests)."""
+    return data.token_pairs(mints, ttl=ttl)
 
 
 def enrich(tok, pairs, hints=None, now_ms=None):
@@ -575,7 +555,12 @@ class RevivalStrategy:
             return
         d = self.desk
         self.scan_no += 1
-        toks, stats, errs = self.load_universe()
+        try:
+            toks, stats, errs = self.load_universe()
+        except Exception as e:   # e.g. DexScreener 429 with nothing cached: skip this scan quietly, try next time
+            log.warning("revival scan skipped: %s", str(e)[:120])
+            self.last = {**(self.last or {}), "at": clock.iso(), "scan": self.scan_no, "errors": [str(e)[:100]]}
+            return
         held = {t["mint"] for t in d.book.open.values()}
         cands, rows = self.scout.scan(toks, held, self.held_or_recent_any() | self.recent())
         in_uni = [r for r in rows if not universe_fails(r["tok"], self.rcfg)]

@@ -93,6 +93,9 @@ class Desk:
                         if tr:
                             opened.append(tr)
             except Exception as e:
+                if data.is_rate_limited(e):   # transient API rate limit: one candidate skipped, not a desk failure
+                    log.warning("pipeline skipped for %s: %s", c.symbol, str(e)[:80])
+                    continue
                 log.exception("pipeline error for %s", c.symbol)
                 self.audit.append("LOGGER", "PIPELINE_ERROR", c.mint, {"error": str(e)[:200]})
         self.last_scan = clock.iso()
@@ -140,6 +143,15 @@ class Desk:
         except Exception as e:
             log.warning("mark lookup failed: %s", e)
             toks = None
+        missing = [t["mint"] for t in trades if not (toks or {}).get(t["mint"], {}).get("price_usd")]
+        if missing and hasattr(self.md, "gecko_prices"):
+            # DexScreener unavailable: fall back to GeckoTerminal prices so stops/trails keep working
+            gp = self.md.gecko_prices(missing)
+            if gp:
+                toks = dict(toks or {})
+                for m, px in gp.items():
+                    toks[m] = {**(toks.get(m) or {}), "mint": m, "price_usd": px, "price_source": "geckoterminal"}
+                self.mark_fallback_at = clock.iso()
         closed = []
         with self.book.lock:
             for t in trades:
@@ -158,6 +170,8 @@ class Desk:
                 low = cl[0] if cl and time.time() - cl[1] < 90 else None
                 self.paths.record(t, mid, low)
                 liq = tok.get("liq_usd") or 0
+                if tok.get("price_source") == "geckoterminal":
+                    liq = t.get("last_liq") or t.get("liq_at_entry") or 0   # fallback price carries no liquidity info
                 if t.get("liq_at_entry") and liq < t["liq_at_entry"] * s["collapse_liq_pct_of_entry"] / 100:
                     strategy.update_marks(t, mid)
                     closed.append(self.executor.close(t, mid * (1 - s["collapse_haircut_pct"] / 100) if liq < 1000 else mid,
