@@ -91,3 +91,20 @@ snapshot resolution, so treat it as an approximation.
    `railway.json` also sets `overlapSeconds: 0`. `/api/summary` shows `scan.leader`.
 
 Snapshots are pruned after `timing.snapshot_retention_days` (3) to keep the database small.
+
+## Learning mode (active config)
+
+`config.json` is the **learning mode** profile (`"profile": "learning"`): loose, trades often, paper only, so we can learn
+from good, bad and ugly trades. The previous strict settings are saved in `configs/strict.json`
+(`DESK_CONFIG=configs/strict.json` to go back).
+
+- Size: 10% of equity per trade (~$10), total exposure up to 100% (~10 positions). Risk-per-trade cap off.
+- No throttles: 2-min cooldown counted only from closed trades, up to 10 candidates per cycle, loss-streak pause off, daily lock off.
+- Bonding-curve coins are traded alongside graduated; every trade stores its `stage` (coin type).
+- SKEPTIC `hard_only`: rejects only unsellable cases (mint authority, freeze authority, honeypot). All other RugCheck
+  findings (and "RugCheck unavailable") are logged as flags on the trade.
+- Per-trade exits unchanged: 12% stop, trail arms at +30% and gives back 10%, 45-min time stop while unarmed.
+- Per-trade features in `trades`: stage, liq/mcap at entry, entry 5m/1h change, volume, pair age, buys/sells 5m,
+  signal strength, entry reason, rugcheck status + flags, exit reason, hold minutes, P&L, MFE/MAE, profile.
+- Dashboard "What it's learning": P&L / win rate by coin type and by exit reason (also `/api/summary` -> `learning`).
+- GeckoTerminal discovery: 1 call per cycle, rotating through 3 sources, each cached 3 min (was 4 calls per cycle).

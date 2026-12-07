@@ -139,6 +139,27 @@ class Analyst(_Agent):
 class Skeptic(_Agent):
     name = "SKEPTIC"
 
+    @staticmethod
+    def _soft_flags(hc, sk):
+        f = []
+        if hc.get("rugged"):
+            f.append("flagged rugged by RugCheck")
+        if hc.get("danger_risks"):
+            f.append("RugCheck danger: " + ", ".join(hc["danger_risks"][:3]))
+        if hc.get("top1_pct") is not None and hc["top1_pct"] > sk["max_top1_pct"]:
+            f.append(f"top holder owns {hc['top1_pct']}%")
+        if (hc.get("top10_pct") or 0) > sk["max_top10_pct"]:
+            f.append(f"top 10 holders own {hc['top10_pct']}%")
+        if hc.get("creator_pct") is not None and hc["creator_pct"] > sk["max_creator_pct"]:
+            f.append(f"creator still holds {hc['creator_pct']}%")
+        if (hc.get("creator_tokens") or 0) > sk["max_creator_tokens"]:
+            f.append(f"serial launcher: creator made {hc['creator_tokens']} tokens")
+        if hc.get("warn_risks"):
+            f.append("RugCheck warnings: " + ", ".join(hc["warn_risks"][:3]))
+        if hc.get("insider_holders"):
+            f.append(f"{hc['insider_holders']} insider-flagged holder(s)")
+        return f
+
     def review(self, a: Analysis):
         sk = self.cfg["skeptic"]
         hard = list(strategy.filters(a.token, self.cfg))
@@ -148,7 +169,17 @@ class Skeptic(_Agent):
         hc = self.md.holder_check(a.candidate.mint) if not hard else {"available": False, "error": "skipped (already rejected)"}
         if not hc.get("available"):
             if not hard:
-                (hard if sk["require_rugcheck"] else soft).append(f"RugCheck unavailable ({hc.get('error')}) - holders/authorities unchecked")
+                (hard if sk.get("require_rugcheck", True) else soft).append(f"RugCheck unavailable ({hc.get('error')}) - holders/authorities unchecked")
+        elif sk.get("hard_only"):
+            # Learning mode: only reject coins that may be unsellable. Everything else is logged as a flag on the trade.
+            for key, label in (("mint_authority", "mint authority not revoked"), ("freeze_authority", "freeze authority not revoked")):
+                if hc.get(key):
+                    hard.append(label)
+            kws = [k.lower() for k in sk.get("hard_risk_keywords", ["honeypot"])]
+            hits = [r for r in (hc.get("danger_risks") or []) + (hc.get("warn_risks") or []) if any(k in (r or "").lower() for k in kws)]
+            if hits:
+                hard.append("honeypot risk: " + ", ".join(hits[:3]))
+            soft += self._soft_flags(hc, sk)
         else:
             if hc["mint_authority"]:
                 hard.append("mint authority not revoked")
@@ -207,9 +238,12 @@ class Risk(_Agent):
         r = self.cfg["risk"]
         eq = self.book.equity()
         caps = {"per_coin_cap": eq * r["per_coin_cap_pct"] / 100,
-                "risk_per_trade": eq * r["max_risk_per_trade_pct"] / 100 / loss_frac,
                 "total_exposure": max(0.0, eq * r["max_total_exposure_pct"] / 100 - self.book.exposure()),
                 "cash": max(0.0, self.book.cash / (1 + fee))}
+        if r.get("per_trade_pct_of_equity"):
+            caps["per_trade_target"] = eq * r["per_trade_pct_of_equity"] / 100
+        if r.get("risk_per_trade_check_enabled", True):
+            caps["risk_per_trade"] = eq * r["max_risk_per_trade_pct"] / 100 / loss_frac
         mult = st.get("min_liq_multiple_of_size") or 0
         if mult:
             caps["liquidity"] = (tok.get("liq_usd") or 0) / mult
@@ -276,6 +310,13 @@ class Executor(_Agent):
                  "signal": {**c.signal, "analyst_checks": t.analysis.checks, "skeptic": t.skeptic.verdict, "skeptic_soft": t.skeptic.soft,
                             "holders": t.skeptic.holders},
                  "ticket": {"caps": t.caps, "binding": t.binding, "risk_at_stop_usd": t.risk_at_stop_usd}}
+        hc = t.skeptic.holders or {}
+        flags = list(t.skeptic.hard) + list(t.skeptic.soft)
+        trade.update(entry_chg_5m=tok.get("chg_5m"), entry_chg_1h=tok.get("chg_1h"), entry_vol_1h=tok.get("vol_1h"),
+                     entry_pair_age_min=tok.get("pair_age_min"), entry_buys_5m=tok.get("buys_5m"), entry_sells_5m=tok.get("sells_5m"),
+                     signal_strength=(c.signal or {}).get("strength"), entry_reason=(c.signal or {}).get("text"),
+                     rugcheck_status=("ok" if hc.get("available") else "unavailable"), rugcheck_flags=flags,
+                     profile=self.cfg.get("profile", "default"))
         self.book._open(trade)
         self.log(c.mint, c.symbol, "PAPER_FILL", [f"bought ${t.size_usd:.2f} @ {fill:.10g}"], {"fill": fill}, ref=t.trade_id)
         self.alerts.send("trade_open", {"trade_id": t.trade_id, "symbol": c.symbol, "mint": c.mint, "url": tok["url"],
@@ -286,6 +327,7 @@ class Executor(_Agent):
     def close(self, trade, raw_price, reason):
         fill = raw_price * (1 - trade["slippage_pct"] / 100)
         trade["mfe_pct"], trade["mae_pct"] = strategy.excursions(trade)
+        trade["hold_minutes"] = round(clock.minutes_since(trade["opened_at"]), 2)
         t = self.book._close(trade, fill, reason)
         self.log(t["mint"], t["symbol"], "PAPER_CLOSE", [reason, f"P&L ${t['pnl_usd']:+.2f}"],
                  {"exit": fill, "pnl": t["pnl_usd"], "mfe_pct": t["mfe_pct"], "mae_pct": t["mae_pct"]}, ref=t["id"])

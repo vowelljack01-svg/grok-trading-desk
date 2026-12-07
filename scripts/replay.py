@@ -29,6 +29,8 @@ def run(cfg, rows):
     for r in rows:
         by_ts.setdefault(r["ts"], []).append(r)
     day, day_start, locked_day = None, cash, None
+    proposed = {}
+    scout_cd = cfg["scout"].get("cooldown_basis", "proposals_and_closed") != "closed_trades"
 
     def equity(prices):
         return cash + sum(p["qty"] * prices.get(m, p["last"]) * (1 - p["slip"]) * (1 - p["fee"]) for m, p in openp.items())
@@ -61,11 +63,16 @@ def run(cfg, rows):
             continue
         cands = []
         for m, t in toks.items():
-            if m in openp or (m in last_seen and (now - last_seen[m]).total_seconds() / 60 < cfg["scout"]["cooldown_minutes"]):
+            if m in openp:
+                continue
+            if scout_cd and m in proposed and (now - proposed[m]).total_seconds() / 60 < cfg["scout"]["cooldown_minutes"]:
+                continue
+            if m in last_seen and (now - last_seen[m]).total_seconds() / 60 < cfg["scout"]["cooldown_minutes"]:
                 continue
             sig, _ = strategy.signal(t, cfg)
             if sig and not strategy.filters(t, cfg):
                 cands.append((sig["strength"], t))
+                proposed[m] = now
         for _, t in sorted(cands, key=lambda x: -x[0])[: cfg["scout"]["max_candidates_per_cycle"]]:
             st = cfg["filters"][t["stage"]]
             slip, fee = st["slippage_pct"] / 100, st["fee_pct"] / 100
@@ -73,8 +80,11 @@ def run(cfg, rows):
             entry, stop = px * (1 + slip), px * (1 - s["stop_pct"] / 100)
             loss = (entry - stop * (1 - slip)) / entry + 2 * fee
             expo = sum(p["size"] for p in openp.values())
-            caps = [eq * rk["per_coin_cap_pct"] / 100, eq * rk["max_risk_per_trade_pct"] / 100 / loss,
-                    eq * rk["max_total_exposure_pct"] / 100 - expo, cash / (1 + fee)]
+            caps = [eq * rk["per_coin_cap_pct"] / 100, eq * rk["max_total_exposure_pct"] / 100 - expo, cash / (1 + fee)]
+            if rk.get("per_trade_pct_of_equity"):
+                caps.append(eq * rk["per_trade_pct_of_equity"] / 100)
+            if rk.get("risk_per_trade_check_enabled", True):
+                caps.append(eq * rk["max_risk_per_trade_pct"] / 100 / loss)
             if st.get("min_liq_multiple_of_size"):
                 caps.append((t["liq_usd"] or 0) / st["min_liq_multiple_of_size"])
             size = min(caps)

@@ -1,5 +1,5 @@
 """Long-running desk: scan loop (~45s), mark loop (~4s), equity snapshots, and the dashboard server."""
-import datetime, logging, os, sys, threading, time
+import collections, datetime, logging, os, sys, threading, time
 from . import clock, config, data, strategy
 from .agents import Analyst, Executor, Risk, Scout, Skeptic
 from .alerts import Alerts
@@ -41,7 +41,9 @@ class Desk:
     def recent_mints(self):
         cd = self.cfg["scout"]["cooldown_minutes"]
         since = clock.iso(clock.now() - datetime.timedelta(minutes=cd))
-        rows = self.db.query("SELECT DISTINCT mint FROM signals WHERE ts >= ? AND agent='SCOUT'", (since,))
+        rows = []
+        if self.cfg["scout"].get("cooldown_basis", "proposals_and_closed") != "closed_trades":
+            rows += self.db.query("SELECT DISTINCT mint FROM signals WHERE ts >= ? AND agent='SCOUT'", (since,))
         rows += self.db.query("SELECT DISTINCT mint FROM trades WHERE closed_at >= ?", (since,))
         return {r["mint"] for r in rows}
 
@@ -84,8 +86,10 @@ class Desk:
                 self.audit.append("LOGGER", "PIPELINE_ERROR", c.mint, {"error": str(e)[:200]})
         self.last_scan = clock.iso()
         self.db.set_meta("last_scan", self.last_scan)
-        log.info("cycle %s: %s mints, %s usable, %s candidates, %s opened, %s errors", self.cycle_no, len(mints), len(toks),
-                 len(cands), len(opened), len(errs))
+        stages = collections.Counter(t["stage"] for t in toks.values())
+        log.info("cycle %s: %s mints, %s usable (grad %s / curve %s), %s candidates, %s opened%s, %s errors", self.cycle_no, len(mints),
+                 len(toks), stages.get("graduated", 0), stages.get("bonding_curve", 0), len(cands), len(opened),
+                 (" [" + ", ".join(f"{t['symbol']}:{t['stage']}" for t in opened) + "]") if opened else "", len(errs))
         if self.cycle_no % 50 == 0:
             days = self.cfg["timing"]["snapshot_retention_days"]
             self.db.prune_snapshots(clock.iso(clock.now() - datetime.timedelta(days=days)))
@@ -207,6 +211,8 @@ class Desk:
                         "reason": t["exit_reason"], "closed_local": clock.local_str(t["closed_at"], self.cfg, "%b %d %I:%M %p"),
                         "mfe_pct": t["mfe_pct"], "mae_pct": t["mae_pct"], "fees_usd": round(t["fees_usd"] or 0, 2)} for t in closed[:10]],
             "watch": self.watch[:5],
+            "learning": self.learning_breakdown(b.db.trades("status='closed'", order="closed_at DESC", limit=2000)),
+            "profile": self.cfg.get("profile", "default"),
             "equity_history": [{"ts": h["ts"], "equity": round(h["equity"], 2)} for h in hist],
             "scan": {"cycle": self.cycle_no, "last_scan": self.last_scan, "last_mark": self.last_mark_ok, "universe": self.universe_stats,
                      "leader": self.is_leader,
@@ -215,6 +221,33 @@ class Desk:
                        "trail_pct": self.cfg["strategy"]["trail_pct"], "time_stop_minutes": self.cfg["strategy"]["time_stop_minutes"],
                        "per_coin_cap_pct": self.cfg["risk"]["per_coin_cap_pct"], "daily_loss_limit_pct": self.cfg["risk"]["daily_loss_limit_pct"]},
         }
+
+    @staticmethod
+    def _exit_bucket(reason):
+        r = (reason or "").lower()
+        for key, label in (("trailing", "trailing stop"), ("time stop", "time stop"), ("liquidity", "liquidity collapsed"),
+                           ("no price", "no price data"), ("stop", "stop loss")):
+            if key in r:
+                return label
+        return reason or "unknown"
+
+    def learning_breakdown(self, closed):
+        """P&L and win rate by coin type (stage) and by exit reason, over all closed paper trades."""
+        def agg(rows):
+            n = len(rows)
+            wins = sum(1 for t in rows if (t["pnl_usd"] or 0) > 0)
+            pnl = sum(t["pnl_usd"] or 0 for t in rows)
+            holds = [t["hold_minutes"] for t in rows if t.get("hold_minutes") is not None]
+            return {"trades": n, "wins": wins, "win_rate": round(wins / n * 100, 1) if n else None, "pnl_usd": round(pnl, 2),
+                    "avg_pnl_usd": round(pnl / n, 2) if n else None,
+                    "avg_hold_min": round(sum(holds) / len(holds), 1) if holds else None}
+        by_stage, by_exit, by_rc = {}, {}, {}
+        for t in closed:
+            by_stage.setdefault(t.get("stage") or "unknown", []).append(t)
+            by_exit.setdefault(self._exit_bucket(t.get("exit_reason")), []).append(t)
+            by_rc.setdefault(t.get("rugcheck_status") or "unknown", []).append(t)
+        f = lambda d: [{"group": k, **agg(v)} for k, v in sorted(d.items(), key=lambda kv: -len(kv[1]))]
+        return {"all": agg(closed), "by_coin_type": f(by_stage), "by_exit_reason": f(by_exit), "by_rugcheck": f(by_rc)}
 
     # ---------------------------------------------------------------- loops
     def _loop(self, fn, interval, name):

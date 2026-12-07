@@ -26,6 +26,7 @@ h3{margin:0 0 6px;font-size:15px;color:var(--mut);font-weight:600;text-transform
 <div class="card"><h3>Balance</h3><svg id="ch" viewBox="0 0 300 120" preserveAspectRatio="none"></svg></div>
 <div class="card"><h3>Open trades</h3><div id="open"></div></div>
 <div class="card"><h3>Recent trades</h3><div id="recent"></div></div>
+<div class="card"><h3>What it's learning <span id="prof" class="mut"></span></h3><div id="learn"></div></div>
 <div class="card"><h3>Coins it's watching</h3><div id="watch"></div></div>
 <div class="mut" style="text-align:center;padding:10px">Simulated trades only. No real money, wallet or orders. Auto-refreshes every 10s.</div>
 </div><script>
@@ -47,6 +48,8 @@ $("ch").innerHTML=`<polyline fill="none" stroke="${h[h.length-1]>=h[0]?"#22c55e"
 $("open").innerHTML=d.open.length?d.open.map(o=>`<div class="item"><div class="row"><a href="${esc(o.url)}" target="_blank">${esc(o.symbol)}</a><span class="${sg(o.pnl_usd)}">${usd(o.pnl_usd)} (${o.pnl_pct}%)</span></div>
 <div class="mut">${usd(o.size_usd)} · ${o.minutes_open}m open · ${o.trail_armed?"🟢 trailing stop "+px(o.trail_stop):"stop "+px(o.stop)+" · trail arms at "+px(o.trail_arms_at)}</div></div>`).join(""):'<div class="mut">None right now</div>';
 $("recent").innerHTML=d.recent.length?d.recent.map(t=>`<div class="item"><div class="row"><a href="${esc(t.url)}" target="_blank">${esc(t.symbol)}</a><span class="${sg(t.pnl_usd)}">${t.pnl_usd>=0?"+":""}${usd(t.pnl_usd)}</span></div><div class="mut">${esc(t.reason)} · ${esc(t.closed_local)}</div></div>`).join(""):'<div class="mut">No closed trades yet</div>';
+const L=d.learning||{};const tbl=(title,rows)=>`<div class="mut" style="margin-top:8px">${title}</div>`+(rows&&rows.length?rows.map(r=>`<div class="item"><div class="row"><span>${esc(r.group.replace("_"," "))}</span><span class="${sg(r.pnl_usd)}">${r.pnl_usd>=0?"+":""}${usd(r.pnl_usd)}</span></div><div class="mut">${r.trades} trade${r.trades==1?"":"s"} · win ${r.win_rate==null?"–":r.win_rate+"%"}${r.avg_hold_min!=null?" · avg hold "+r.avg_hold_min+"m":""}</div></div>`).join(""):'<div class="mut">No closed trades yet</div>');
+$("prof").textContent=d.profile?("· "+d.profile+" mode"):"";$("learn").innerHTML=tbl("By coin type",L.by_coin_type)+tbl("By exit reason",L.by_exit_reason);
 $("watch").innerHTML=d.watch.length?d.watch.map(w=>`<div class="item"><div class="row"><a href="${esc(w.url)}" target="_blank">${esc(w.symbol)}</a><span class="mut">${w.chg_1h==null?"":(w.chg_1h>0?"+":"")+w.chg_1h+"% 1h"}</span></div><div class="mut">${esc(w.plain)}</div></div>`).join(""):'<div class="mut">First scan running…</div>';
 }catch(e){$("st").textContent="OFFLINE"}}
 load();setInterval(load,10000);

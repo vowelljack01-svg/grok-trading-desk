@@ -52,6 +52,13 @@ class Recorder(Alerts):
 
 @pytest.fixture
 def cfg():
+    """Strict profile (the original tuned settings) - used by the rule tests."""
+    return config.load(path=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "configs", "strict.json"), env={})
+
+
+@pytest.fixture
+def learning_cfg():
+    """Active config.json = learning mode."""
     return config.load(env={})
 
 

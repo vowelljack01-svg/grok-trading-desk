@@ -170,17 +170,38 @@ def discover(ucfg, extra_mints=()):
                     add(x["tokenAddress"], "dexscreener:" + path.split("/")[0])
         except Exception as e:
             errs.append(f"dexscreener {path}: {str(e)[:60]}")
-    gk = [("dexes/pumpswap/pools?page=1&sort=h24_volume_usd_desc", "gecko:pumpswap-vol"), ("dexes/pumpswap/pools?page=1", "gecko:pumpswap"),
-          ("dexes/pump-fun/pools?page=1&sort=h24_volume_usd_desc", "gecko:pump-fun-vol"), ("trending_pools?page=1", "gecko:trending")]
-    for path, label in gk:
+    # GeckoTerminal: at most `gecko_calls_per_cycle` calls per scan, rotating through the configured sources, and each
+    # source's mints are cached for gecko_cache_s. (4 calls/cycle used to hit its ~30 req/min free limit -> 429s.)
+    srcs = ucfg.get("gecko_sources") or ["dexes/pumpswap/pools?page=1", "dexes/pump-fun/pools?page=1&sort=h24_volume_usd_desc",
+                                         "trending_pools?page=1"]
+    per = int(ucfg.get("gecko_calls_per_cycle", 1))
+    ttl = float(ucfg.get("gecko_cache_s", 180))
+    now = time.time()
+    for _ in range(min(per, len(srcs))):
+        path = srcs[_GECKO_ROT["i"] % len(srcs)]
+        _GECKO_ROT["i"] += 1
+        label = "gecko:" + path.split("?")[0].split("/")[-2 if "/" in path else 0]
+        hit = _GECKO_CACHE.get(path)
+        if hit and now - hit[0] < ttl:
+            for m in hit[1]:
+                add(m, label + "-cached")
+            continue
+        got = []
         try:
             for p in get_json(f"{GECKO}/{path}").get("data", []):
-                m = p["relationships"]["base_token"]["data"]["id"].split("_", 1)[1]
-                dexid = p["relationships"]["dex"]["data"]["id"]
-                if _pumpish(m, "pumpfun" if dexid == "pump-fun" else dexid):
-                    add(m, label)
+                rel = p.get("relationships") or {}
+                dexid = ((rel.get("dex") or {}).get("data") or {}).get("id")
+                for side in ("base_token", "quote_token"):
+                    m = ((rel.get(side) or {}).get("data") or {}).get("id", "").split("_", 1)[-1]
+                    if _pumpish(m, "pumpfun" if dexid == "pump-fun" else dexid) and m not in got:
+                        got.append(m)
+            _GECKO_CACHE[path] = (now, got)
         except Exception as e:
             errs.append(f"{label}: {str(e)[:60]}")
+            if hit:
+                got = hit[1]
+        for m in got:
+            add(m, label)
     return list(mints)[: ucfg.get("max_universe", 90)], src, errs
 
 
@@ -195,6 +216,8 @@ def candle_low(pair, since_epoch=0, minutes=3):
 
 
 _RC_CACHE = {}
+_GECKO_CACHE = {}
+_GECKO_ROT = {"i": 0}
 
 
 def holder_check(mint, ttl_s=600):

@@ -34,10 +34,16 @@ SCHEMA = [
         prev_hash TEXT, hash TEXT NOT NULL)""",
 ]
 
+FEATURE_COLS = {  # per-trade learning features (added by migration on existing DBs)
+    "entry_chg_5m": "{real}", "entry_chg_1h": "{real}", "entry_vol_1h": "{real}", "entry_pair_age_min": "{real}",
+    "entry_buys_5m": "INTEGER", "entry_sells_5m": "INTEGER", "signal_strength": "{real}", "entry_reason": "TEXT",
+    "rugcheck_status": "TEXT", "rugcheck_flags": "TEXT", "hold_minutes": "{real}", "profile": "TEXT",
+}
+
 TRADE_COLS = ["id", "mint", "symbol", "stage", "pair", "url", "status", "opened_at", "closed_at", "entry_ref", "fill_price", "qty",
               "size_usd", "slippage_pct", "fee_pct", "entry_fee", "exit_fee", "fees_usd", "exit_price", "stop", "activation_price",
               "trail_pct", "trail_armed", "trail_stop", "high_water", "low_water", "last_mark", "last_mark_at", "last_liq",
-              "exit_reason", "pnl_usd", "pnl_pct", "mfe_pct", "mae_pct", "liq_at_entry", "mcap_at_entry", "signal", "ticket"]
+              "exit_reason", "pnl_usd", "pnl_pct", "mfe_pct", "mae_pct", "liq_at_entry", "mcap_at_entry", "signal", "ticket"] + list(FEATURE_COLS)
 
 
 class DB:
@@ -59,6 +65,17 @@ class DB:
             pk, real = "INTEGER PRIMARY KEY AUTOINCREMENT", "REAL"
         for s in SCHEMA:
             self.execute(s.format(pk=pk, real=real))
+        self._migrate(real)
+
+    def _migrate(self, real):
+        for col, typ in FEATURE_COLS.items():
+            t = typ.format(real=real)
+            if self.kind == "postgres":
+                self.execute(f"ALTER TABLE trades ADD COLUMN IF NOT EXISTS {col} {t}")
+            else:
+                have = {r["name"] for r in self.query("PRAGMA table_info(trades)")}
+                if col not in have:
+                    self.execute(f"ALTER TABLE trades ADD COLUMN {col} {t}")
 
     def _sql(self, q):
         return q.replace("?", "%s") if self.kind == "postgres" else q
@@ -117,7 +134,7 @@ class DB:
     # ---- trades
     def upsert_trade(self, t):
         row = {c: t.get(c) for c in TRADE_COLS}
-        for c in ("signal", "ticket"):
+        for c in ("signal", "ticket", "rugcheck_flags"):
             if row[c] is not None and not isinstance(row[c], str):
                 row[c] = json.dumps(row[c], default=str)
         row["trail_armed"] = int(bool(row["trail_armed"]))
@@ -134,7 +151,7 @@ class DB:
         out = self.query(q, args)
         for t in out:
             t["trail_armed"] = bool(t.get("trail_armed"))
-            for c in ("signal", "ticket"):
+            for c in ("signal", "ticket", "rugcheck_flags"):
                 if isinstance(t.get(c), str):
                     try:
                         t[c] = json.loads(t[c])
