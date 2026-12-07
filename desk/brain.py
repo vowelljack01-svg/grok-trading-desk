@@ -71,7 +71,7 @@ PLAYBOOKS = {
                         "partial_tp_pct": 25, "partial_frac": 0.5, "sell_spike_ratio": 3.0, "vol_fade_frac": 0.3},
 }
 
-DEFAULTS = {"enabled": True, "explore_pct": 0.15, "ridge_lambda": 40.0, "clip_lo": -50.0, "clip_hi": 80.0,
+DEFAULTS = {"shadow_weight": 0.5, "enabled": True, "explore_pct": 0.15, "ridge_lambda": 40.0, "clip_lo": -50.0, "clip_hi": 80.0,
             "q_full": 0.65, "q_small": 0.25, "skip_ev_pct": -35.0, "pullback_pct": 12.0, "bounce_pct": 3.0,
             "confirm_up_pct": 3.0, "wait_minutes": 15, "recent_high_minutes": 15, "min_bs_confirm": 1.0,
             "ext_5m_pct": 30.0, "ext_candle_pct": 15.0, "near_high_pct": 5.0,
@@ -207,11 +207,12 @@ def solve(A, b):
     return [M[i][n] / M[i][i] if abs(M[i][i]) > 1e-12 else 0.0 for i in range(n)]
 
 
-def ridge_fit(X, y, prior, lam):
-    """argmin ||Xw - y||^2 + lam * ||w - prior||^2 (bias shrunk 10x less)."""
+def ridge_fit(X, y, prior, lam, wts=None):
+    """argmin sum w_i (x_i w - y_i)^2 + lam * ||w - prior||^2 (bias shrunk 10x less). wts: optional row weights."""
     k = len(prior)
-    A = [[sum(r[i] * r[j] for r in X) for j in range(k)] for i in range(k)]
-    bvec = [sum(r[i] * yy for r, yy in zip(X, y)) for i in range(k)]
+    wts = wts or [1.0] * len(y)
+    A = [[sum(ww * r[i] * r[j] for r, ww in zip(X, wts)) for j in range(k)] for i in range(k)]
+    bvec = [sum(ww * r[i] * yy for r, yy, ww in zip(X, y, wts)) for i in range(k)]
     for i in range(k):
         li = lam * (0.1 if i == 0 else 1.0)
         A[i][i] += li
@@ -272,6 +273,10 @@ class Brain:
             rows = None
         return candle_features(rows, tok.get("price_usd"), time.time()) if rows else None
 
+    def q(self, name):
+        """Decision band quantile: learner override (state['bands']) or config."""
+        return float((self.state.get("bands") or {}).get(name, self.cfg[name]))
+
     def new_scan(self):
         self.candle_calls = 0
 
@@ -313,7 +318,7 @@ class Brain:
             top = [f"{FEATURE_TEXT.get(k, k)} {v:+.0f}" for k, v in contrib[:3]]
             if not confirmed:
                 self.recent_scores = (self.recent_scores + [ev])[-300:]
-            qf, qs = self._quantile(self.cfg["q_full"]), self._quantile(self.cfg["q_small"])
+            qf, qs = self._quantile(self.q("q_full")), self._quantile(self.q("q_small"))
             if qf is None:   # not enough history yet: absolute bands
                 qf, qs = -5.0, -18.0
             rule = None
@@ -333,6 +338,8 @@ class Brain:
                 action, mult = "enter_small", 0.5
             else:
                 action, mult = "wait_confirm", 0.0
+            cell = f"{pb}|{'confirmed' if confirmed else 'direct'}"
+            cmult = float((self.state.get("cell_mult") or {}).get(cell, 1.0))
             explore = False
             if rule is None and action in ("skip", "wait_pullback", "wait_confirm") and self.rng.random() < self.cfg["explore_pct"]:
                 explore, mult = True, 0.25
@@ -352,7 +359,9 @@ class Brain:
                 why = f"rule R3: migrated {_num(f.get('age_min')):.0f}m ago (post-migration dump window) - waiting for a higher print"
             if confirmed:
                 why = f"confirmed after waiting ({(signal or {}).get('wait_kind', 'wait')}; {(signal or {}).get('confirm_how') or 'price'})"
-            return {"action": action, "size_mult": mult, "playbook": pb, "plan": plan, "ev": round(ev, 2),
+            if mult > 0 and not explore:
+                mult = round(mult * cmult, 3)     # learner: playbook x entry-kind size multiplier
+            return {"action": action, "size_mult": mult, "cell": cell, "cell_mult": cmult, "playbook": pb, "plan": plan, "ev": round(ev, 2),
                     "reasons": [why] + top, "explore": explore, "inputs": f, "version": self.state["version"],
                     "dist_high": f["dist_high"], "confirmed": confirmed, "rule": rule,
                     "candles": {k: (round(v, 8) if isinstance(v, float) else v) for k, v in cf.items()} if cf else None}
@@ -434,8 +443,21 @@ class Brain:
             y.append(_clip(float(t["pnl_pct"]), c["clip_lo"], c["clip_hi"]))
         return X, y
 
-    def fit_candidate(self, trades, holdout_frac=0.3):
-        """Fit on older trades, test on the newest; returns (new_weights_all_data, report) or (None, report)."""
+    def shadow_rows(self, shadows):
+        """Counterfactual rows: skipped/waited setups with their replayed playbook result (half weight in the fit)."""
+        X, y = [], []
+        for r in shadows or []:
+            f = r.get("inputs")
+            if not isinstance(f, dict) or r.get("sim_pnl") is None:
+                continue
+            x = features(f)
+            X.append([x[k] for k in FEATURES])
+            y.append(_clip(float(r["sim_pnl"]), self.cfg["clip_lo"], self.cfg["clip_hi"]))
+        return X, y
+
+    def fit_candidate(self, trades, holdout_frac=0.3, shadows=None):
+        """Fit on older trades (+ half-weight shadow rows), test on the newest real trades only.
+        Returns (new_weights_all_data, report) or (None, report)."""
         prior = [PRIOR[k] for k in FEATURES]
         cur = [self.state["weights"].get(k, PRIOR[k]) for k in FEATURES]
         X, y = self.training_rows(trades)
@@ -446,7 +468,10 @@ class Brain:
             return None, rep
         h = max(12, int(n * holdout_frac))
         Xtr, ytr, Xte, yte = X[:-h], y[:-h], X[-h:], y[-h:]
-        w_tr = ridge_fit(Xtr, ytr, prior, self.cfg["ridge_lambda"])
+        Xs, ys = self.shadow_rows(shadows)
+        sw = self.cfg.get("shadow_weight", 0.5)
+        w_tr = ridge_fit(Xtr + Xs, ytr + ys, prior, self.cfg["ridge_lambda"], [1.0] * len(ytr) + [sw] * len(ys))
+        rep["shadow_rows"] = len(ys)
 
         def mse(w):
             return sum((sum(a * b for a, b in zip(w, r)) - yy) ** 2 for r, yy in zip(Xte, yte)) / len(yte)
@@ -458,7 +483,7 @@ class Brain:
         rep.update(holdout_n=h, mse_new=round(mse(w_tr), 1), mse_current=round(mse(cur), 1),
                    spread_new=round(spread(w_tr), 2), spread_current=round(spread(cur), 2))
         if rep["mse_new"] <= rep["mse_current"] and rep["spread_new"] >= rep["spread_current"] - 0.5 and rep["spread_new"] > 0:
-            w_all = ridge_fit(X, y, prior, self.cfg["ridge_lambda"])
+            w_all = ridge_fit(X + Xs, y + ys, prior, self.cfg["ridge_lambda"], [1.0] * len(y) + [sw] * len(ys))
             return dict(zip(FEATURES, [round(v, 3) for v in w_all])), rep
         rep["note"] = "new model did not beat the current one on held-out recent trades"
         return None, rep

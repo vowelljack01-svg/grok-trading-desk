@@ -117,3 +117,63 @@ def test_candle_budget_per_scan(desk):
     for _ in range(10):
         b.candles_for(tok)
     assert len(calls) == b.cfg["candle_calls_per_scan"]
+
+
+def _closed(desk, i, pnl, playbook="curve_momentum", confirmed=0, decision="enter"):
+    desk.db.upsert_trade({"id": f"C{i}", "mint": f"cm{i}", "symbol": "S", "stage": "bonding_curve", "status": "closed",
+                          "opened_at": f"2026-12-07T15:{i % 60:02d}:00+00:00", "closed_at": f"2026-12-07T16:{i % 60:02d}:{i // 60:02d}+00:00",
+                          "entry_ref": 1.0, "fill_price": 1.0, "qty": 1, "size_usd": 4, "slippage_pct": 0, "fee_pct": 0,
+                          "entry_fee": 0, "pnl_usd": pnl / 25, "pnl_pct": pnl, "profile": "learning", "playbook": playbook,
+                          "confirmed": confirmed, "decision": decision, "entry_chg_5m": 5.0, "entry_chg_1h": 30.0,
+                          "mcap_at_entry": 2e4, "entry_buys_5m": 20, "entry_sells_5m": 20, "entry_pair_age_min": 30})
+
+
+def test_learner_shrinks_losing_playbook_and_reverts_if_worse(desk):
+    L = desk.learner
+    L.maybe_run()
+    for i in range(30):
+        _closed(desk, i, -20.0 + (i % 3))
+    out = L.tune_cells(L.closed_pump())
+    assert out and desk.brain.state["cell_mult"]["curve_momentum|direct"] == 0.75
+    assert any("curve_momentum / direct size 1x -> 0.75x" in d["text"] for d in desk.tuner.state["decisions"])
+    # it applies at entry
+    d = desk.brain.decide({**desk.md.lookup(list(desk.md.toks))[list(desk.md.toks)[0]], "stage": "bonding_curve",
+                           "pair_age_min": 30.0}, {})
+    assert d["cell"] == "curve_momentum|direct" and d["cell_mult"] == 0.75
+    # next 30 trades much worse than before -> revert
+    for i in range(30, 60):
+        _closed(desk, i, -45.0)
+    L.lstate()["pending"] = [p for p in L.lstate()["pending"] if p["kind"] == "cell_mult"]
+    out = L.check_reverts(L.closed_pump())
+    assert any(o["verdict"] == "revert" for o in out)
+    assert "curve_momentum|direct" not in desk.brain.state["cell_mult"]
+
+
+def test_shadow_rows_enter_brain_fit(desk):
+    b = desk.brain
+    trades = []
+    for i in range(60):
+        trades.append({"pnl_pct": -10.0 if i % 2 else 5.0, "stage": "graduated", "entry_chg_5m": 3.0, "entry_chg_1h": 20.0,
+                       "mcap_at_entry": 3e5, "liq_at_entry": 1e5, "entry_buys_5m": 30, "entry_sells_5m": 30, "entry_pair_age_min": 300})
+    sh = [{"inputs": {"stage": "bonding_curve", "chg_5m": 50.0, "chg_1h": 80.0, "mcap": 2e4, "buys_5m": 10, "sells_5m": 10,
+                      "age_min": 30, "dist_high": 0.0}, "sim_pnl": 15.0} for _ in range(40)]
+    _, rep = b.fit_candidate(trades, shadows=sh)
+    assert rep["shadow_rows"] == 40
+
+
+def test_strictness_reports_r1_and_loosens_wait_band(desk):
+    import json
+    L = desk.learner
+    L.maybe_run()
+    for i in range(40):
+        _closed(desk, i, -15.0)
+    for i in range(35):
+        desk.db.insert("shadow", {"sid": f"s{i}", "mint": f"x{i}", "ts": "2026-12-07T14:00:00+00:00", "decision": "wait_confirm",
+                                  "rule": None, "playbook": "curve_momentum", "ev": -20, "ref_price": 1.0, "inputs": json.dumps({}),
+                                  "plan": json.dumps({}), "sim_pnl": 5.0 + (i % 3), "done": 1})
+    desk.db.insert("shadow", {"sid": "r1", "mint": "y", "ts": "2026-12-07T14:00:00+00:00", "decision": "wait_pullback",
+                              "rule": "R1", "playbook": "curve_momentum", "ev": -20, "ref_price": 1.0, "inputs": "{}",
+                              "plan": "{}", "sim_pnl": -30.0, "done": 1})
+    out = L.check_strictness(L.closed_pump())
+    assert any(o["kind"] == "filters" and "R1" in o["text"] for o in out)
+    assert desk.brain.q("q_small") == pytest.approx(0.20)

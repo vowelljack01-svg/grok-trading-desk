@@ -21,7 +21,8 @@ from .tuner import _paired_stats
 
 log = logging.getLogger("desk.learner")
 
-DEFAULTS = {"enabled": True, "every_n": 30, "revert_gap_pct": 3.0, "exit_min_n": 30, "exit_train_gain": 3.0,
+DEFAULTS = {"cell_min_n": 20, "cell_window": 120, "cell_step": 0.25, "cell_min": 0.25, "cell_max": 1.5,
+            "strict_min_n": 30, "strict_gap_pct": 5.0, "enabled": True, "every_n": 30, "revert_gap_pct": 3.0, "exit_min_n": 30, "exit_train_gain": 3.0,
             "exit_holdout_gain": 1.5, "holdout_frac": 0.3, "max_decisions_kept": 200}
 
 # bounded candidate exit plans, expressed as changes to a playbook's plan
@@ -79,6 +80,8 @@ class Learner:
                 out += self.check_reverts(trades)
                 out += self.refit_brain(trades)
                 out += self.repick_exits(trades)
+                out += self.tune_cells(trades)
+                out += self.check_strictness(trades)
             except Exception:
                 log.exception("learner run failed")
             st["last_run_at"] = clock.iso()
@@ -131,6 +134,15 @@ class Learner:
         if p["kind"] == "brain_weights":
             b.state["weights"] = copy.deepcopy(p["before"])
             b.state["version"] += 1
+        elif p["kind"] in ("cell_mult", "bands"):
+            key = "cell_mult" if p["kind"] == "cell_mult" else "bands"
+            d = b.state.setdefault(key, {})
+            name = p["key"] if p["kind"] == "cell_mult" else p["key"]
+            if p["before"] is None:
+                d.pop(name, None)
+            else:
+                d[name] = p["before"]
+            b.state["version"] += 1
         elif p["kind"] == "exit_plan":
             ov = b.state.setdefault("exit_overrides", {})
             if p["before"]:
@@ -142,7 +154,8 @@ class Learner:
 
     def refit_brain(self, trades):
         b = self.desk.brain
-        new, rep = b.fit_candidate(trades, self.cfg["holdout_frac"])
+        shadows = self.desk.shadow.done_rows() if getattr(self.desk, "shadow", None) else []
+        new, rep = b.fit_candidate(trades, self.cfg["holdout_frac"], shadows=shadows)
         b.state.setdefault("fits", []).append({"ts": clock.iso(), **rep, "adopted": bool(new)})
         b.state["fits"] = b.state["fits"][-30:]
         if not new:
@@ -213,11 +226,93 @@ class Learner:
                                     f"{g2:+.1f} pts on newest {len(ho)} held out)", {"key": pb, "plan": newov}))
         return out
 
+    # ---- per-playbook / entry-kind sizing ("cells"), with a time holdout and auto-revert
+    @staticmethod
+    def cell_of(t):
+        if not t.get("playbook"):
+            return None
+        return f"{t['playbook']}|{'confirmed' if t.get('confirmed') else 'direct'}"
+
+    def tune_cells(self, trades):
+        b, c, out = self.desk.brain, self.cfg, []
+        cells = {}
+        for t in trades[-c["cell_window"]:]:
+            k = self.cell_of(t)
+            if k and t.get("decision") != "explore":
+                cells.setdefault(k, []).append(t["pnl_pct"])
+        cm = b.state.setdefault("cell_mult", {})
+        for k, v in cells.items():
+            if len(v) < c["cell_min_n"]:
+                continue
+            h = int(len(v) * 0.6)
+            old, new = v[:h], v[h:]
+            n, m, tstat = _paired_stats(v)
+            mo, mn = mean(old), mean(new)
+            cur = float(cm.get(k, 1.0))
+            nxt, why = cur, None
+            if m <= -8 and tstat <= -1.5 and mo <= -5 and mn <= -5 and cur > c["cell_min"]:
+                nxt, why = max(c["cell_min"], cur - c["cell_step"]), "keeps losing"
+            elif m >= 3 and tstat >= 1.5 and mo >= 1 and mn >= 1 and cur < c["cell_max"]:
+                nxt, why = min(c["cell_max"], cur + c["cell_step"]), "keeps working"
+            if why:
+                before = cm.get(k)
+                cm[k] = nxt
+                b.state["version"] += 1
+                b.save()
+                self._pending("cell_mult", k, before, nxt, len(trades), mean(v[-self.cfg["every_n"]:]))
+                out.append(self._decide("cell_mult", "adopt",
+                                        f"{k.replace('|', ' / ')} size {cur:g}x -> {nxt:g}x ({why}: n={n}, {m:+.1f}%/trade, "
+                                        f"t={tstat:.1f}; older {mo:+.1f}%, newer {mn:+.1f}%)", {"key": k, "mult": nxt}))
+        return out
+
+    # ---- are the wait/skip filters too strict or too loose? (shadow results vs trades actually taken)
+    def check_strictness(self, trades):
+        sh = getattr(self.desk, "shadow", None)
+        if sh is None:
+            return []
+        b, c = self.desk.brain, self.cfg
+        rows = sh.done_rows(400)
+        if not rows:
+            return []
+        since = rows[0]["ts"]
+        taken = [t["pnl_pct"] for t in trades if (t.get("opened_at") or "") >= since and t.get("playbook")]
+        waits = [r["sim_pnl"] for r in rows if r["decision"] in ("wait_confirm",) and not r.get("rule")]
+        r1 = [r["sim_pnl"] for r in rows if r.get("rule") == "R1"]
+        out = []
+        if r1:
+            out.append(self._decide("filters", "report", f"R1 (core rule, never auto-loosened): {len(r1)} skipped tops would have "
+                                    f"made {mean(r1):+.1f}%/trade vs {mean(taken):+.1f}% on trades taken (n={len(taken)})",
+                                    {"r1_n": len(r1), "r1_avg": round(mean(r1), 2)}, notify=False))
+        if len(waits) < c["strict_min_n"] or len(taken) < c["strict_min_n"]:
+            return out
+        bands = b.state.setdefault("bands", {})
+        qs = b.q("q_small")
+        gap = mean(waits) - mean(taken)
+        _, _, tw = _paired_stats([w - mean(taken) for w in waits])
+        if gap >= c["strict_gap_pct"] and tw >= 2 and qs > 0.10:
+            nq = round(max(0.10, qs - 0.05), 2)
+            change = ("too strict", nq)
+        elif gap <= -c["strict_gap_pct"] and tw <= -2 and mean(taken) < 0 and qs < 0.45:
+            nq = round(min(0.45, qs + 0.05), 2)   # waits were right and entries lose: be choosier
+            change = ("earning their keep; entries still lose -> choosier", nq)
+        else:
+            return out
+        before = bands.get("q_small")
+        bands["q_small"] = change[1]
+        b.state["version"] += 1
+        b.save()
+        self._pending("bands", "q_small", before, change[1], len(trades), mean(taken[-c["every_n"]:]))
+        out.append(self._decide("bands", "adopt", f"wait-for-confirmation filter {change[0]}: waited setups {mean(waits):+.1f}% "
+                                f"(n={len(waits)}) vs taken {mean(taken):+.1f}% -> small-size band quantile {qs:.2f} -> {change[1]:.2f}",
+                                {"key": "q_small", "value": change[1]}))
+        return out
+
     def summary(self):
         st = self.lstate()
         b = self.desk.brain
         return {"brain_version": b.state.get("version"), "weights": b.state.get("weights"),
-                "exit_overrides": b.state.get("exit_overrides"), "pending": [{k: p[k] for k in ("kind", "key", "n_at", "baseline_mean")}
+                "exit_overrides": b.state.get("exit_overrides"), "cell_mult": b.state.get("cell_mult"),
+                "bands": b.state.get("bands"), "pending": [{k: p[k] for k in ("kind", "key", "n_at", "baseline_mean")}
                                                                            for p in st["pending"]],
                 "last_run_at": st.get("last_run_at"), "next_after_n": (st.get("last_n") or 0) + self.cfg["every_n"],
                 "decisions": self.tstate.get("decisions", [])[-10:], "waiting": len(b.waitlist)}
