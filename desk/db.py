@@ -37,6 +37,11 @@ SCHEMA = [
         ref_price {real}, inputs TEXT, plan TEXT, reasons TEXT, hi_pct {real}, lo_pct {real}, ret15 {real}, ret30 {real},
         sim_pnl {real}, sim_reason TEXT, done INTEGER, entered_later INTEGER, brain_version INTEGER)""",
     """CREATE INDEX IF NOT EXISTS ix_shadow_sid ON shadow(sid)""",
+    """CREATE TABLE IF NOT EXISTS brain_obs (
+        id {pk}, obs_key TEXT, kind TEXT, trade_id TEXT, mint TEXT, symbol TEXT, ts TEXT, playbook TEXT, decision TEXT,
+        conviction {real}, level TEXT, style TEXT, features TEXT, outcome_pct {real}, win INTEGER,
+        mfe_pct {real}, mae_pct {real}, cause TEXT, cause_factors TEXT, entry_conviction_top TEXT)""",
+    """CREATE INDEX IF NOT EXISTS ix_brain_obs_key ON brain_obs(obs_key)""",
     """CREATE TABLE IF NOT EXISTS audit_log (
         seq INTEGER PRIMARY KEY, ts TEXT NOT NULL, agent TEXT, event TEXT, trade_ref TEXT, detail TEXT,
         prev_hash TEXT, hash TEXT NOT NULL)""",
@@ -59,6 +64,9 @@ FEATURE_COLS = {  # per-trade learning features (added by migration on existing 
     "brain_version": "INTEGER", "confirmed": "INTEGER", "partial_tp_pct": "{real}", "partial_frac": "{real}",
     "partial_taken": "INTEGER", "realized_usd": "{real}", "sell_spike_ratio": "{real}",
     "entry_vol_5m": "{real}", "vol_fade_frac": "{real}", "entry_candles": "TEXT", "entry_flow": "TEXT",
+    "conviction": "{real}", "conviction_level": "TEXT", "conviction_top": "TEXT", "conviction_features": "TEXT",
+    "trade_style": "TEXT", "exit_buys_5m": "INTEGER", "exit_sells_5m": "INTEGER", "outcome_cause": "TEXT",
+    "outcome_factors": "TEXT", "obs_key": "TEXT",
 }
 
 TRADE_COLS = ["id", "mint", "symbol", "stage", "pair", "url", "status", "opened_at", "closed_at", "entry_ref", "fill_price", "qty",
@@ -171,7 +179,7 @@ class DB:
         for bcol in ("confirmed", "partial_taken"):
             if row.get(bcol) is not None:
                 row[bcol] = int(bool(row[bcol]))
-        for jcol in ("decision_reasons", "entry_candles", "entry_flow"):
+        for jcol in ("decision_reasons", "entry_candles", "entry_flow", "conviction_top", "conviction_features", "outcome_factors"):
             if isinstance(row.get(jcol), (list, dict)):
                 row[jcol] = json.dumps(row[jcol], default=str)
         if row.get("went_green") is not None:
@@ -191,7 +199,8 @@ class DB:
         out = self.query(q, args)
         for t in out:
             t["trail_armed"] = bool(t.get("trail_armed"))
-            for c in ("signal", "ticket", "rugcheck_flags", "decision_reasons", "entry_candles", "entry_flow"):
+            for c in ("signal", "ticket", "rugcheck_flags", "decision_reasons", "entry_candles", "entry_flow",
+                      "conviction_top", "conviction_features", "outcome_factors"):
                 if isinstance(t.get(c), str):
                     try:
                         t[c] = json.loads(t[c])

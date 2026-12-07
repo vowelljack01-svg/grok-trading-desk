@@ -293,11 +293,30 @@ class Risk(_Agent):
                          {"brain": {k: decision[k] for k in ("action", "playbook", "ev", "reasons", "version")}})
                 return None
             others = min([v for k, v in caps.items() if k != "per_trade_target"] or [size])
-            size = round(min(size * decision["size_mult"], others), 2)
-            if size < r["min_trade_usd"]:
-                if others < r["min_trade_usd"]:
+            conv_mod = getattr(self.desk, "conviction", None)
+            conv = conv_mod.evaluate(decision, tok, sk.holders) if conv_mod is not None and conv_mod.cfg["sizing"] else None
+            if conv:
+                # conviction sizing: level -> share of equity (high only goes above ~10% once its bucket proved itself);
+                # never above RISK's caps or conviction.max_frac of equity
+                eq = self.book.equity()
+                target = eq * min(conv_mod.size_frac(conv["level"]), conv_mod.cfg["max_frac"])
+                hard_caps = dict(caps)
+                if conv["level"] == "high" and "per_coin_cap" in hard_caps:
+                    hard_caps["per_coin_cap"] = max(hard_caps["per_coin_cap"], eq * conv_mod.cfg["max_frac"])
+                others = min([v for k, v in hard_caps.items() if k != "per_trade_target"] or [target])
+                size = round(min(target, others) * decision["size_mult"], 2)
+                decision = {**decision, "conviction": conv}
+                tuner_info = {**tuner_info, "brain": decision}
+                if size < r["min_trade_usd"] and others >= r["min_trade_usd"]:
+                    size = r["min_trade_usd"]
+                elif size < r["min_trade_usd"]:
                     return reject([f"size ${size:.2f} below minimum"])
-                size = r["min_trade_usd"]    # brain shrink never drops below the minimum trade size
+            else:
+                size = round(min(size * decision["size_mult"], others), 2)
+                if size < r["min_trade_usd"]:
+                    if others < r["min_trade_usd"]:
+                        return reject([f"size ${size:.2f} below minimum"])
+                    size = r["min_trade_usd"]    # brain shrink never drops below the minimum trade size
         tid = f"{re.sub('[^A-Za-z0-9]', '', c.symbol)[:8] or 'X'}-{c.mint[:4]}-{clock.now():%Y%m%d%H%M%S}"
         t = Ticket(tid, a, sk, tok, size, stop, {k: round(v, 2) for k, v in caps.items()}, binding,
                    round(size * loss_frac, 2), st["slippage_pct"], st["fee_pct"],
@@ -305,6 +324,9 @@ class Risk(_Agent):
         why = []
         if decision:
             why = [f"brain: {decision['action']} as {decision['playbook']} (score {decision['ev']:+.1f})"] + decision["reasons"]
+        if decision and decision.get("conviction"):
+            cv = decision["conviction"]
+            why = why + [f"conviction {cv['level']} ({cv['conviction']:+.1f}): " + ", ".join(cv["top"]) + f" -> {cv['style']}"]
         self.log(c.mint, c.symbol, "APPROVED", [f"${size:.2f} ({binding} binding), risk ${t.risk_at_stop_usd:.2f}"] + why,
                  {"caps": t.caps, "stop": stop, "brain": {k: decision[k] for k in ("action", "playbook", "ev", "version")} if decision else None},
                  ref=tid)
@@ -356,6 +378,10 @@ class Executor(_Agent):
             vp = {**vp, **{k: dec["plan"].get(k) for k in ("stop_pct", "activation_pct", "trail_pct", "time_stop_minutes",
                                                            "no_green_minutes")}}
             variant = f"playbook:{dec['playbook']}"
+            cv0 = dec.get("conviction") or {}
+            if cv0.get("style") == "hold":     # HOLD: wider trail, a third out at 2x, longer time stop
+                from .conviction import Conviction
+                vp = {**vp, **Conviction.HOLD_PLAN}
         trade = {"id": t.trade_id, "mint": c.mint, "symbol": c.symbol, "stage": tok["stage"], "pair": tok["pair"], "url": tok["url"],
                  "status": "open", "opened_at": clock.iso(), "entry_ref": px, "fill_price": fill, "qty": t.size_usd / fill,
                  "size_usd": t.size_usd, "slippage_pct": t.slippage_pct, "fee_pct": t.fee_pct,
@@ -384,6 +410,18 @@ class Executor(_Agent):
                          vol_fade_frac=dec["plan"].get("vol_fade_frac"), entry_candles=dec.get("candles"),
                          entry_flow=dec.get("flow"))
         trade["entry_vol_5m"] = tok.get("vol_5m")
+        cv = (dec or {}).get("conviction")
+        if cv:
+            if cv.get("style") == "hold":
+                from .conviction import Conviction
+                trade.update(partial_tp_pct=Conviction.HOLD_PLAN["partial_tp_pct"], partial_frac=Conviction.HOLD_PLAN["partial_frac"],
+                             trail_pct=Conviction.HOLD_PLAN["trail_pct"], time_stop_minutes=Conviction.HOLD_PLAN["time_stop_minutes"],
+                             no_green_minutes=Conviction.HOLD_PLAN["no_green_minutes"])
+            trade.update(conviction=cv["conviction"], conviction_level=cv["level"], conviction_top=cv["top"],
+                         conviction_features=cv["features"], trade_style=cv["style"])
+            cm = getattr(self.desk, "conviction", None)
+            if cm is not None:
+                trade["obs_key"] = cm.record_candidate(tok, {**dec, "size_mult": 1.0}, cv)
         ti = getattr(t, "tuner", None) or {}
         trade.update(tuner_version=ti.get("tuner_version"), tuner_mult=ti.get("tuner_mult", 1.0),
                      tuner_explore=1 if ti.get("tuner_explore") else 0)
@@ -419,8 +457,17 @@ class Executor(_Agent):
         if rec is not None:
             rec.record(trade, raw_price, event="close")
             rec.finish(trade)
+        trade["exit_reason"] = reason
         t = self.book._close(trade, fill, reason)
-        self.log(t["mint"], t["symbol"], "PAPER_CLOSE", [reason, f"P&L ${t['pnl_usd']:+.2f}"],
+        cm = getattr(self.desk, "conviction", None)
+        if cm is not None and (t.get("strategy") or "pump") == "pump":
+            cm.record_outcome(t)          # structured cause + brain-table row
+            try:
+                self.db.upsert_trade(t)
+            except Exception:
+                pass
+        self.log(t["mint"], t["symbol"], "PAPER_CLOSE", [reason, f"P&L ${t['pnl_usd']:+.2f}"] +
+                 ([t["outcome_cause"]] if t.get("outcome_cause") else []),
                  {"exit": fill, "pnl": t["pnl_usd"], "mfe_pct": t["mfe_pct"], "mae_pct": t["mae_pct"]}, ref=t["id"])
         self.alerts.send("trade_close", {"trade_id": t["id"], "symbol": t["symbol"], "reason": reason, "exit_price": fill,
                                          "pnl_usd": round(t["pnl_usd"], 2), "pnl_pct": t["pnl_pct"], "mfe_pct": t["mfe_pct"],

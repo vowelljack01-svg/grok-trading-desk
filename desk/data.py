@@ -268,6 +268,10 @@ def build_token(mint, pairs, now_ms=None):
         "chg_5m": pc("m5"), "chg_1h": pc("h1"), "chg_24h": pc("h24"),
         "buys_5m": tx("m5", "buys"), "sells_5m": tx("m5", "sells"), "buys_1h": tx("h1", "buys"), "sells_1h": tx("h1", "sells"),
         "pair_age_min": (now_ms - best["pairCreatedAt"]) / 60000 if best.get("pairCreatedAt") else None,
+        # social/meme signals already in the pair payload (no extra API call)
+        "socials": len((best.get("info") or {}).get("socials") or []),
+        "website": bool((best.get("info") or {}).get("websites")),
+        "boosts": int(((best.get("boosts") or {}).get("active")) or 0),
     }
 
 

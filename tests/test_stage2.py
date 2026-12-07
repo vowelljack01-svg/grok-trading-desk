@@ -234,3 +234,58 @@ def test_starvation_loosens_top_band(desk):
     b.cfg["picky"] = True
     out = L.check_starvation()
     assert out and b.q("q_full") == pytest.approx(0.60)
+
+
+
+def test_conviction_sizing_levels_and_caps(desk):
+    cm = desk.conviction
+    cm.cfg["sizing"] = True
+    assert cm.size_frac("high") == 0.10
+    cm.state["proven_high"] = True
+    assert cm.size_frac("high") == 0.15 and cm.size_frac("low") == 0.02
+    desk.scan_cycle()
+    t = list(desk.book.open.values())[0]
+    assert t["conviction_level"] in ("low", "medium", "high") and t["trade_style"] in ("scalp", "hold")
+    assert t["size_usd"] <= 20.0 + 1e-6
+    row = desk.db.one("SELECT * FROM brain_obs WHERE kind='candidate'")
+    assert row is not None
+
+
+def test_post_trade_cause_and_brain_summary(desk):
+    from desk.conviction import explain, learned_summary
+    desk.scan_cycle()
+    t = list(desk.book.open.values())[0]
+    desk.md.toks[t["mint"]]["price_usd"] = t["entry_ref"] * 0.6
+    desk.mark_cycle()
+    row = desk.db.one("SELECT outcome_cause FROM trades WHERE id=?", (t["id"],))
+    assert row["outcome_cause"].startswith("lost:")
+    obs = desk.db.one("SELECT cause, outcome_pct FROM brain_obs WHERE trade_id=?", (t["id"],))
+    assert obs["cause"].startswith("lost") and obs["outcome_pct"] < 0
+    cause, f = explain({"exit_reason": "stop loss (-12%) - gapped through, filled at market", "pnl_pct": -25, "mfe_pct": 3, "mae_pct": -25}, [])
+    assert "gapped" in cause
+    b = learned_summary(desk.db)
+    assert b["closed"] >= 1 and "styles" in b
+
+
+def test_learner_conviction_refit_and_styles(desk):
+    L = desk.learner
+    L.maybe_run()
+    for i in range(60):
+        good = i % 2 == 0
+        desk.db.insert("brain_obs", {"obs_key": f"c{i}", "kind": "closed", "trade_id": f"c{i}", "level": "high" if good else "low",
+                                     "style": "hold" if good else "scalp", "playbook": "curve_momentum",
+                                     "features": __import__("json").dumps({"bias": 1.0, "bsp": 1.0 if good else -1.0}),
+                                     "outcome_pct": 12.0 if good else -20.0, "mfe_pct": 60.0 if good else 2.0})
+    out = L.refit_conviction(L.closed_pump())
+    assert out and desk.conviction.state["weights"]["bsp"] > 2.0
+    out = L.check_styles()
+    assert desk.conviction.state["style_overrides"].get("curve_momentum|high") == "hold"
+
+
+def test_brain_table_aggregates_traded_and_shadow(desk):
+    from desk.conviction import learned_summary
+    desk.db.insert("brain_obs", {"obs_key": "s1", "kind": "shadow", "features": '{"bias": 1.0}', "outcome_pct": -5.0})
+    desk.db.insert("brain_obs", {"obs_key": "c1", "kind": "closed", "features": '{"bias": 1.0}', "outcome_pct": 5.0, "cause": "won"})
+    rows = desk.conviction.rows()
+    assert {r["kind"] for r in rows} == {"shadow", "closed"}
+    assert learned_summary(desk.db)["closed"] == 1

@@ -98,6 +98,9 @@ class ShadowTracker:
                          round((last / row["ref_price"] - 1) * 100, 2), sim.get("pnl_pct"), sim.get("reason"),
                          1 if st.get("entered") else 0, sid))
         self.active.pop(sid, None)
+        cm = getattr(self.desk, "conviction", None)
+        if cm is not None and not st.get("entered"):
+            cm.record_shadow({**row, "sid": sid, "sim_pnl": sim.get("pnl_pct")})
 
     def done_rows(self, limit=2000):
         rows = self.db.query("SELECT * FROM shadow WHERE done=1 AND sim_pnl IS NOT NULL ORDER BY id DESC LIMIT ?", (limit,))

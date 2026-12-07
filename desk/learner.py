@@ -86,6 +86,8 @@ class Learner:
                 out += self.check_strictness(trades)
                 out += self.check_playbooks(trades)
                 out += self.check_starvation()
+                out += self.refit_conviction(trades)
+                out += self.check_styles()
             except Exception:
                 log.exception("learner run failed")
             st["last_run_at"] = clock.iso()
@@ -152,6 +154,19 @@ class Learner:
         if p["kind"] == "brain_weights":
             b.state["weights"] = copy.deepcopy(p["before"])
             b.state["version"] += 1
+        elif p["kind"] == "conviction_weights":
+            cm = self.desk.conviction
+            cm.state["weights"] = copy.deepcopy(p["before"])
+            cm.state["version"] += 1
+            cm.save()
+        elif p["kind"] == "style":
+            cm = self.desk.conviction
+            ov = cm.state.setdefault("style_overrides", {})
+            if p["before"] is None:
+                ov.pop(p["key"], None)
+            else:
+                ov[p["key"]] = p["before"]
+            cm.save()
         elif p["kind"] == "playbook_off":
             dis = b.state.setdefault("disabled_playbooks", [])
             if p["key"] in dis:
@@ -378,6 +393,60 @@ class Learner:
         return [self._decide("bands", "adopt", f"pickiness loosened: only {rate:.1f} trades/hour over the last "
                              f"{c['starve_window_h']}h (target >= {c['starve_per_hour']}) -> top-score bar quantile {qf:.2f} -> {nq:.2f}",
                              {"key": "q_full", "value": nq})]
+
+    def refit_conviction(self, trades):
+        cm = getattr(self.desk, "conviction", None)
+        if cm is None:
+            return []
+        new, rep = cm.fit_candidate(self.cfg["holdout_frac"])
+        cm.state.setdefault("fits", []).append({"ts": clock.iso(), **rep, "adopted": bool(new)})
+        cm.state["fits"] = cm.state["fits"][-30:]
+        # high-conviction bucket proved itself? (n >= 30 closed, mean > 0, both halves >= 0) -> allow 15% size
+        rows = [dict(r) for r in self.db.query("SELECT outcome_pct FROM brain_obs WHERE kind='closed' AND level='high' ORDER BY id")]
+        v = [r["outcome_pct"] for r in rows if r["outcome_pct"] is not None]
+        proven = len(v) >= cm.cfg["proven_min_n"] and mean(v) > 0 and mean(v[:len(v) // 2]) >= 0 and mean(v[len(v) // 2:]) >= 0
+        cm.state["proven_high"] = bool(proven)
+        if not new:
+            cm.save()
+            return [self._decide("conviction_weights", "keep", f"conviction model kept ({rep.get('note', '')}; n={rep['n']})",
+                                 {"report": rep}, notify=False)]
+        before = copy.deepcopy(cm.state["weights"])
+        cm.state["weights"] = new
+        cm.state["version"] += 1
+        cm.save()
+        self._pending("conviction_weights", "conviction_model", before, new, len(trades),
+                      mean([t["pnl_pct"] for t in trades[-self.cfg["every_n"]:]]))
+        return [self._decide("conviction_weights", "adopt", f"conviction model v{cm.state['version']} adopted (holdout MSE "
+                             f"{rep['mse_new']} vs {rep['mse_current']}, spread {rep['spread_new']:+.1f} pts)", {"report": rep})]
+
+    def check_styles(self):
+        """Scalp vs hold: per playbook x conviction level, look at trades that reached +15%. If most of them ran on to
+        +50%, treat that profile as HOLD; if most faded into a loss, treat it as SCALP. Needs >= 10 such trades."""
+        cm = getattr(self.desk, "conviction", None)
+        if cm is None:
+            return []
+        rows = [dict(r) for r in self.db.query("SELECT playbook, level, mfe_pct, outcome_pct FROM brain_obs WHERE kind='closed'")]
+        grp = {}
+        for r in rows:
+            if r.get("playbook") and r.get("level") and (r.get("mfe_pct") or 0) >= 15:
+                grp.setdefault(f"{r['playbook']}|{r['level']}", []).append(r)
+        ov = cm.state.setdefault("style_overrides", {})
+        out = []
+        for k, rs in grp.items():
+            if len(rs) < 10:
+                continue
+            ran = sum(1 for r in rs if (r["mfe_pct"] or 0) >= 50) / len(rs)
+            faded = sum(1 for r in rs if (r["outcome_pct"] or 0) < 0) / len(rs)
+            cur = ov.get(k)
+            want = "hold" if ran >= 0.4 else ("scalp" if faded >= 0.6 else None)
+            if want and want != cur:
+                ov[k] = want
+                cm.save()
+                trades = self.closed_pump()
+                self._pending("style", k, cur, want, len(trades), mean([t["pnl_pct"] for t in trades[-self.cfg["every_n"]:]]))
+                out.append(self._decide("style", "adopt", f"{k.replace('|', ' / ')} -> {want.upper()}: of {len(rs)} trades that "
+                                        f"reached +15%, {ran:.0%} ran to +50%, {faded:.0%} ended negative", {"key": k}))
+        return out
 
     def summary(self):
         st = self.lstate()

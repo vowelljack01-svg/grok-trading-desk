@@ -204,5 +204,16 @@
     "minutes": 30,
     "max_active": 60,
     "dedupe_minutes": 30
+  },
+  "conviction": {
+    "enabled": true,
+    "sizing": true,
+    "level_high": 0.0,
+    "level_med": -8.0,
+    "high_frac": 0.1,
+    "high_frac_proven": 0.15,
+    "med_frac": 0.05,
+    "low_frac": 0.02,
+    "max_frac": 0.2
   }
 }

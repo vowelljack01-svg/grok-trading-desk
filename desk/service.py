@@ -43,6 +43,8 @@ class Desk:
         self.paths = PathRecorder(self.db, self.cfg)
         from .brain import Brain
         self.brain = Brain(self, self.cfg)
+        from .conviction import Conviction
+        self.conviction = Conviction(self, self.cfg)
         from .shadow import ShadowTracker
         self.shadow = ShadowTracker(self, self.cfg)
         from .learner import Learner
@@ -488,6 +490,11 @@ def main():
             desk.rounds._tag_untagged()
             s["rounds"], s["tuner"] = desk.rounds.summary(), desk.tuner.summary()
             s["decisions"] = desk.decisions_view()
+            try:
+                from .conviction import learned_summary
+                s["brain"] = learned_summary(desk.db)
+            except Exception as e:
+                s["brain"] = {"error": str(e)[:120]}
         except Exception as e:
             s["rounds"] = {"error": str(e)[:200]}
         return s

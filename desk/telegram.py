@@ -403,6 +403,13 @@ class TelegramFeed:
             passed.append("RugCheck unavailable")
         if passed:
             lines.append("Why: " + " · ".join(passed))
+        lv = t.get("conviction_level")
+        if lv:
+            top = _loads(t.get("conviction_top"), []) or []
+            icon = {"high": "🔥", "medium": "⚖️", "low": "🧪"}.get(lv, "")
+            style = (t.get("trade_style") or "").upper()
+            lines.append(f"{icon} {lv} conviction {usd(t.get('size_usd'))}" + (f" ({style})" if style else "")
+                         + (": " + esc(", ".join(str(x) for x in top)) if top else ""))
         return "\n".join(lines)
 
     def sell_text(self, t):
@@ -425,6 +432,14 @@ class TelegramFeed:
                  f"P&amp;L <b>{money(pnl, True)}</b> ({pct(t.get('pnl_pct'))}) · held {dur(hold)}",
                  f"Entry {px(t.get('fill_price'))} → exit {px(t.get('exit_price'))}",
                  f"Balance <b>{usd(eq)}</b>"]
+        cause = t.get("outcome_cause")
+        if cause:
+            fac = _loads(t.get("outcome_factors"), []) or []
+            st = (t.get("trade_style") or "").upper()
+            cause = cause.replace("won:", f"won{' (' + st + ')'}:", 1) if st else cause
+            if fac:
+                cause += ", " + ", ".join(str(x) for x in fac if x not in cause)
+            lines.append(("✅ " if pnl > 0 else "❌ ") + esc(cause))
         return "\n".join(lines)
 
     def _open_lines(self, s, limit=10):
@@ -645,7 +660,7 @@ class TelegramFeed:
         handler = {"/status": self.cmd_status, "/positions": self.cmd_positions, "/trades": self.cmd_trades,
                    "/pause": self.cmd_pause, "/resume": self.cmd_resume, "/help": self.cmd_help,
                    "/progress": self.cmd_progress,
-                   "/start": self.cmd_help, "/tuner": self.cmd_tuner, "/rounds": self.cmd_rounds}.get(cmd)
+                   "/start": self.cmd_help, "/tuner": self.cmd_tuner, "/rounds": self.cmd_rounds, "/brain": self.cmd_brain}.get(cmd)
         reply = handler() if handler else f"Unknown command {esc(cmd)}. /help"
         self.send(reply, priority=True)
 
@@ -688,6 +703,24 @@ class TelegramFeed:
     def cmd_tuner(self):
         tuner = getattr(self.desk, "tuner", None)
         return f"<b>Auto-tuner</b>\n<pre>{esc(tuner.text())}</pre>" if tuner else "Tuner not available."
+
+    def cmd_brain(self):
+        from .conviction import learned_summary
+        try:
+            b = learned_summary(self.desk.db)
+        except Exception as e:
+            return f"Brain not available ({esc(str(e)[:80])})."
+        lines = [f"🧠 <b>Brain</b> · {b['closed']} closed trades explained"]
+        lines.append("<b>Winners usually have:</b> " + esc("; ".join(b["win_traits"]) or "not enough data yet"))
+        lines.append("<b>Losers usually have:</b> " + esc("; ".join(b["loss_traits"]) or "not enough data yet"))
+        if b["top_causes"]:
+            lines.append("<b>Top causes:</b> " + esc("; ".join(f"{c} ({n})" for c, n in b["top_causes"])))
+        for st, d in sorted(b["styles"].items()):
+            lines.append(f"<b>{esc(st.upper())}</b>: {d['n']} trades · win {100 * d['wins'] / d['n']:.0f}% · avg {d['avg_pct']:+.1f}% · "
+                         f"ran to +50%: {d['ran_50']} · faded after +15%: {d['faded_after_15']}")
+        for lv, d in sorted(b["levels"].items()):
+            lines.append(f"conviction {esc(lv)}: {d['n']} · win {100 * d['wins'] / d['n']:.0f}% · avg {d['avg_pct']:+.1f}%")
+        return "\n".join(lines)
 
     def cmd_rounds(self):
         rounds = getattr(self.desk, "rounds", None)
