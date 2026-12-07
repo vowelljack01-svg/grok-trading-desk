@@ -365,7 +365,7 @@ class ExitTuner:
         ids = list(ids)
         for i in range(0, len(ids), 200):
             chunk = ids[i:i + 200]
-            rows = self.db.query(f"SELECT trade_id, t_min, mid, low, event, bs FROM price_path WHERE trade_id IN ({','.join('?' * len(chunk))}) ORDER BY id",
+            rows = self.db.query(f"SELECT trade_id, t_min, mid, low, event, bs, v5 FROM price_path WHERE trade_id IN ({','.join('?' * len(chunk))}) ORDER BY id",
                                  tuple(chunk))
             for r in rows:
                 out.setdefault(r["trade_id"], []).append(r)

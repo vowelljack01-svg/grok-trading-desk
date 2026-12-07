@@ -285,6 +285,9 @@ class Risk(_Agent):
             # multi-factor entry brain: enter / enter small / wait for pullback or confirmation / skip / explore
             tuner_info = {**tuner_info, "brain": decision}
             if decision["size_mult"] <= 0:
+                sh = getattr(self.desk, "shadow", None)
+                if sh is not None:
+                    sh.add(tok, decision)     # counterfactual: follow what this skipped/waited setup does next
                 self.log(c.mint, c.symbol, "WAITING" if decision["action"].startswith("wait") else "REJECTED",
                          [f"brain: {decision['action']} ({decision['playbook']}, score {decision['ev']:+.1f})"] + decision["reasons"],
                          {"brain": {k: decision[k] for k in ("action", "playbook", "ev", "reasons", "version")}})
@@ -377,7 +380,10 @@ class Executor(_Agent):
                          decision_reasons=dec["reasons"], entry_dist_high=dec.get("dist_high"), brain_version=dec["version"],
                          confirmed=bool(dec.get("confirmed")), time_stop_minutes=vp.get("time_stop_minutes"),
                          partial_tp_pct=dec["plan"].get("partial_tp_pct"), partial_frac=dec["plan"].get("partial_frac"),
-                         partial_taken=False, realized_usd=0.0, sell_spike_ratio=dec["plan"].get("sell_spike_ratio"))
+                         partial_taken=False, realized_usd=0.0, sell_spike_ratio=dec["plan"].get("sell_spike_ratio"),
+                         vol_fade_frac=dec["plan"].get("vol_fade_frac"), entry_candles=dec.get("candles"),
+                         entry_flow=dec.get("flow"))
+        trade["entry_vol_5m"] = tok.get("vol_5m")
         ti = getattr(t, "tuner", None) or {}
         trade.update(tuner_version=ti.get("tuner_version"), tuner_mult=ti.get("tuner_mult", 1.0),
                      tuner_explore=1 if ti.get("tuner_explore") else 0)

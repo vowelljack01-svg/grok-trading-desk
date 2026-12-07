@@ -104,6 +104,9 @@ def replay(trade, path, params):
         bs = p.get("bs")
         if sr and bs is not None and bs > 0 and not armed and t >= 1 and 1.0 / bs >= sr:
             return done(mid, "sell_spike", t)
+        vf, v0, v5 = params.get("vol_fade_frac"), trade.get("vol_5m_at_entry") or trade.get("entry_vol_5m"), p.get("v5")
+        if vf and v0 and v5 is not None and not armed and t >= params.get("vol_fade_min_minutes", 5) and v5 < v0 * vf:
+            return done(mid, "vol_fade", t)
         if not armed and t >= params["time_stop_minutes"]:
             return done(mid, "time", t)
     actual = trade.get("pnl_pct") or 0.0

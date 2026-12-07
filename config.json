@@ -179,7 +179,8 @@
     "confirm_up_pct": 3.0,
     "wait_minutes": 15,
     "ridge_lambda": 40.0,
-    "_note": "v1 multi-factor entry brain + setup playbooks (2026-12-07): chase-zone curve entries (5m +30..120%) wait for pullback/confirmation; playbooks add 3-5m no-follow-through exit + 25% partial take-profit"
+    "_note": "v1 multi-factor entry brain + setup playbooks (2026-12-07): chase-zone curve entries (5m +30..120%) wait for pullback/confirmation; playbooks add 3-5m no-follow-through exit + 25% partial take-profit",
+    "_note2": "stage 2a: volume-fade exit (5m vol < 30% of entry after 5m, before trail arms) on all playbooks"
   },
   "learner": {
     "enabled": true,
@@ -189,5 +190,11 @@
     "exit_train_gain": 3.0,
     "exit_holdout_gain": 1.5,
     "holdout_frac": 0.3
+  },
+  "shadow": {
+    "enabled": true,
+    "minutes": 30,
+    "max_active": 60,
+    "dedupe_minutes": 30
   }
 }

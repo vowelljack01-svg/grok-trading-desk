@@ -32,6 +32,11 @@ SCHEMA = [
     """CREATE INDEX IF NOT EXISTS ix_path_trade ON price_path(trade_id, id)""",
     """CREATE TABLE IF NOT EXISTS equity (id {pk}, ts TEXT NOT NULL, equity {real}, cash {real}, exposure {real}, open_positions INTEGER, source TEXT)""",
     """CREATE INDEX IF NOT EXISTS ix_eq_ts ON equity(ts)""",
+    """CREATE TABLE IF NOT EXISTS shadow (
+        id {pk}, sid TEXT, mint TEXT, symbol TEXT, stage TEXT, ts TEXT, decision TEXT, rule TEXT, playbook TEXT, ev {real},
+        ref_price {real}, inputs TEXT, plan TEXT, reasons TEXT, hi_pct {real}, lo_pct {real}, ret15 {real}, ret30 {real},
+        sim_pnl {real}, sim_reason TEXT, done INTEGER, entered_later INTEGER, brain_version INTEGER)""",
+    """CREATE INDEX IF NOT EXISTS ix_shadow_sid ON shadow(sid)""",
     """CREATE TABLE IF NOT EXISTS audit_log (
         seq INTEGER PRIMARY KEY, ts TEXT NOT NULL, agent TEXT, event TEXT, trade_ref TEXT, detail TEXT,
         prev_hash TEXT, hash TEXT NOT NULL)""",
@@ -53,6 +58,7 @@ FEATURE_COLS = {  # per-trade learning features (added by migration on existing 
     "playbook": "TEXT", "decision": "TEXT", "entry_score": "{real}", "decision_reasons": "TEXT", "entry_dist_high": "{real}",
     "brain_version": "INTEGER", "confirmed": "INTEGER", "partial_tp_pct": "{real}", "partial_frac": "{real}",
     "partial_taken": "INTEGER", "realized_usd": "{real}", "sell_spike_ratio": "{real}",
+    "entry_vol_5m": "{real}", "vol_fade_frac": "{real}", "entry_candles": "TEXT", "entry_flow": "TEXT",
 }
 
 TRADE_COLS = ["id", "mint", "symbol", "stage", "pair", "url", "status", "opened_at", "closed_at", "entry_ref", "fill_price", "qty",
@@ -86,8 +92,12 @@ class DB:
         # price_path: buy/sell ratio per tick (lets replay test sell-pressure exits)
         if self.kind == "postgres":
             self.execute(f"ALTER TABLE price_path ADD COLUMN IF NOT EXISTS bs {real}")
-        elif "bs" not in {r["name"] for r in self.query("PRAGMA table_info(price_path)")}:
-            self.execute(f"ALTER TABLE price_path ADD COLUMN bs {real}")
+            self.execute(f"ALTER TABLE price_path ADD COLUMN IF NOT EXISTS v5 {real}")
+        else:
+            have = {r["name"] for r in self.query("PRAGMA table_info(price_path)")}
+            for col in ("bs", "v5"):
+                if col not in have:
+                    self.execute(f"ALTER TABLE price_path ADD COLUMN {col} {real}")
         for col, typ in FEATURE_COLS.items():
             t = typ.format(real=real)
             if self.kind == "postgres":
@@ -161,8 +171,9 @@ class DB:
         for bcol in ("confirmed", "partial_taken"):
             if row.get(bcol) is not None:
                 row[bcol] = int(bool(row[bcol]))
-        if isinstance(row.get("decision_reasons"), (list, dict)):
-            row["decision_reasons"] = json.dumps(row["decision_reasons"], default=str)
+        for jcol in ("decision_reasons", "entry_candles", "entry_flow"):
+            if isinstance(row.get(jcol), (list, dict)):
+                row[jcol] = json.dumps(row[jcol], default=str)
         if row.get("went_green") is not None:
             row["went_green"] = int(bool(row["went_green"]))
         if row.get("tuner_explore") is not None:
@@ -180,7 +191,7 @@ class DB:
         out = self.query(q, args)
         for t in out:
             t["trail_armed"] = bool(t.get("trail_armed"))
-            for c in ("signal", "ticket", "rugcheck_flags", "decision_reasons"):
+            for c in ("signal", "ticket", "rugcheck_flags", "decision_reasons", "entry_candles", "entry_flow"):
                 if isinstance(t.get(c), str):
                     try:
                         t[c] = json.loads(t[c])

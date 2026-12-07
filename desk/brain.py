@@ -48,19 +48,21 @@ FEATURE_TEXT = {"curve": "bonding-curve coin", "m5": "5m momentum", "chase": "al
                 "confirmed": "confirmed after waiting", "few_holders": "fewer than 50 holders",
                 "fresh_grad": "migrated under 10 minutes ago"}
 
+# Exit plans per playbook. vol_fade_frac: exit (before the trail arms, after 5 min) when the rolling 5m volume falls under
+# that fraction of the entry-time 5m volume -- "sell when volume dries up" (research pass, Dec 7).
 # Exit plans per playbook. Curve plans add a 3-minute no-follow-through exit and a half take-profit at +25%:
 # replay on 31 recorded curve paths: -20.0%/trade vs -24.7% baseline (older 60%: -17.9 vs -23.1; newest 40%: -22.9 vs -27.0).
 PLAYBOOKS = {
     "fresh_launch":    {"stop_pct": 12, "activation_pct": 30, "trail_pct": 10, "time_stop_minutes": 15, "no_green_minutes": 3,
-                        "partial_tp_pct": 25, "partial_frac": 0.5, "sell_spike_ratio": 2.5},
+                        "partial_tp_pct": 25, "partial_frac": 0.5, "sell_spike_ratio": 2.5, "vol_fade_frac": 0.3},
     "curve_momentum":  {"stop_pct": 12, "activation_pct": 30, "trail_pct": 10, "time_stop_minutes": 30, "no_green_minutes": 3,
-                        "partial_tp_pct": 25, "partial_frac": 0.5, "sell_spike_ratio": 2.5},
+                        "partial_tp_pct": 25, "partial_frac": 0.5, "sell_spike_ratio": 2.5, "vol_fade_frac": 0.3},
     "curve_dip":       {"stop_pct": 12, "activation_pct": 25, "trail_pct": 10, "time_stop_minutes": 30, "no_green_minutes": 5,
-                        "partial_tp_pct": 25, "partial_frac": 0.5, "sell_spike_ratio": 2.5},
+                        "partial_tp_pct": 25, "partial_frac": 0.5, "sell_spike_ratio": 2.5, "vol_fade_frac": 0.3},
     "post_migration":  {"stop_pct": 12, "activation_pct": 25, "trail_pct": 10, "time_stop_minutes": 45, "no_green_minutes": None,
-                        "partial_tp_pct": 25, "partial_frac": 0.5, "sell_spike_ratio": 3.0},
+                        "partial_tp_pct": 25, "partial_frac": 0.5, "sell_spike_ratio": 3.0, "vol_fade_frac": 0.3},
     "graduated_trend": {"stop_pct": 12, "activation_pct": 25, "trail_pct": 10, "time_stop_minutes": 45, "no_green_minutes": None,
-                        "partial_tp_pct": 25, "partial_frac": 0.5, "sell_spike_ratio": 3.0},
+                        "partial_tp_pct": 25, "partial_frac": 0.5, "sell_spike_ratio": 3.0, "vol_fade_frac": 0.3},
 }
 
 DEFAULTS = {"enabled": True, "explore_pct": 0.15, "ridge_lambda": 40.0, "clip_lo": -50.0, "clip_hi": 80.0,
@@ -201,6 +203,7 @@ class Brain:
                 "liq": tok.get("liq_usd"), "buys_5m": tok.get("buys_5m"), "sells_5m": tok.get("sells_5m"),
                 "age_min": tok.get("pair_age_min"),
                 "vol_accel": ((tok.get("vol_5m") or 0) / ((tok.get("vol_1h") or 0) / 12)) if tok.get("vol_1h") else 1.0,
+                "vol_5m": tok.get("vol_5m"),
                 "flags": flags, "dist_high": self.recent_high(tok["mint"], tok["price_usd"]), "confirmed": confirmed,
                 "holders": holders}
 

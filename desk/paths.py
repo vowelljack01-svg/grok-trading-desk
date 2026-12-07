@@ -31,7 +31,7 @@ class PathRecorder:
             self.ext[t["id"]] = st
         return st
 
-    def record(self, t, mid, low=None, event=None, bs=None):
+    def record(self, t, mid, low=None, event=None, bs=None, v5=None):
         if not self.cfg["enabled"] or not mid:
             return
         try:
@@ -54,7 +54,7 @@ class PathRecorder:
             if not keep or self.counts.get(t["id"], 0) >= self.cfg["max_points_per_trade"]:
                 return
             self.db.insert("price_path", {"trade_id": t["id"], "ts": clock.iso(), "t_min": round(t_min, 3),
-                                          "mid": mid, "low": low, "event": event, "bs": bs})
+                                          "mid": mid, "low": low, "event": event, "bs": bs, "v5": v5})
             self.last_saved[t["id"]] = now
             self.counts[t["id"]] = self.counts.get(t["id"], 0) + 1
         except Exception as e:  # recording must never break exits
@@ -70,4 +70,4 @@ class PathRecorder:
             t["first_green_min"] = st["first_green_min"]
 
     def path(self, trade_id):
-        return self.db.query("SELECT t_min, mid, low, event, bs FROM price_path WHERE trade_id=? ORDER BY id", (trade_id,))
+        return self.db.query("SELECT t_min, mid, low, event, bs, v5 FROM price_path WHERE trade_id=? ORDER BY id", (trade_id,))

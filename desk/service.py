@@ -1,5 +1,5 @@
 """Long-running desk: scan loop (~45s), mark loop (~4s), equity snapshots, and the dashboard server."""
-import collections, datetime, logging, os, sys, threading, time
+import collections, datetime, json, logging, os, sys, threading, time
 from . import clock, config, data, strategy
 from .agents import Analyst, Candidate, Executor, Risk, Scout, Skeptic
 from .alerts import Alerts
@@ -43,6 +43,8 @@ class Desk:
         self.paths = PathRecorder(self.db, self.cfg)
         from .brain import Brain
         self.brain = Brain(self, self.cfg)
+        from .shadow import ShadowTracker
+        self.shadow = ShadowTracker(self, self.cfg)
         from .learner import Learner
         self.learner = Learner(self, self.cfg)
         self.audit.append("LOGGER", "SERVICE_START", None, {"paper": True, "db": self.db.kind,
@@ -78,6 +80,10 @@ class Desk:
         # entry brain waitlist: setups parked for a pullback/confirmation are re-checked on fresh prices every scan
         cands = [c for c in cands if not self.brain.waiting(c.mint)]
         held = set(t["mint"] for t in self.book.open.values())
+        try:
+            self.shadow.update(toks)
+        except Exception:
+            log.exception("shadow update failed")
         wtoks = dict(toks)
         need = [m for m in list(self.brain.waitlist) if m not in wtoks]
         if need:
@@ -114,6 +120,7 @@ class Desk:
                         tr = self.executor.execute(t)
                         if tr:
                             opened.append(tr)
+                            self.shadow.mark_entered(tr["mint"])
             except Exception as e:
                 if data.is_rate_limited(e):   # transient API rate limit: one candidate skipped, not a desk failure
                     log.warning("pipeline skipped for %s: %s", c.symbol, str(e)[:80])
@@ -193,7 +200,7 @@ class Desk:
                 bsr = None
                 if tok.get("buys_5m") is not None and tok.get("sells_5m") is not None:
                     bsr = (tok["buys_5m"] + 1) / (tok["sells_5m"] + 1)
-                self.paths.record(t, mid, low, bs=bsr)
+                self.paths.record(t, mid, low, bs=bsr, v5=tok.get("vol_5m"))
                 liq = tok.get("liq_usd") or 0
                 if tok.get("price_source") == "geckoterminal":
                     liq = t.get("last_liq") or t.get("liq_at_entry") or 0   # fallback price carries no liquidity info
@@ -327,7 +334,30 @@ class Desk:
         if sr and b is not None and s_ is not None and not t.get("trail_armed") and minutes_open >= 1 and s_ >= 10 \
                 and (s_ + 1) / (b + 1) >= sr:
             return f"sell-pressure spike (5m sells {s_} vs buys {b})", mid
+        vf, v0, v5 = t.get("vol_fade_frac"), t.get("entry_vol_5m"), tok.get("vol_5m")
+        if vf and v0 and v5 is not None and not t.get("trail_armed") and minutes_open >= 5 and v5 < v0 * vf:
+            return f"volume faded (5m volume ${v5:,.0f} vs ${v0:,.0f} at entry)", mid
         return None, None
+
+    def decisions_view(self, n=30):
+        """Signals/decisions view for /api/summary: recent brain waits/skips with reasons, the live waitlist, and what
+        skipped/waited setups did afterwards (shadow tracking)."""
+        rows = self.db.query("SELECT ts, symbol, mint, verdict, reasons, data FROM signals WHERE agent='RISK' AND "
+                             "(verdict='WAITING' OR reasons LIKE ?) ORDER BY id DESC LIMIT ?", ("%brain:%", n))
+        recent = []
+        for r in rows:
+            r = dict(r)
+            for k in ("reasons", "data"):
+                try:
+                    r[k] = json.loads(r[k]) if isinstance(r.get(k), str) else r.get(k)
+                except Exception:
+                    pass
+            recent.append(r)
+        b = self.brain
+        return {"recent": recent,
+                "waitlist": [{k: w.get(k) for k in ("symbol", "mint", "kind", "playbook", "ref", "high", "low", "ev")} |
+                             {"age_s": round(time.time() - w["since"])} for w in list(b.waitlist.values())],
+                "shadow": self.shadow.summary()}
 
     def candle_cycle(self):
         """Catch wicks between price checks: 1m candle lows (GeckoTerminal) for open positions."""
@@ -412,6 +442,7 @@ def main():
         try:
             desk.rounds._tag_untagged()
             s["rounds"], s["tuner"] = desk.rounds.summary(), desk.tuner.summary()
+            s["decisions"] = desk.decisions_view()
         except Exception as e:
             s["rounds"] = {"error": str(e)[:200]}
         return s

@@ -30,7 +30,7 @@ EXIT_GRID = [
     {"time_stop_minutes": 15}, {"time_stop_minutes": 45}, {"no_green_minutes": 3}, {"no_green_minutes": 5},
     {"no_green_minutes": None}, {"partial_tp_pct": None, "partial_frac": None}, {"partial_tp_pct": 40, "partial_frac": 0.5},
     {"partial_tp_pct": 100, "partial_frac": 0.5},   # "take initials out at 2x"
-    {"sell_spike_ratio": None}, {"activation_pct": 20, "trail_pct": 8},
+    {"sell_spike_ratio": None}, {"vol_fade_frac": None}, {"vol_fade_frac": 0.5}, {"activation_pct": 20, "trail_pct": 8},
 ]
 
 
