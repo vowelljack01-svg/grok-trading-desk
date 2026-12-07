@@ -34,7 +34,7 @@ class FakeMD:
     def lookup(self, mints):
         return {m: dict(self.toks[m]) for m in mints if m in self.toks}
 
-    def holder_check(self, mint):
+    def holder_check(self, mint, **kw):
         return dict(self.holders)
 
     def candle_low(self, pair, since_epoch=0):

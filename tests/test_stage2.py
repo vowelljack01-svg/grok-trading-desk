@@ -177,3 +177,15 @@ def test_strictness_reports_r1_and_loosens_wait_band(desk):
     out = L.check_strictness(L.closed_pump())
     assert any(o["kind"] == "filters" and "R1" in o["text"] for o in out)
     assert desk.brain.q("q_small") == pytest.approx(0.20)
+
+
+def test_dev_sell_watch_exits_position(desk):
+    desk.md.holders["creator_pct"] = 4.0
+    desk.scan_cycle()
+    t = list(desk.book.open.values())[0]
+    assert t["signal"]["holders"]["creator_pct"] == 4.0
+    desk.md.holders["creator_pct"] = 0.5
+    desk.dev_watch_cycle()
+    closed = desk.mark_cycle()
+    row = desk.db.one("SELECT exit_reason FROM trades WHERE id=?", (t["id"],))
+    assert row["exit_reason"].startswith("dev sold")

@@ -328,6 +328,8 @@ class Desk:
     def _playbook_actions(self, t, tok, mid, minutes_open):
         """Playbook extras (pump strategy): partial take-profit at the target, and an early exit when sellers take over
         (5m sells >= sell_spike_ratio x buys, at least 10 sells) before the trail has armed. Returns (reason, px) to close."""
+        if t.get("dev_exit"):
+            return t["dev_exit"], mid
         tp, frac = t.get("partial_tp_pct"), t.get("partial_frac")
         if tp and frac and not t.get("partial_taken") and mid >= t["entry_ref"] * (1 + tp / 100):
             self.executor.partial(t, mid, frac, f"partial take-profit: +{tp:.0f}% target hit, selling {frac:.0%}, trailing the rest")
@@ -340,6 +342,25 @@ class Desk:
         if vf and v0 and v5 is not None and not t.get("trail_armed") and minutes_open >= 5 and v5 < v0 * vf:
             return f"volume faded (5m volume ${v5:,.0f} vs ${v0:,.0f} at entry)", mid
         return None, None
+
+    def dev_watch_cycle(self):
+        """Dev-sell watch (free RugCheck, cached 150s): for open pump.fun positions whose creator held >= 1% at entry, flag
+        an exit when the creator's share has fallen to half or less -- "dev selling = major red flag" (research pass).
+        (PumpPortal's per-coin trade stream would show this live but needs a funded API key, i.e. a wallet: not used.)"""
+        if not hasattr(self.md, "holder_check"):
+            return
+        for t in list(self.book.open.values()):
+            if (t.get("strategy") or "pump") != "pump" or t.get("dev_exit"):
+                continue
+            h0 = ((t.get("signal") or {}).get("holders") or {})
+            c0 = h0.get("creator_pct")
+            if not c0 or c0 < 1.0:
+                continue
+            hc = self.md.holder_check(t["mint"], ttl_s=150)
+            c1 = hc.get("creator_pct") if hc.get("available") else None
+            if c1 is not None and c1 <= c0 * 0.5:
+                t["dev_exit"] = f"dev sold (creator {c0:.1f}% -> {c1:.1f}% of supply)"
+                self.audit.append("EXECUTOR", "DEV_SELL_SEEN", t["id"], {"creator_pct_entry": c0, "creator_pct_now": c1})
 
     def decisions_view(self, n=30):
         """Signals/decisions view for /api/summary: recent brain waits/skips with reasons, the live waitlist, and what
@@ -388,6 +409,7 @@ class Desk:
         tm = self.cfg["timing"]
         for fn, iv, name in ((self.scan_cycle, tm["scan_interval_s"], "scan"), (self.mark_cycle, tm["mark_interval_s"], "mark"),
                              (self.candle_cycle, tm["candle_check_interval_s"], "candles"),
+                             (self.dev_watch_cycle, tm.get("dev_watch_interval_s", 180), "devwatch"),
                              (self._equity_tick, tm["equity_snapshot_interval_s"], "equity")):
             threading.Thread(target=self._loop, args=(fn, iv, name), name=name, daemon=True).start()
 
