@@ -165,13 +165,32 @@ def discover(rcfg):
                 continue
             boost = it.get("totalAmount") if "boosts" in path else None
             add(it.get("tokenAddress"), label + ("/trending" if "top" in path else ""), it.get("links"), boost)
-    for path in u.get("gecko_sources", []):
+    # GeckoTerminal: one call per discovery refresh, rotating through the configured sources; every source keeps its
+    # last good result (also after a 429), so the union of sources stays available. Shares the per-host limiter
+    # with the pump.fun strategy's Gecko rotation (that one calls ~1/45s).
+    gsrc = list(u.get("gecko_sources", []))
+    if gsrc:
+        with _CACHE_LOCK:
+            fresh = _CACHE.get("gecko_refresh")
+            due = not fresh or time.time() - fresh[0] >= ttl
+            if due:
+                _CACHE["gecko_refresh"] = (time.time(), None)
+                i = _CACHE.get("gecko_rot", (0, 0))[1]
+                _CACHE["gecko_rot"] = (0, (i + 1) % len(gsrc))
+        if due:
+            path = gsrc[i % len(gsrc)]
+            try:
+                with _CACHE_LOCK:
+                    _CACHE["gecko:" + path] = (time.time(), data.get_json(f"{data.GECKO}/{path}"))
+            except Exception as e:
+                errs.append(f"gecko:{path.split('?')[0]}: {str(e)[:60]}")
+    for path in gsrc:
         label = "gecko:" + path.split("?")[0]
-        try:
-            d = _cached("gecko:" + path, ttl, lambda p=path: data.get_json(f"{data.GECKO}/{p}"))
-        except Exception as e:
-            errs.append(f"{label}: {str(e)[:60]}")
+        with _CACHE_LOCK:
+            hit = _CACHE.get("gecko:" + path)
+        if not hit:
             continue
+        d = hit[1]
         for p in (d or {}).get("data") or []:
             bid = (((p.get("relationships") or {}).get("base_token") or {}).get("data") or {}).get("id") or ""
             if bid.startswith("solana_"):
@@ -514,6 +533,15 @@ class RevivalStrategy:
         m |= {r["mint"] for r in self.db.query("SELECT DISTINCT mint FROM trades WHERE closed_at >= ? AND strategy=?", (since, NAME))}
         return m
 
+    def held_or_recent_any(self):
+        """Mints held by either strategy, plus mints the pump.fun strategy traded/proposed recently (shared cooldown)."""
+        m = {t["mint"] for t in self.desk.book.open.values()}
+        try:
+            m |= set(self.desk.recent_mints())
+        except Exception:
+            pass
+        return m
+
     def load_universe(self):
         found, src, errs = discover(self.rcfg)
         mints = list(found)[: self.rcfg["universe"].get("max_lookup_mints", 120)]
@@ -535,8 +563,7 @@ class RevivalStrategy:
         self.scan_no += 1
         toks, stats, errs = self.load_universe()
         held = {t["mint"] for t in d.book.open.values()}
-        recent = self.recent()
-        cands, rows = self.scout.scan(toks, held, recent)
+        cands, rows = self.scout.scan(toks, held, self.held_or_recent_any() | self.recent())
         in_uni = [r for r in rows if not universe_fails(r["tok"], self.rcfg)]
         opened = []
         token = CURRENT.set(NAME)
