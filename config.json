@@ -1,0 +1,97 @@
+{
+  "_readme": "All desk tunables. Override any value with an env var DESK__<path> using double underscores, e.g. DESK__strategy__stop_pct=10 or DESK__risk__daily_loss_limit_pct=25. Values are parsed as JSON when possible.",
+  "mode": "paper",
+  "live_trading_enabled": false,
+  "starting_balance_usd": 100,
+  "timezone": "America/Chicago",
+
+  "timing": {
+    "scan_interval_s": 45,
+    "mark_interval_s": 4,
+    "candle_check_interval_s": 60,
+    "equity_snapshot_interval_s": 60,
+    "snapshot_retention_days": 3
+  },
+
+  "universe": {
+    "max_universe": 90,
+    "search_queries": ["pumpfun", "pumpswap", "solana new pump"],
+    "use_pumpportal_ws": true,
+    "pumpportal_recent_migrations": 60
+  },
+
+  "strategy": {
+    "trade_stages": ["graduated"],
+    "long_only": true,
+    "leverage": 1,
+    "stop_pct": 12,
+    "activation_pct": 30,
+    "trail_pct": 10,
+    "time_stop_minutes": 45,
+    "max_entry_drift_pct": 5,
+    "stale_close_minutes": 30,
+    "collapse_liq_pct_of_entry": 25,
+    "collapse_haircut_pct": 90
+  },
+
+  "scout": {
+    "min_chg_1h_pct": 10,
+    "min_chg_5m_pct": 2,
+    "min_vol_accel": 1.2,
+    "min_vol_1h_usd": 2000,
+    "max_candidates_per_cycle": 2,
+    "cooldown_minutes": 15
+  },
+
+  "filters": {
+    "graduated": {
+      "min_pair_age_min": 10,
+      "min_mcap_usd": 20000,
+      "min_liquidity_usd": 25000,
+      "min_liq_multiple_of_size": 100,
+      "min_vol_1h_usd": 5000,
+      "min_txns_1h": 60,
+      "min_txns_5m": 3,
+      "buy_sell_ratio_min": 0.8,
+      "buy_sell_ratio_max": 6.0,
+      "max_5m_pump_pct": 20,
+      "max_1h_pump_pct": 200,
+      "slippage_pct": 2.0,
+      "fee_pct": 0.5
+    },
+    "bonding_curve": {
+      "min_pair_age_min": 3,
+      "min_mcap_usd": 2000,
+      "min_liquidity_usd": 0,
+      "min_liq_multiple_of_size": 0,
+      "min_vol_1h_usd": 3000,
+      "min_txns_1h": 50,
+      "min_txns_5m": 5,
+      "buy_sell_ratio_min": 0.9,
+      "buy_sell_ratio_max": 6.0,
+      "max_5m_pump_pct": 150,
+      "max_1h_pump_pct": 400,
+      "slippage_pct": 3.0,
+      "fee_pct": 1.0
+    }
+  },
+
+  "skeptic": {
+    "require_rugcheck": true,
+    "max_top1_pct": 15,
+    "max_top10_pct": 50,
+    "max_creator_pct": 15,
+    "max_creator_tokens": 10,
+    "reject_on_danger_risks": true,
+    "challenge_on_warnings": true
+  },
+
+  "risk": {
+    "max_risk_per_trade_pct": 10,
+    "per_coin_cap_pct": 40,
+    "max_total_exposure_pct": 50,
+    "daily_loss_limit_pct": 30,
+    "min_trade_usd": 10,
+    "loss_streak": {"pause_enabled": false, "pause_after": 3, "cooldown_minutes": 60}
+  }
+}

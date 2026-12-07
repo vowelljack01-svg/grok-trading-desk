@@ -1,0 +1,83 @@
+# Grok Trading Desk (paper)
+
+Always-on **paper** trading service for graduated pump.fun coins. One Python process scans, simulates trades,
+stores everything in Postgres (or SQLite locally), and serves a phone-friendly dashboard.
+
+> **Paper only.** No wallet, keys, exchange account or real orders exist in this code. `desk/live.py` is a
+> deliberately unimplemented, disabled interface, and the service refuses to start if config asks for live mode,
+> shorts or leverage.
+
+## Pipeline (each role is a separate class in `desk/agents.py`)
+
+SCOUT -> ANALYST -> SKEPTIC -> RISK -> EXECUTOR -> LOGGER
+
+| Role | Does | Cannot |
+|---|---|---|
+| SCOUT | ranks the universe every ~45s, proposes max 2 per cycle, 15-min per-coin cooldown; curve coins are watched + logged only | approve, size, execute |
+| ANALYST | re-fetches price, re-checks signal, drift <= 5%, sets 12% stop / +30% trail activation | size, execute |
+| SKEPTIC | hard filters + RugCheck: mint/freeze authority, rugged, danger risks, top1/top10/creator %, serial-launcher creator history; RugCheck down = reject | size, execute |
+| RISK | the only role that can create a Ticket; starts at the largest allowed size and only shrinks (per-coin 40%, risk 10%, exposure 50%, cash, liquidity/100) or rejects; daily loss lock (30%) until the next America/Chicago day | grow a size |
+| EXECUTOR | accepts only Risk-sealed tickets; simulated fills with slippage + fees; re-prices open trades every ~4s | place real orders |
+| LOGGER | append-only, sha256 hash-chained `audit_log` (`/api/audit/verify`) | edit history |
+
+Exits: 12% initial stop; at +30% a 10% trailing stop arms off the high-water mark; 45-min time stop only while the
+trail is unarmed. Gap-through is conservative: if the price is already below the stop, the fill is at that (worse)
+price; a 1-minute candle wick below the stop (GeckoTerminal, checked every 60s) fills at the stop. Every fill pays
+the stage slippage + fee (graduated: 2% + 0.5% each way). Loss-streak pause exists but is off.
+
+Data (free, keyless, client-side rate-limited): DexScreener, GeckoTerminal, RugCheck, plus PumpPortal's free
+websocket (`wss://pumpportal.fun/api/data`, migrations feed the scout; data only, never trades).
+
+## Config
+
+All tunables live in `config.json`. Override any value with an env var `DESK__<path>`:
+`DESK__strategy__trail_pct=15`, `DESK__risk__daily_loss_limit_pct=25`, `DESK__timing__scan_interval_s=60`.
+
+## Env vars
+
+| Var | Required | Meaning |
+|---|---|---|
+| `DATABASE_URL` | on Railway | Postgres URL (`${{Postgres.DATABASE_URL}}`). Unset = SQLite |
+| `PORT` | set by Railway | dashboard / API port (default 8080) |
+| `DESK_SQLITE_PATH` | no | SQLite file when no DATABASE_URL (default `desk.sqlite3`) |
+| `ALERT_WEBHOOK_URL` | no | POST JSON on `trade_open`, `trade_close`, `desk_lock` |
+| `PUMPPORTAL_WS` | no | `0` disables the PumpPortal websocket |
+| `DESK_PAUSED` | no | `1` blocks new entries (exits still managed) |
+| `DESK_CONFIG` | no | alternate config file path |
+| `LOG_LEVEL` | no | default INFO |
+| `DESK__...` | no | config overrides (above) |
+
+The starting balance ($100) is written to the DB on first boot; cash, open trades, the day's starting equity, the
+lock and the audit chain are all recovered from the DB on restart.
+
+## Endpoints
+
+`/` dashboard (auto-refresh 10s) · `/api/summary` JSON · `/health` · `/api/audit/verify`
+
+## Run locally
+
+```bash
+python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest -q tests
+PORT=8080 .venv/bin/python -m desk.service      # SQLite at ./desk.sqlite3
+```
+
+## Replay / backtest
+
+```bash
+python scripts/replay.py --trades
+python scripts/replay.py --set strategy.trail_pct=15 --set scout.min_chg_1h_pct=20
+```
+Replays stored snapshots with the same signal/filter/exit code. RugCheck isn't re-queried and stops are checked at
+snapshot resolution, so treat it as an approximation.
+
+## Deploy to Railway
+
+1. Push this repo to GitHub.
+2. Railway: New Project -> Deploy from GitHub repo -> pick it (it builds the `Dockerfile`; `railway.json` sets the
+   start command `python -m desk.service` and the `/health` check).
+3. Add a Postgres database to the project; on the service set `DATABASE_URL=${{Postgres.DATABASE_URL}}`.
+4. Optional: `ALERT_WEBHOOK_URL`. Settings -> Networking -> Generate Domain to open the dashboard.
+5. Keep **1 replica** (the book lives in one process).
+
+Snapshots are pruned after `timing.snapshot_retention_days` (3) to keep the database small.

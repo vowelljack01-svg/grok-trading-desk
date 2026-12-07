@@ -1,0 +1,91 @@
+"""Dashboard + JSON API on $PORT: /  /api/summary  /health  /api/audit/verify"""
+import json, logging
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from . import clock
+
+log = logging.getLogger("desk.web")
+
+PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Paper Desk</title><style>
+:root{--bg:#0f1115;--card:#181b22;--mut:#8a93a6;--txt:#e9edf5;--g:#22c55e;--r:#ef4444;--y:#eab308}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.4 -apple-system,system-ui,Segoe UI,Roboto,sans-serif}
+.w{max-width:720px;margin:0 auto;padding:14px}.card{background:var(--card);border-radius:14px;padding:14px;margin:10px 0}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:center}.mut{color:var(--mut);font-size:13px}
+.big{font-size:34px;font-weight:700}.g{color:var(--g)}.r{color:var(--r)}.pill{padding:4px 10px;border-radius:99px;font-weight:700;font-size:13px}
+.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;text-align:center}.grid b{display:block;font-size:20px}
+.item{padding:9px 0;border-top:1px solid #262a33}.item:first-child{border-top:0}a{color:var(--txt);text-decoration:none;font-weight:600}
+h3{margin:0 0 6px;font-size:15px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.04em}svg{width:100%;height:120px}
+</style></head><body><div class="w">
+<div class="card"><div class="row"><span class="pill" id="st">…</span><span class="mut">PAPER MONEY · <span id="upd"></span></span></div>
+<div id="lock" class="mut" style="margin-top:6px"></div>
+<div class="big" id="bal">$–</div><div id="today"></div></div>
+<div class="card grid"><div><b id="wr">–</b><span class="mut">win rate</span></div><div><b id="nt">–</b><span class="mut">trades today</span></div><div><b id="tot">–</b><span class="mut">all-time</span></div></div>
+<div class="card"><h3>Balance</h3><svg id="ch" viewBox="0 0 300 120" preserveAspectRatio="none"></svg></div>
+<div class="card"><h3>Open trades</h3><div id="open"></div></div>
+<div class="card"><h3>Recent trades</h3><div id="recent"></div></div>
+<div class="card"><h3>Coins it's watching</h3><div id="watch"></div></div>
+<div class="mut" style="text-align:center;padding:10px">Simulated trades only. No real money, wallet or orders. Auto-refreshes every 10s.</div>
+</div><script>
+const $=id=>document.getElementById(id),usd=x=>(x<0?"-":"")+"$"+Math.abs(x).toFixed(2),sg=x=>x>0?"g":x<0?"r":"";
+const px=x=>x==null?"–":x<0.001?x.toPrecision(3):x.toPrecision(4);
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+async function load(){try{const d=await (await fetch("/api/summary",{cache:"no-store"})).json();
+const st=$("st");st.textContent=d.status;st.style.background=d.status=="SCANNING"?"#14532d":d.status=="LOCKED"?"#7f1d1d":"#713f12";
+$("lock").textContent=d.lock_reason?("Locked: "+d.lock_reason):"";$("upd").textContent=d.updated_local;
+$("bal").textContent=usd(d.balance);$("today").innerHTML=`<span class="${sg(d.today_pnl)}">${d.today_pnl>=0?"+":""}${usd(d.today_pnl)} today (${d.today_pnl_pct}%)</span>`;
+$("wr").textContent=d.win_rate==null?"–":d.win_rate+"%";$("nt").textContent=d.trades_today;$("tot").innerHTML=`<span class="${sg(d.total_pnl)}">${usd(d.total_pnl)}</span>`;
+const h=d.equity_history.map(p=>p.equity);if(h.length>1){const mn=Math.min(...h),mx=Math.max(...h),rg=(mx-mn)||1;
+const pts=h.map((v,i)=>`${(i/(h.length-1)*300).toFixed(1)},${(112-(v-mn)/rg*104).toFixed(1)}`).join(" ");
+$("ch").innerHTML=`<polyline fill="none" stroke="${h[h.length-1]>=h[0]?"#22c55e":"#ef4444"}" stroke-width="2" points="${pts}"/><text x="2" y="10" fill="#8a93a6" font-size="9">${usd(mx)}</text><text x="2" y="118" fill="#8a93a6" font-size="9">${usd(mn)}</text>`}
+$("open").innerHTML=d.open.length?d.open.map(o=>`<div class="item"><div class="row"><a href="${esc(o.url)}" target="_blank">${esc(o.symbol)}</a><span class="${sg(o.pnl_usd)}">${usd(o.pnl_usd)} (${o.pnl_pct}%)</span></div>
+<div class="mut">${usd(o.size_usd)} · ${o.minutes_open}m open · ${o.trail_armed?"🟢 trailing stop "+px(o.trail_stop):"stop "+px(o.stop)+" · trail arms at "+px(o.trail_arms_at)}</div></div>`).join(""):'<div class="mut">None right now</div>';
+$("recent").innerHTML=d.recent.length?d.recent.map(t=>`<div class="item"><div class="row"><a href="${esc(t.url)}" target="_blank">${esc(t.symbol)}</a><span class="${sg(t.pnl_usd)}">${t.pnl_usd>=0?"+":""}${usd(t.pnl_usd)}</span></div><div class="mut">${esc(t.reason)} · ${esc(t.closed_local)}</div></div>`).join(""):'<div class="mut">No closed trades yet</div>';
+$("watch").innerHTML=d.watch.length?d.watch.map(w=>`<div class="item"><div class="row"><a href="${esc(w.url)}" target="_blank">${esc(w.symbol)}</a><span class="mut">${w.chg_1h==null?"":(w.chg_1h>0?"+":"")+w.chg_1h+"% 1h"}</span></div><div class="mut">${esc(w.plain)}</div></div>`).join(""):'<div class="mut">First scan running…</div>';
+}catch(e){$("st").textContent="OFFLINE"}}
+load();setInterval(load,10000);
+</script></body></html>"""
+
+
+def make_handler(desk):
+    class H(BaseHTTPRequestHandler):
+        def _send(self, code, body, ctype="application/json"):
+            b = body if isinstance(body, bytes) else body.encode()
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            try:
+                if path == "/":
+                    return self._send(200, PAGE, "text/html; charset=utf-8")
+                if path == "/api/summary":
+                    return self._send(200, json.dumps(desk.summary(), default=str))
+                if path == "/health":
+                    ok = True
+                    try:
+                        desk.db.one("SELECT 1 AS ok")
+                    except Exception:
+                        ok = False
+                    return self._send(200 if ok else 503, json.dumps({"ok": ok, "paper": True, "db": desk.db.kind,
+                                                                      "last_scan": desk.last_scan, "now": clock.iso()}))
+                if path == "/api/audit/verify":
+                    ok, msg = desk.audit.verify()
+                    return self._send(200, json.dumps({"ok": ok, "detail": msg}))
+                return self._send(404, json.dumps({"error": "not found"}))
+            except Exception as e:
+                log.exception("request failed")
+                return self._send(500, json.dumps({"error": str(e)[:200]}))
+
+        def log_message(self, *a):
+            pass
+    return H
+
+
+def serve(desk, port):
+    srv = ThreadingHTTPServer(("0.0.0.0", port), make_handler(desk))
+    log.info("dashboard on :%s", port)
+    srv.serve_forever()

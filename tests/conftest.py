@@ -1,0 +1,68 @@
+import datetime, os, sys
+import pytest
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from desk import clock, config
+from desk.db import DB
+from desk.alerts import Alerts
+
+MINT = "TESTmint1111111111111111111111111111111pump"
+
+
+def tok(price=0.01, stage="graduated", liq=120000.0, c5=3.0, c1h=20.0, **kw):
+    t = {"mint": MINT, "symbol": "TEST", "name": "Synthetic", "stage": stage, "dex": "pumpswap", "pair": "PAIR",
+         "url": "https://dexscreener.com/solana/PAIR", "origin": ["synthetic"], "price_usd": price, "mcap": 300000.0,
+         "liq_usd": liq, "vol_5m": 4000.0, "vol_1h": 30000.0, "vol_24h": 90000.0, "chg_5m": c5, "chg_1h": c1h, "chg_24h": 40.0,
+         "buys_5m": 40, "sells_5m": 30, "buys_1h": 600, "sells_1h": 450, "pair_age_min": 300.0}
+    t.update(kw)
+    return t
+
+
+GOOD_HOLDERS = {"available": True, "mint_authority": None, "freeze_authority": None, "top1_pct": 5.0, "top10_pct": 25.0,
+                "insider_holders": 0, "total_holders": 900, "rugged": False, "launchpad": "pump_fun", "danger_risks": [],
+                "warn_risks": [], "creator": "C", "creator_pct": 0.5, "creator_tokens": 1, "rc_score": 1}
+
+
+class FakeMD:
+    def __init__(self):
+        self.toks = {MINT: tok()}
+        self.holders = dict(GOOD_HOLDERS)
+        self.low = None
+
+    def discover(self, ucfg, extra=()):
+        return list(self.toks), {"fake": len(self.toks)}, []
+
+    def lookup(self, mints):
+        return {m: dict(self.toks[m]) for m in mints if m in self.toks}
+
+    def holder_check(self, mint):
+        return dict(self.holders)
+
+    def candle_low(self, pair, since_epoch=0):
+        return self.low
+
+
+class Recorder(Alerts):
+    def __init__(self):
+        super().__init__("")
+        self.events = []
+
+    def send(self, event, payload):
+        self.events.append((event, payload))
+
+
+@pytest.fixture
+def cfg():
+    return config.load(env={})
+
+
+@pytest.fixture
+def desk(cfg, tmp_path):
+    from desk.service import Desk
+    clock.set_now(datetime.datetime(2026, 12, 7, 18, 0, tzinfo=clock.UTC))  # 12:00 PM Chicago
+    d = Desk(cfg, db=DB(url="", sqlite_path=str(tmp_path / "t.sqlite3")), md=FakeMD(), alerts=Recorder())
+    yield d
+    clock.set_now(None)
+
+
+def advance(minutes):
+    clock.set_now(clock.now() + datetime.timedelta(minutes=minutes))

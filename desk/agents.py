@@ -1,0 +1,295 @@
+"""The six-role pipeline. Each role is a separate class with a narrow interface:
+
+  SCOUT    finds candidates. It cannot approve, size, or execute (Candidate has no size; it holds no book/executor).
+  ANALYST  re-checks the signal on fresh data and sets the initial stop / trail activation.
+  SKEPTIC  tries to kill the trade: hard filters + RugCheck mint/freeze authority, holders, creator history.
+  RISK     the only role that can create a Ticket. It can only shrink size or reject; it locks the desk at the daily loss limit.
+  EXECUTOR accepts only Risk-sealed tickets and makes SIMULATED fills (slippage + fees). No real orders exist.
+  LOGGER   (logger.AuditLog) append-only hash-chained audit of every decision.
+"""
+import datetime, re
+from dataclasses import dataclass, field
+from . import clock, strategy
+
+_RISK_SEAL = object()  # only RiskAgent holds this; Executor refuses tickets without it
+
+
+@dataclass(frozen=True)
+class Candidate:
+    mint: str
+    symbol: str
+    stage: str
+    token: dict
+    signal: dict
+    proposed_at: str
+
+
+@dataclass(frozen=True)
+class Analysis:
+    candidate: Candidate
+    verdict: str            # SUPPORTED | NOISE
+    token: dict
+    stop: float
+    activation_price: float
+    checks: dict
+    reasons: list
+
+
+@dataclass(frozen=True)
+class SkepticReport:
+    verdict: str            # CLEARED | CHALLENGED | REJECTED
+    hard: list
+    soft: list
+    holders: dict
+
+
+@dataclass(frozen=True)
+class Ticket:
+    trade_id: str
+    analysis: Analysis
+    skeptic: SkepticReport
+    token: dict
+    size_usd: float
+    stop: float
+    caps: dict
+    binding: str
+    risk_at_stop_usd: float
+    slippage_pct: float
+    fee_pct: float
+    expires_at: str
+    seal: object = field(repr=False, compare=False, default=None)
+
+
+class _Agent:
+    name = "?"
+
+    def __init__(self, desk):
+        self.cfg, self.md, self.db, self.audit = desk.cfg, desk.md, desk.db, desk.audit
+        self.cycle = lambda: desk.cycle_no
+
+    def log(self, mint, symbol, verdict, reasons, data=None, ref=None):
+        self.db.insert("signals", {"ts": clock.iso(), "cycle": self.cycle(), "trade_ref": ref, "mint": mint, "symbol": symbol,
+                                   "agent": self.name, "verdict": verdict, "reasons": list(reasons), "data": data or {}})
+        self.audit.append(self.name, verdict, ref or mint, {"symbol": symbol, "reasons": list(reasons)})
+
+
+class Scout(_Agent):
+    """Ranks the universe. Returns (candidates, snapshot_rows). Bonding-curve coins are watched + logged, never proposed."""
+    name = "SCOUT"
+
+    def scan(self, tokens, held_mints, recent_mints):
+        rows, cands = [], []
+        for tok in tokens:
+            sig, why = strategy.signal(tok, self.cfg)
+            fails = strategy.filters(tok, self.cfg)
+            if tok["mint"] in held_mints:
+                verdict, reasons = "holding", ["already in a trade"]
+            elif tok["mint"] in recent_mints:
+                verdict, reasons = "cooldown", [f"traded/proposed in last {self.cfg['scout']['cooldown_minutes']}m"]
+            elif fails:
+                verdict, reasons = ("watch only" if tok["stage"] == "bonding_curve" else "skip"), fails
+            elif not sig:
+                verdict, reasons = "waiting", [why]
+            else:
+                verdict, reasons = "candidate", [sig["text"]]
+            rows.append({"tok": tok, "sig": sig, "verdict": verdict, "reasons": reasons})
+            if verdict == "candidate":
+                cands.append(Candidate(tok["mint"], tok["symbol"], tok["stage"], tok, sig, clock.iso()))
+        cands.sort(key=lambda c: -c.signal["strength"])
+        cands = cands[: self.cfg["scout"]["max_candidates_per_cycle"]]
+        for c in cands:
+            self.log(c.mint, c.symbol, "PROPOSE", [c.signal["text"]], {"signal": c.signal})
+        return cands, rows
+
+
+class Analyst(_Agent):
+    name = "ANALYST"
+
+    def review(self, c: Candidate):
+        tok = self.md.lookup([c.mint]).get(c.mint)
+        reasons = []
+        if not tok:
+            a = Analysis(c, "NOISE", c.token, 0, 0, {}, ["price data vanished"])
+            self.log(c.mint, c.symbol, a.verdict, a.reasons)
+            return a
+        sig, why = strategy.signal(tok, self.cfg)
+        drift = abs(tok["price_usd"] - c.token["price_usd"]) / c.token["price_usd"] * 100
+        s = self.cfg["strategy"]
+        stage_cfg = self.cfg["filters"][tok["stage"]]
+        checks = {"signal_still_present": sig is not None,
+                  "price_drift_ok": drift <= s["max_entry_drift_pct"],
+                  "stage_tradeable": tok["stage"] in s["trade_stages"],
+                  "still_trading": tok["buys_5m"] + tok["sells_5m"] >= stage_cfg["min_txns_5m"]}
+        if not checks["signal_still_present"]:
+            reasons.append(f"signal gone: {why}")
+        if not checks["price_drift_ok"]:
+            reasons.append(f"price moved {drift:.1f}% since scout")
+        if not checks["stage_tradeable"]:
+            reasons.append(f"stage {tok['stage']} not traded")
+        if not checks["still_trading"]:
+            reasons.append("trading dried up")
+        px = tok["price_usd"]
+        a = Analysis(c, "SUPPORTED" if all(checks.values()) else "NOISE", tok,
+                     stop=px * (1 - s["stop_pct"] / 100), activation_price=px * (1 + s["activation_pct"] / 100),
+                     checks=checks, reasons=reasons or [sig["text"]])
+        self.log(c.mint, c.symbol, a.verdict, a.reasons, {"checks": checks, "price": px, "stop": a.stop, "activation": a.activation_price})
+        return a
+
+
+class Skeptic(_Agent):
+    name = "SKEPTIC"
+
+    def review(self, a: Analysis):
+        sk = self.cfg["skeptic"]
+        hard = list(strategy.filters(a.token, self.cfg))
+        soft = []
+        if a.verdict != "SUPPORTED":
+            hard.append("analyst called it noise")
+        hc = self.md.holder_check(a.candidate.mint) if not hard else {"available": False, "error": "skipped (already rejected)"}
+        if not hc.get("available"):
+            if not hard:
+                (hard if sk["require_rugcheck"] else soft).append(f"RugCheck unavailable ({hc.get('error')}) - holders/authorities unchecked")
+        else:
+            if hc["mint_authority"]:
+                hard.append("mint authority not revoked")
+            if hc["freeze_authority"]:
+                hard.append("freeze authority not revoked")
+            if hc["rugged"]:
+                hard.append("flagged rugged by RugCheck")
+            if hc["danger_risks"] and sk["reject_on_danger_risks"]:
+                hard.append("RugCheck danger: " + ", ".join(hc["danger_risks"][:3]))
+            if hc["top1_pct"] is not None and hc["top1_pct"] > sk["max_top1_pct"]:
+                hard.append(f"top holder owns {hc['top1_pct']}%")
+            if (hc["top10_pct"] or 0) > sk["max_top10_pct"]:
+                hard.append(f"top 10 holders own {hc['top10_pct']}%")
+            if hc["creator_pct"] is not None and hc["creator_pct"] > sk["max_creator_pct"]:
+                hard.append(f"creator still holds {hc['creator_pct']}%")
+            if (hc.get("creator_tokens") or 0) > sk["max_creator_tokens"]:
+                hard.append(f"serial launcher: creator made {hc['creator_tokens']} tokens")
+            if hc["launchpad"] not in (None, "pump_fun") and not a.candidate.mint.endswith("pump"):
+                hard.append("pump.fun origin not confirmed")
+            if hc["warn_risks"] and sk["challenge_on_warnings"]:
+                soft.append("RugCheck warnings: " + ", ".join(hc["warn_risks"][:3]))
+            if hc["insider_holders"]:
+                soft.append(f"{hc['insider_holders']} insider-flagged holder(s)")
+        verdict = "REJECTED" if hard else "CHALLENGED" if soft else "CLEARED"
+        r = SkepticReport(verdict, hard, soft, hc)
+        self.log(a.candidate.mint, a.candidate.symbol, verdict, hard + soft or ["no objections"], {"holders": hc})
+        return r
+
+
+class Risk(_Agent):
+    name = "RISK"
+
+    def __init__(self, desk):
+        super().__init__(desk)
+        self.book = desk.book
+
+    def review(self, a: Analysis, sk: SkepticReport):
+        c = a.candidate
+        reject = lambda reasons: (self.log(c.mint, c.symbol, "REJECTED", reasons), None)[1]
+        if sk.verdict == "REJECTED" or a.verdict != "SUPPORTED":
+            return reject(["upstream rejection"])
+        if self.book.enforce_daily_loss():
+            return reject([self.book.lock_state()[1] or "desk locked"])
+        if self.book.loss_streak()["paused"]:
+            return reject(["paused after loss streak"])
+        tok = self.md.lookup([c.mint]).get(c.mint)
+        if not tok:
+            return reject(["price data vanished"])
+        st = self.cfg["filters"][tok["stage"]]
+        slip, fee = st["slippage_pct"] / 100, st["fee_pct"] / 100
+        entry = tok["price_usd"] * (1 + slip)
+        stop = a.stop
+        if tok["price_usd"] <= stop:
+            return reject(["price already through the stop"])
+        loss_frac = (entry - stop * (1 - slip)) / entry + 2 * fee
+        r = self.cfg["risk"]
+        eq = self.book.equity()
+        caps = {"per_coin_cap": eq * r["per_coin_cap_pct"] / 100,
+                "risk_per_trade": eq * r["max_risk_per_trade_pct"] / 100 / loss_frac,
+                "total_exposure": max(0.0, eq * r["max_total_exposure_pct"] / 100 - self.book.exposure()),
+                "cash": max(0.0, self.book.cash / (1 + fee))}
+        mult = st.get("min_liq_multiple_of_size") or 0
+        if mult:
+            caps["liquidity"] = (tok.get("liq_usd") or 0) / mult
+        binding = min(caps, key=caps.get)
+        size = round(caps[binding], 2)          # start at the largest allowed and only ever shrink
+        if size < r["min_trade_usd"]:
+            return reject([f"size ${size:.2f} below minimum ({binding} binding)"])
+        fails = strategy.filters(tok, self.cfg, size_usd=size)
+        if fails:
+            return reject(fails)
+        tid = f"{re.sub('[^A-Za-z0-9]', '', c.symbol)[:8] or 'X'}-{c.mint[:4]}-{clock.now():%Y%m%d%H%M%S}"
+        t = Ticket(tid, a, sk, tok, size, stop, {k: round(v, 2) for k, v in caps.items()}, binding,
+                   round(size * loss_frac, 2), st["slippage_pct"], st["fee_pct"],
+                   clock.iso(clock.now() + datetime.timedelta(seconds=60)), seal=_RISK_SEAL)
+        self.log(c.mint, c.symbol, "APPROVED", [f"${size:.2f} ({binding} binding), risk ${t.risk_at_stop_usd:.2f}"],
+                 {"caps": t.caps, "stop": stop}, ref=tid)
+        return t
+
+    @staticmethod
+    def shrink(t: Ticket, new_size):
+        """Risk may only reduce a ticket, never grow it."""
+        if new_size > t.size_usd:
+            raise ValueError("RISK may only reduce size")
+        return Ticket(**{**t.__dict__, "size_usd": round(new_size, 2), "seal": _RISK_SEAL})
+
+
+class Executor(_Agent):
+    """Simulated fills only. There is no real-order code path (see desk/live.py)."""
+    name = "EXECUTOR"
+
+    def __init__(self, desk):
+        super().__init__(desk)
+        self.book, self.alerts = desk.book, desk.alerts
+
+    def execute(self, t: Ticket):
+        if not isinstance(t, Ticket) or t.seal is not _RISK_SEAL:
+            raise PermissionError("EXECUTOR only accepts tickets created by RISK")
+        c = t.analysis.candidate
+        if clock.now() > clock.parse(t.expires_at):
+            return self.log(c.mint, c.symbol, "NOT_FILLED", ["ticket expired"], ref=t.trade_id)
+        locked, why = self.book.lock_state()
+        if locked:
+            return self.log(c.mint, c.symbol, "NOT_FILLED", [why], ref=t.trade_id)
+        tok = self.md.lookup([c.mint]).get(c.mint)
+        if not tok:
+            return self.log(c.mint, c.symbol, "NOT_FILLED", ["price data vanished"], ref=t.trade_id)
+        drift = abs(tok["price_usd"] - t.token["price_usd"]) / t.token["price_usd"] * 100
+        if drift > self.cfg["strategy"]["max_entry_drift_pct"] or tok["price_usd"] <= t.stop:
+            return self.log(c.mint, c.symbol, "NOT_FILLED", [f"price moved {drift:.1f}% since RISK"], ref=t.trade_id)
+        r = self.cfg["risk"]
+        eq = self.book.equity()
+        if self.book.exposure() + t.size_usd > eq * r["max_total_exposure_pct"] / 100 * 1.0001:
+            return self.log(c.mint, c.symbol, "NOT_FILLED", ["would breach max exposure"], ref=t.trade_id)
+        px = tok["price_usd"]
+        fill = px * (1 + t.slippage_pct / 100)
+        s = self.cfg["strategy"]
+        trade = {"id": t.trade_id, "mint": c.mint, "symbol": c.symbol, "stage": tok["stage"], "pair": tok["pair"], "url": tok["url"],
+                 "status": "open", "opened_at": clock.iso(), "entry_ref": px, "fill_price": fill, "qty": t.size_usd / fill,
+                 "size_usd": t.size_usd, "slippage_pct": t.slippage_pct, "fee_pct": t.fee_pct,
+                 "entry_fee": t.size_usd * t.fee_pct / 100, "stop": t.stop, "activation_price": px * (1 + s["activation_pct"] / 100),
+                 "trail_pct": s["trail_pct"], "trail_armed": False, "trail_stop": None, "high_water": px, "low_water": px,
+                 "last_mark": px, "last_mark_at": clock.iso(), "last_liq": tok.get("liq_usd"),
+                 "liq_at_entry": tok.get("liq_usd"), "mcap_at_entry": tok.get("mcap"),
+                 "signal": {**c.signal, "analyst_checks": t.analysis.checks, "skeptic": t.skeptic.verdict, "skeptic_soft": t.skeptic.soft,
+                            "holders": t.skeptic.holders},
+                 "ticket": {"caps": t.caps, "binding": t.binding, "risk_at_stop_usd": t.risk_at_stop_usd}}
+        self.book._open(trade)
+        self.log(c.mint, c.symbol, "PAPER_FILL", [f"bought ${t.size_usd:.2f} @ {fill:.10g}"], {"fill": fill}, ref=t.trade_id)
+        self.alerts.send("trade_open", {"trade_id": t.trade_id, "symbol": c.symbol, "mint": c.mint, "url": tok["url"],
+                                        "size_usd": t.size_usd, "fill_price": fill, "stop": t.stop,
+                                        "trail_arms_at": trade["activation_price"], "equity": round(self.book.equity(), 2)})
+        return trade
+
+    def close(self, trade, raw_price, reason):
+        fill = raw_price * (1 - trade["slippage_pct"] / 100)
+        trade["mfe_pct"], trade["mae_pct"] = strategy.excursions(trade)
+        t = self.book._close(trade, fill, reason)
+        self.log(t["mint"], t["symbol"], "PAPER_CLOSE", [reason, f"P&L ${t['pnl_usd']:+.2f}"],
+                 {"exit": fill, "pnl": t["pnl_usd"], "mfe_pct": t["mfe_pct"], "mae_pct": t["mae_pct"]}, ref=t["id"])
+        self.alerts.send("trade_close", {"trade_id": t["id"], "symbol": t["symbol"], "reason": reason, "exit_price": fill,
+                                         "pnl_usd": round(t["pnl_usd"], 2), "pnl_pct": t["pnl_pct"], "mfe_pct": t["mfe_pct"],
+                                         "mae_pct": t["mae_pct"], "equity": round(self.book.equity(), 2)})
+        return t

@@ -1,0 +1,112 @@
+"""Pure strategy rules shared by the agents and the replay script (no I/O here)."""
+import math
+
+
+def kfmt(x):
+    if x is None:
+        return "-"
+    return f"${x / 1e6:.1f}M" if abs(x) >= 1e6 else f"${x / 1e3:.1f}k" if abs(x) >= 1e3 else f"${x:.0f}"
+
+
+def signal(tok, cfg):
+    """Momentum signal. Returns (signal|None, reason_if_none)."""
+    sc = cfg["scout"]
+    c1h, c5 = tok.get("chg_1h"), tok.get("chg_5m")
+    vol1h = tok.get("vol_1h") or 0
+    if c1h is None or c5 is None:
+        return None, "no price-change data"
+    accel = (tok.get("vol_5m") or 0) / (vol1h / 12) if vol1h else 0.0
+    b, s = tok.get("buys_1h") or 0, tok.get("sells_1h") or 0
+    if vol1h < sc["min_vol_1h_usd"]:
+        return None, f"volume too low ({kfmt(vol1h)}/1h)"
+    if c1h < sc["min_chg_1h_pct"]:
+        return None, f"not moving (1h {c1h:+.0f}%)"
+    if c5 < sc["min_chg_5m_pct"]:
+        return None, f"momentum fading (5m {c5:+.1f}%)"
+    if accel < sc["min_vol_accel"]:
+        return None, f"volume not accelerating ({accel:.1f}x)"
+    strength = min(c1h, 100) / 10 + accel + (b / max(s, 1) - 1) * 2 + math.log10(max(vol1h, 1) / 1000)
+    return {"strength": round(strength, 2), "accel": round(accel, 2), "chg_1h": c1h, "chg_5m": c5, "vol_1h": vol1h,
+            "buys_1h": b, "sells_1h": s, "liq": tok.get("liq_usd"), "mcap": tok.get("mcap"),
+            "text": f"1h {c1h:+.0f}%, 5m {c5:+.1f}%, vol accel {accel:.1f}x, buys/sells 1h {b}/{s}"}, None
+
+
+def filters(tok, cfg, size_usd=None):
+    """Stage-appropriate hard filters. Returns list of plain failure strings (empty = pass)."""
+    st = tok.get("stage")
+    c = cfg["filters"].get(st)
+    if c is None:
+        return [f"unknown stage {st}"]
+    f = []
+    if st not in cfg["strategy"]["trade_stages"]:
+        f.append("bonding-curve coin (watch only)" if st == "bonding_curve" else f"{st} not traded")
+    if not tok.get("price_usd"):
+        f.append("no price")
+    age = tok.get("pair_age_min")
+    if age is None or age < c["min_pair_age_min"]:
+        f.append(f"too new ({0 if age is None else age:.0f}m old)")
+    m5 = (tok.get("buys_5m") or 0) + (tok.get("sells_5m") or 0)
+    if m5 < c["min_txns_5m"]:
+        f.append(f"stale price ({m5} trades/5m)")
+    if (tok.get("mcap") or 0) < c["min_mcap_usd"]:
+        f.append(f"mcap {kfmt(tok.get('mcap'))} < {kfmt(c['min_mcap_usd'])}")
+    liq = tok.get("liq_usd") or 0
+    if c.get("min_liquidity_usd") and liq < c["min_liquidity_usd"]:
+        f.append(f"liquidity {kfmt(liq)} < {kfmt(c['min_liquidity_usd'])}")
+    mult = c.get("min_liq_multiple_of_size") or 0
+    if mult:
+        size = size_usd if size_usd is not None else cfg["starting_balance_usd"] * cfg["risk"]["per_coin_cap_pct"] / 100
+        if liq < size * mult:
+            f.append(f"liquidity {kfmt(liq)} < {mult:.0f}x size")
+    if (tok.get("vol_1h") or 0) < c["min_vol_1h_usd"]:
+        f.append(f"volume {kfmt(tok.get('vol_1h'))}/1h < {kfmt(c['min_vol_1h_usd'])}")
+    b, s = tok.get("buys_1h") or 0, tok.get("sells_1h") or 0
+    if b + s < c["min_txns_1h"]:
+        f.append(f"only {b + s} trades/1h")
+    ratio = b / s if s else float("inf")
+    if not c["buy_sell_ratio_min"] <= ratio <= c["buy_sell_ratio_max"]:
+        f.append(f"buy/sell ratio {ratio:.2f} out of range")
+    if (tok.get("chg_5m") or 0) > c["max_5m_pump_pct"]:
+        f.append(f"chasing (5m {tok['chg_5m']:+.0f}% > {c['max_5m_pump_pct']}%)")
+    if (tok.get("chg_1h") or 0) > c["max_1h_pump_pct"]:
+        f.append(f"overextended (1h {tok['chg_1h']:+.0f}%)")
+    return f
+
+
+def update_marks(pos, mid):
+    """Update high/low water and trail state from a fresh mid price (mutates pos). Returns True if trail just armed."""
+    pos["high_water"] = max(pos.get("high_water") or pos["entry_ref"], mid)
+    pos["low_water"] = min(pos.get("low_water") or pos["entry_ref"], mid)
+    just = False
+    if not pos.get("trail_armed") and pos["high_water"] >= pos["activation_price"]:
+        pos["trail_armed"], just = True, True
+    if pos.get("trail_armed"):
+        pos["trail_stop"] = pos["high_water"] * (1 - pos["trail_pct"] / 100)
+    return just
+
+
+def check_exit(pos, mid, minutes_open, cfg, low=None):
+    """Decide an exit. Returns (reason, raw_exit_price_before_slippage) or (None, None).
+
+    Conservative gap-through fills: if the observed mid is already below the stop, we fill at the mid (worse than
+    the stop), never at the stop. If only a candle low touched the stop while the mid is above it, we fill at the stop.
+    The initial stop always stays as a safety net under an armed trail."""
+    update_marks(pos, mid)
+    probe = min(mid, low) if low is not None else mid
+    eff, kind = pos["stop"], "stop"
+    if pos.get("trail_armed") and pos.get("trail_stop") and pos["trail_stop"] > eff:
+        eff, kind = pos["trail_stop"], "trail"
+    if probe <= eff:
+        gapped = mid <= eff
+        px = mid if gapped else eff
+        label = (f"trailing stop ({pos['trail_pct']:.0f}% off high)" if kind == "trail" else f"stop loss (-{cfg['strategy']['stop_pct']:.0f}%)")
+        return label + (" - gapped through, filled at market" if gapped else ""), px
+    if not pos.get("trail_armed") and minutes_open >= cfg["strategy"]["time_stop_minutes"]:
+        return f"time stop ({cfg['strategy']['time_stop_minutes']:.0f}m, trail never armed)", mid
+    return None, None
+
+
+def excursions(pos):
+    e = pos["entry_ref"]
+    hw, lw = max(pos.get("high_water") or e, e), min(pos.get("low_water") or e, e)
+    return round((hw - e) / e * 100, 2), round((e - lw) / e * 100, 2)

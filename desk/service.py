@@ -1,0 +1,256 @@
+"""Long-running desk: scan loop (~45s), mark loop (~4s), equity snapshots, and the dashboard server."""
+import datetime, logging, os, threading, time
+from . import clock, config, data, strategy
+from .agents import Analyst, Executor, Risk, Scout, Skeptic
+from .alerts import Alerts
+from .book import Book
+from .db import DB
+from .logger import AuditLog
+
+log = logging.getLogger("desk")
+
+
+def plain_verdict(row):
+    v, r = row["verdict"], row["reasons"]
+    first = r[0] if r else ""
+    return {"candidate": "Looks good - sent to the desk", "holding": "Holding it now", "cooldown": "Cooling down (traded recently)",
+            "waiting": f"Waiting: {first}", "skip": f"Skip: {first}", "watch only": "Watching only (still on bonding curve)"}.get(v, v)
+
+
+class Desk:
+    def __init__(self, cfg=None, db=None, md=None, alerts=None, feed=None):
+        self.cfg = cfg or config.load()
+        self.db = db or DB()
+        self.md = md or data
+        self.audit = AuditLog(self.db)
+        self.alerts = alerts or Alerts()
+        self.feed = feed
+        self.cycle_no = int(self.db.get_meta("cycle_no", 0))
+        self.book = Book(self.cfg, self.db, self.audit, self.alerts)
+        self.scout, self.analyst, self.skeptic = Scout(self), Analyst(self), Skeptic(self)
+        self.risk, self.executor = Risk(self), Executor(self)
+        self.watch, self.last_scan, self.scan_errors, self.universe_stats = [], None, [], {}
+        self.last_mark_ok, self.candle_lows = None, {}
+        self.started_at = clock.iso()
+        self.stop_event = threading.Event()
+        self.audit.append("LOGGER", "SERVICE_START", None, {"paper": True, "db": self.db.kind,
+                                                             "open_positions": len(self.book.open), "cash": self.book.cash})
+
+    # ---------------------------------------------------------------- scan
+    def recent_mints(self):
+        cd = self.cfg["scout"]["cooldown_minutes"]
+        since = clock.iso(clock.now() - datetime.timedelta(minutes=cd))
+        rows = self.db.query("SELECT DISTINCT mint FROM signals WHERE ts >= ? AND agent='SCOUT'", (since,))
+        rows += self.db.query("SELECT DISTINCT mint FROM trades WHERE closed_at >= ?", (since,))
+        return {r["mint"] for r in rows}
+
+    def scan_cycle(self):
+        self.cycle_no += 1
+        self.db.set_meta("cycle_no", self.cycle_no)
+        extra = self.feed.recent_migrations() if self.feed else []
+        mints, src, errs = self.md.discover(self.cfg["universe"], extra)
+        toks = {}
+        try:
+            toks = self.md.lookup(mints)
+        except Exception as e:
+            errs.append(f"dexscreener lookup: {str(e)[:80]}")
+        self.scan_errors = errs
+        self.universe_stats = {"discovered": len(mints), "usable": len(toks), "by_source": src}
+        with self.book.lock:
+            self.book.enforce_daily_loss()
+            cands, rows = self.scout.scan(list(toks.values()), set(t["mint"] for t in self.book.open.values()), self.recent_mints())
+        self._store_snapshots(rows)
+        self.watch = self._rank_watch(rows)
+        opened = []
+        locked, why = self.book.lock_state()
+        for c in cands:
+            if locked:
+                self.risk.log(c.mint, c.symbol, "REJECTED", [why])
+                continue
+            try:
+                a = self.analyst.review(c)
+                sk = self.skeptic.review(a)
+                if sk.verdict == "REJECTED" or a.verdict != "SUPPORTED":
+                    continue
+                with self.book.lock:
+                    t = self.risk.review(a, sk)
+                    if t:
+                        tr = self.executor.execute(t)
+                        if tr:
+                            opened.append(tr)
+            except Exception as e:
+                log.exception("pipeline error for %s", c.symbol)
+                self.audit.append("LOGGER", "PIPELINE_ERROR", c.mint, {"error": str(e)[:200]})
+        self.last_scan = clock.iso()
+        log.info("cycle %s: %s mints, %s usable, %s candidates, %s opened, %s errors", self.cycle_no, len(mints), len(toks),
+                 len(cands), len(opened), len(errs))
+        if self.cycle_no % 50 == 0:
+            days = self.cfg["timing"]["snapshot_retention_days"]
+            self.db.prune_snapshots(clock.iso(clock.now() - datetime.timedelta(days=days)))
+        return {"candidates": len(cands), "opened": opened, "errors": errs, "usable": len(toks)}
+
+    def _store_snapshots(self, rows):
+        ts = clock.iso()
+        out = []
+        for r in rows:
+            t = r["tok"]
+            out.append({"ts": ts, "cycle": self.cycle_no, "mint": t["mint"], "symbol": t["symbol"], "stage": t["stage"], "pair": t["pair"],
+                        "url": t["url"], "price": t["price_usd"], "mcap": t["mcap"], "liq": t["liq_usd"], "vol_5m": t["vol_5m"],
+                        "vol_1h": t["vol_1h"], "chg_5m": t["chg_5m"], "chg_1h": t["chg_1h"], "buys_5m": t["buys_5m"],
+                        "sells_5m": t["sells_5m"], "buys_1h": t["buys_1h"], "sells_1h": t["sells_1h"],
+                        "pair_age_min": t["pair_age_min"], "verdict": r["verdict"], "reasons": "; ".join(r["reasons"])[:300],
+                        "signal_strength": (r["sig"] or {}).get("strength")})
+        self.db.insert_many("snapshots", out)
+
+    def _rank_watch(self, rows):
+        order = {"candidate": 0, "holding": 1, "cooldown": 2, "waiting": 3, "skip": 4, "watch only": 5}
+
+        def key(r):
+            t = r["tok"]
+            score = (t.get("chg_1h") or 0) if r["verdict"] in ("candidate", "waiting") else (t.get("vol_1h") or 0)
+            return (order.get(r["verdict"], 9), -score)
+        return [{"symbol": r["tok"]["symbol"], "stage": r["tok"]["stage"], "url": r["tok"]["url"], "price": r["tok"]["price_usd"],
+                 "chg_1h": r["tok"]["chg_1h"], "chg_5m": r["tok"]["chg_5m"], "liq": r["tok"]["liq_usd"], "mcap": r["tok"]["mcap"],
+                 "verdict": r["verdict"], "plain": plain_verdict(r)} for r in sorted(rows, key=key)[:25]]
+
+    # ---------------------------------------------------------------- marks / exits
+    def mark_cycle(self):
+        if not self.book.open:
+            return []
+        trades = list(self.book.open.values())
+        try:
+            toks = self.md.lookup([t["mint"] for t in trades])
+        except Exception as e:
+            log.warning("mark lookup failed: %s", e)
+            toks = None
+        closed = []
+        with self.book.lock:
+            for t in trades:
+                if t["id"] not in self.book.open:
+                    continue
+                tok = (toks or {}).get(t["mint"])
+                minutes_open = clock.minutes_since(t["opened_at"])
+                s = self.cfg["strategy"]
+                if not tok or not tok.get("price_usd"):
+                    if toks is not None and clock.minutes_since(t["last_mark_at"]) > s["stale_close_minutes"]:
+                        px = (t["last_mark"] or t["entry_ref"]) * (1 - s["collapse_haircut_pct"] / 100)
+                        closed.append(self.executor.close(t, px, f"no price data for {s['stale_close_minutes']}m - closed at {s['collapse_haircut_pct']}% haircut"))
+                    continue
+                mid = tok["price_usd"]
+                cl = self.candle_lows.pop(t["id"], None)
+                low = cl[0] if cl and time.time() - cl[1] < 90 else None
+                liq = tok.get("liq_usd") or 0
+                if t.get("liq_at_entry") and liq < t["liq_at_entry"] * s["collapse_liq_pct_of_entry"] / 100:
+                    strategy.update_marks(t, mid)
+                    closed.append(self.executor.close(t, mid * (1 - s["collapse_haircut_pct"] / 100) if liq < 1000 else mid,
+                                                      f"liquidity collapsed ({strategy.kfmt(liq)})"))
+                    continue
+                was_armed = t.get("trail_armed")
+                reason, px = strategy.check_exit(t, mid, minutes_open, self.cfg, low=low)
+                t.update(last_mark=mid, last_mark_at=clock.iso(), last_liq=liq)
+                if reason:
+                    closed.append(self.executor.close(t, px, reason))
+                else:
+                    if t["trail_armed"] and not was_armed:
+                        self.audit.append("EXECUTOR", "TRAIL_ARMED", t["id"], {"high": t["high_water"], "trail_stop": t["trail_stop"]})
+                    self.db.upsert_trade(t)
+            self.last_mark_ok = clock.iso()
+            if closed:
+                self.book.enforce_daily_loss()
+        return closed
+
+    # ---------------------------------------------------------------- summary
+    def summary(self):
+        b = self.book
+        with b.lock:
+            pnl, start = b.daily_pnl()
+            locked, why = b.lock_state()
+            eq = b.equity()
+            today = clock.local_day(self.cfg)
+            closed = b.db.trades("status='closed'", order="closed_at DESC", limit=200)
+            today_closed = [t for t in closed if clock.local_day(self.cfg, clock.parse(t["closed_at"])) == today]
+            wins = [t for t in closed if (t["pnl_usd"] or 0) > 0]
+            open_rows = [{"id": t["id"], "symbol": t["symbol"], "url": t["url"], "size_usd": round(t["size_usd"], 2),
+                          "entry": t["fill_price"], "price": t["last_mark"],
+                          "pnl_usd": round(b.liq_value(t) - t["size_usd"] - t["entry_fee"], 2),
+                          "pnl_pct": round(((t["last_mark"] or t["entry_ref"]) / t["entry_ref"] - 1) * 100, 1),
+                          "stop": t["stop"], "trail_armed": t["trail_armed"], "trail_stop": t["trail_stop"],
+                          "trail_arms_at": t["activation_price"], "high": t["high_water"],
+                          "minutes_open": round(clock.minutes_since(t["opened_at"]), 1),
+                          "exit_rule": (f"trailing stop at {t['trail_stop']:.6g}" if t["trail_armed"]
+                                        else f"stop {t['stop']:.6g}; trail arms at {t['activation_price']:.6g}; "
+                                             f"time stop in {max(0, self.cfg['strategy']['time_stop_minutes'] - clock.minutes_since(t['opened_at'])):.0f}m")}
+                         for t in b.open.values()]
+            hist = b.db.query("SELECT ts, equity FROM equity ORDER BY id DESC LIMIT 600")[::-1]
+            n_today = sum(1 for t in b.db.trades("1=1", order="opened_at DESC", limit=200)
+                          if clock.local_day(self.cfg, clock.parse(t["opened_at"])) == today)
+        stale = self.last_scan is None or clock.minutes_since(self.last_scan) > 5
+        status = "LOCKED" if locked else ("STARTING" if self.last_scan is None else "DATA STALE" if stale else "SCANNING")
+        return {
+            "paper": True, "status": status, "lock_reason": why, "updated_at": clock.iso(),
+            "updated_local": clock.local_str(clock.iso(), self.cfg, "%I:%M:%S %p"),
+            "balance": round(eq, 2), "cash": round(b.cash, 2), "starting_balance": b.starting_balance,
+            "today_pnl": round(pnl, 2), "today_pnl_pct": round(pnl / start * 100, 2) if start else 0, "day_start_equity": round(start, 2),
+            "total_pnl": round(eq - b.starting_balance, 2),
+            "win_rate": round(len(wins) / len(closed) * 100, 1) if closed else None, "closed_trades": len(closed),
+            "trades_today": n_today, "closed_today": len(today_closed),
+            "exposure": round(b.exposure(), 2), "loss_streak": b.loss_streak(),
+            "open": open_rows,
+            "recent": [{"symbol": t["symbol"], "url": t["url"], "pnl_usd": round(t["pnl_usd"] or 0, 2), "pnl_pct": t["pnl_pct"],
+                        "reason": t["exit_reason"], "closed_local": clock.local_str(t["closed_at"], self.cfg, "%b %d %I:%M %p"),
+                        "mfe_pct": t["mfe_pct"], "mae_pct": t["mae_pct"], "fees_usd": round(t["fees_usd"] or 0, 2)} for t in closed[:10]],
+            "watch": self.watch[:5],
+            "equity_history": [{"ts": h["ts"], "equity": round(h["equity"], 2)} for h in hist],
+            "scan": {"cycle": self.cycle_no, "last_scan": self.last_scan, "last_mark": self.last_mark_ok, "universe": self.universe_stats,
+                     "errors": self.scan_errors[:5], "pumpportal": self.feed.status() if self.feed else None, "api_calls": data.STATS["calls"]},
+            "config": {"stop_pct": self.cfg["strategy"]["stop_pct"], "activation_pct": self.cfg["strategy"]["activation_pct"],
+                       "trail_pct": self.cfg["strategy"]["trail_pct"], "time_stop_minutes": self.cfg["strategy"]["time_stop_minutes"],
+                       "per_coin_cap_pct": self.cfg["risk"]["per_coin_cap_pct"], "daily_loss_limit_pct": self.cfg["risk"]["daily_loss_limit_pct"]},
+        }
+
+    # ---------------------------------------------------------------- loops
+    def _loop(self, fn, interval, name):
+        while not self.stop_event.is_set():
+            t0 = time.monotonic()
+            try:
+                fn()
+            except Exception:
+                log.exception("%s loop error", name)
+            self.stop_event.wait(max(0.5, interval - (time.monotonic() - t0)))
+
+    def candle_cycle(self):
+        """Catch wicks between price checks: 1m candle lows (GeckoTerminal) for open positions."""
+        for t in list(self.book.open.values()):
+            low = self.md.candle_low(t["pair"], clock.parse(t["opened_at"]).timestamp())
+            if low:
+                self.candle_lows[t["id"]] = (low, time.time())
+
+    def _equity_tick(self):
+        with self.book.lock:
+            self.book.enforce_daily_loss()
+            self.book.record_equity()
+
+    def start(self):
+        tm = self.cfg["timing"]
+        for fn, iv, name in ((self.scan_cycle, tm["scan_interval_s"], "scan"), (self.mark_cycle, tm["mark_interval_s"], "mark"),
+                             (self.candle_cycle, tm["candle_check_interval_s"], "candles"),
+                             (self._equity_tick, tm["equity_snapshot_interval_s"], "equity")):
+            threading.Thread(target=self._loop, args=(fn, iv, name), name=name, daemon=True).start()
+
+
+def main():
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    from .pumpportal import PumpPortalFeed
+    from .web import serve
+    cfg = config.load()
+    feed = None
+    if cfg["universe"].get("use_pumpportal_ws") and os.environ.get("PUMPPORTAL_WS", "1") != "0":
+        feed = PumpPortalFeed(cfg["universe"].get("pumpportal_recent_migrations", 60)).start()
+    desk = Desk(cfg, feed=feed)
+    log.info("PAPER desk up: db=%s balance=$%.2f open=%d", desk.db.kind, desk.book.equity(), len(desk.book.open))
+    desk.start()
+    serve(desk, int(os.environ.get("PORT", "8080")))
+
+
+if __name__ == "__main__":
+    main()
