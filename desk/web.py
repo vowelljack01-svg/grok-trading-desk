@@ -82,6 +82,9 @@ def make_handler(desk):
                         ok = False
                     return self._send(200 if ok else 503, json.dumps({"ok": ok, "paper": True, "db": desk.db.kind,
                                                                       "last_scan": desk.last_scan, "now": clock.iso()}))
+                if path == "/api/trades":
+                    rows = desk.db.trades("1=1", order="opened_at DESC", limit=5000)
+                    return self._send(200, json.dumps(rows, default=str))
                 if path == "/api/audit/verify":
                     ok, msg = desk.audit.verify()
                     return self._send(200, json.dumps({"ok": ok, "detail": msg}))
