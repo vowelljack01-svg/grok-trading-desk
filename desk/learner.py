@@ -13,6 +13,7 @@ LEARNER_DECISION and announced in one short Telegram line. Entry-segment size cu
 the segment tuner (desk/tuner.py), which already needs n>=15 and t-stat evidence and keeps 15% exploration."""
 import copy
 import logging
+import time
 import threading
 
 from . import clock, exits
@@ -21,7 +22,8 @@ from .tuner import _paired_stats
 
 log = logging.getLogger("desk.learner")
 
-DEFAULTS = {"cell_min_n": 20, "cell_window": 120, "cell_step": 0.25, "cell_min": 0.25, "cell_max": 1.5,
+DEFAULTS = {"playbook_off_min_n": 30, "starve_per_hour": 10, "starve_window_h": 2, "starve_step": 0.05,
+            "top_band_min": 0.55, "cell_min_n": 20, "cell_window": 120, "cell_step": 0.25, "cell_min": 0.25, "cell_max": 1.5,
             "strict_min_n": 30, "strict_gap_pct": 5.0, "enabled": True, "every_n": 30, "revert_gap_pct": 3.0, "exit_min_n": 30, "exit_train_gain": 3.0,
             "exit_holdout_gain": 1.5, "holdout_frac": 0.3, "max_decisions_kept": 200}
 
@@ -82,10 +84,26 @@ class Learner:
                 out += self.repick_exits(trades)
                 out += self.tune_cells(trades)
                 out += self.check_strictness(trades)
+                out += self.check_playbooks(trades)
+                out += self.check_starvation()
             except Exception:
                 log.exception("learner run failed")
             st["last_run_at"] = clock.iso()
             st["last_run_n"] = n
+            self.desk.tuner._save()
+            return out
+
+    def maybe_starvation_check(self):
+        """Wall-clock check every 20 min (not tied to trade count, which picky mode itself slows down)."""
+        with self.lock:
+            st = self.lstate()
+            last = st.get("last_starve_check") or 0
+            if time.time() - last < 20 * 60:
+                return None
+            st["last_starve_check"] = time.time()
+            if st.get("starvation_since") is None:
+                st["starvation_since"] = time.time()
+            out = [] if time.time() - st["starvation_since"] < self.cfg["starve_window_h"] * 3600 else self.check_starvation()
             self.desk.tuner._save()
             return out
 
@@ -133,6 +151,11 @@ class Learner:
         b = self.desk.brain
         if p["kind"] == "brain_weights":
             b.state["weights"] = copy.deepcopy(p["before"])
+            b.state["version"] += 1
+        elif p["kind"] == "playbook_off":
+            dis = b.state.setdefault("disabled_playbooks", [])
+            if p["key"] in dis:
+                dis.remove(p["key"])
             b.state["version"] += 1
         elif p["kind"] in ("cell_mult", "bands"):
             key = "cell_mult" if p["kind"] == "cell_mult" else "bands"
@@ -306,6 +329,55 @@ class Learner:
                                 f"(n={len(waits)}) vs taken {mean(taken):+.1f}% -> small-size band quantile {qs:.2f} -> {change[1]:.2f}",
                                 {"key": "q_small", "value": change[1]}))
         return out
+
+    # ---- drop playbooks that keep losing (old half and new half both clearly negative), auto-revert
+    def check_playbooks(self, trades):
+        b, c, out = self.desk.brain, self.cfg, []
+        dis = b.state.setdefault("disabled_playbooks", [])
+        by = {}
+        for t in trades[-c["cell_window"]:]:
+            if t.get("playbook") and t.get("decision") != "explore":
+                by.setdefault(t["playbook"], []).append(t["pnl_pct"])
+        for pb, v in by.items():
+            if pb in dis or len(v) < c["playbook_off_min_n"]:
+                continue
+            h = int(len(v) * 0.6)
+            _, m, tstat = _paired_stats(v)
+            if m <= -8 and tstat <= -2 and mean(v[:h]) <= -5 and mean(v[h:]) <= -5:
+                dis.append(pb)
+                b.state["version"] += 1
+                b.save()
+                self._pending("playbook_off", pb, None, pb, len(trades), m)
+                out.append(self._decide("playbook_off", "adopt", f"playbook {pb} switched off: n={len(v)}, {m:+.1f}%/trade "
+                                        f"(t={tstat:.1f}); older half {mean(v[:h]):+.1f}%, newer {mean(v[h:]):+.1f}% -> only "
+                                        f"confirmed pullbacks can enter", {"key": pb}))
+        return out
+
+    # ---- picky mode starving trades? loosen the top-score bar one step (never below 55%), auto-revert
+    def check_starvation(self):
+        import datetime
+        b, c = self.desk.brain, self.cfg
+        if not b.picky():
+            return []
+        since = clock.now() - datetime.timedelta(hours=c["starve_window_h"])
+        rows = self.db.query("SELECT opened_at FROM trades WHERE opened_at >= ?", (clock.iso(since),))
+        rate = len(rows) / c["starve_window_h"]
+        if rate >= c["starve_per_hour"]:
+            return []
+        bands = b.state.setdefault("bands", {})
+        qf = b.q("q_full")
+        if qf <= c["top_band_min"]:
+            return []
+        nq = round(max(c["top_band_min"], qf - c["starve_step"]), 2)
+        before = bands.get("q_full")
+        bands["q_full"] = nq
+        b.state["version"] += 1
+        b.save()
+        trades = self.closed_pump()
+        self._pending("bands", "q_full", before, nq, len(trades), mean([t["pnl_pct"] for t in trades[-c["every_n"]:]]))
+        return [self._decide("bands", "adopt", f"pickiness loosened: only {rate:.1f} trades/hour over the last "
+                             f"{c['starve_window_h']}h (target >= {c['starve_per_hour']}) -> top-score bar quantile {qf:.2f} -> {nq:.2f}",
+                             {"key": "q_full", "value": nq})]
 
     def summary(self):
         st = self.lstate()

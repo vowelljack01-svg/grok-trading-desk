@@ -205,3 +205,32 @@ def test_dex_budget_keeps_reserve_for_marks():
         assert b["tokens"] == pytest.approx(9.0)
     finally:
         b.update(old)
+
+
+def test_picky_mode_only_top_band_and_fresh_launch_off(desk):
+    b = desk.brain
+    b.rng.random = lambda: 0.99
+    b.cfg["picky"] = True
+    m = list(desk.md.toks)[0]
+    base = desk.md.lookup([m])[m]
+    b.recent_scores = list(range(-30, 30))
+    orig = b.predict
+    b.predict = lambda x, weights=None: -12.0            # below the 0.65 quantile (≈ +10)
+    d = b.decide({**base, "stage": "bonding_curve", "pair_age_min": 30.0, "chg_5m": 5.0}, {})
+    assert d["action"] == "wait_confirm" and d["size_mult"] == 0
+    b.predict = lambda x, weights=None: 20.0
+    d = b.decide({**base, "stage": "bonding_curve", "pair_age_min": 30.0, "chg_5m": 5.0}, {})
+    assert d["action"] == "enter"
+    b.predict = orig
+    b.state["disabled_playbooks"] = ["fresh_launch"]
+    d = b.decide({**base, "stage": "bonding_curve", "pair_age_min": 5.0, "chg_5m": 5.0}, {})
+    assert d["rule"] == "playbook_off" and d["size_mult"] == 0
+    d = b.decide({**base, "stage": "bonding_curve", "pair_age_min": 5.0, "chg_5m": 5.0}, {"source": "waitlist"})
+    assert d["size_mult"] > 0
+
+
+def test_starvation_loosens_top_band(desk):
+    b, L = desk.brain, desk.learner
+    b.cfg["picky"] = True
+    out = L.check_starvation()
+    assert out and b.q("q_full") == pytest.approx(0.60)

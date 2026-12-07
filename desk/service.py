@@ -404,6 +404,7 @@ class Desk:
                 log.exception("round check failed")
             try:
                 self.learner.maybe_run()   # every 30 closed pump trades: revert-check, refit brain, re-pick exits
+                self.learner.maybe_starvation_check()   # every 20 min: loosen picky mode if it starves trades
             except Exception:
                 log.exception("learner failed")
             self.book.record_equity()

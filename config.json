@@ -170,7 +170,7 @@
   },
   "brain": {
     "enabled": true,
-    "explore_pct": 0.15,
+    "explore_pct": 0.05,
     "q_full": 0.65,
     "q_small": 0.25,
     "skip_ev_pct": -35.0,
@@ -184,7 +184,11 @@
     "candles": true,
     "candle_wait_s": 4.0,
     "candle_calls_per_scan": 4,
-    "ext_candle_pct": 15.0
+    "ext_candle_pct": 15.0,
+    "picky": true,
+    "disabled_playbooks": [
+      "fresh_launch"
+    ]
   },
   "learner": {
     "enabled": true,

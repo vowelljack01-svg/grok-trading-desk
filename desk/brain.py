@@ -232,6 +232,12 @@ class Brain:
             self.db.set_meta("brain_state", st)
         for k, v in PRIOR.items():
             st["weights"].setdefault(k, v)
+        # config-seeded playbook switches (applied once per configured set, so a learner revert is not undone on restart)
+        seed = list(self.cfg.get("disabled_playbooks") or [])
+        if seed and st.get("playbooks_seeded") != seed:
+            st["disabled_playbooks"] = sorted(set(st.get("disabled_playbooks") or []) | set(seed))
+            st["playbooks_seeded"] = seed
+            self.db.set_meta("brain_state", st)
         self.state = st
         self.waitlist = {}           # mint -> dict (in memory; a restart simply drops pending waits)
         self.recent_scores = []      # rolling candidate EVs for relative thresholds
@@ -272,6 +278,10 @@ class Brain:
         except Exception:
             rows = None
         return candle_features(rows, tok.get("price_usd"), time.time()) if rows else None
+
+    def picky(self):
+        m = (self.state.get("mode") or {}).get("picky", self.cfg.get("picky", False))
+        return bool(m)
 
     def q(self, name):
         """Decision band quantile: learner override (state['bands']) or config."""
@@ -322,7 +332,23 @@ class Brain:
             if qf is None:   # not enough history yet: absolute bands
                 qf, qs = -5.0, -18.0
             rule = None
-            if confirmed:
+            disabled = pb in (self.state.get("disabled_playbooks") or []) and not confirmed
+            if disabled:   # picky mode (round 3): a playbook the data shows keeps losing -> wait for a pullback + bounce
+                action, mult, rule = "wait_pullback", 0.0, "playbook_off"
+            elif self.picky() and not confirmed:
+                if extended_green(f, self.cfg):
+                    action, mult, rule = "wait_pullback", 0.0, "R1"
+                elif x["fresh_grad"]:
+                    action, mult, rule = "wait_confirm", 0.0, "R3"
+                elif ev >= qf:
+                    action, mult = "enter", 1.0
+                else:
+                    action, mult = "wait_confirm", 0.0
+            elif self.picky() and confirmed:
+                action, mult = ("enter", 1.0) if ev >= qs else ("wait_confirm", 0.0)
+                if action == "wait_confirm":
+                    rule = "low_score"
+            elif confirmed:
                 action, mult = ("enter", 1.0) if ev >= qs else ("enter_small", 0.5)
             elif extended_green(f, self.cfg):
                 action, mult, rule = "wait_pullback", 0.0, "R1"
@@ -341,7 +367,7 @@ class Brain:
             cell = f"{pb}|{'confirmed' if confirmed else 'direct'}"
             cmult = float((self.state.get("cell_mult") or {}).get(cell, 1.0))
             explore = False
-            if rule is None and action in ("skip", "wait_pullback", "wait_confirm") and self.rng.random() < self.cfg["explore_pct"]:
+            if rule != "playbook_off" and rule is None and action in ("skip", "wait_pullback", "wait_confirm") and self.rng.random() < self.cfg["explore_pct"]:
                 explore, mult = True, 0.25
                 if action != "skip":
                     self._add_wait(tok, action, pb, ev, top)   # still watch it: a later confirmation is a separate trade
@@ -351,10 +377,16 @@ class Brain:
             why = {"enter": "score in the top band", "enter_small": "middling score: small size",
                    "wait_pullback": "at the top of a pump: waiting for a pullback + bounce",
                    "wait_confirm": "weak score: waiting for a higher print with buyers in control",
-                   "skip": "clear disaster profile", "explore": "exploration trade at minimum size"}[action]
+                   "skip": "clear disaster profile", "explore": "exploration trade at minimum size"}.get(action, action)
             if rule == "R1":
                 why = (f"rule R1: extended green ({_num(f.get('chg_5m')):+.0f}% in 5m) and {abs(_num(f.get('dist_high'))) * 100:.0f}% "
                        f"from the 15m high - never buy that; waiting for a pullback + higher low")
+            elif rule == "playbook_off":
+                why = f"playbook {pb} switched off (keeps losing): only a confirmed pullback + bounce can enter"
+            elif rule == "low_score":
+                why = "confirmed after waiting, but the score is below the picky bar"
+            elif self.picky() and action == "wait_confirm" and rule is None and not confirmed:
+                why = f"picky mode: score {ev:+.1f} is not in the top band (need {qf:+.1f}): waiting for a higher print"
             elif rule == "R3":
                 why = f"rule R3: migrated {_num(f.get('age_min')):.0f}m ago (post-migration dump window) - waiting for a higher print"
             if confirmed:
