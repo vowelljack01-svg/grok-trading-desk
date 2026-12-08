@@ -1,0 +1,85 @@
+"""Tape check (Dec 8): last look at the live on-chain stream before a paper buy."""
+import collections, threading, time
+
+from conftest import MINT, tok
+from desk import tape
+
+
+class FakeLedger:
+    def __init__(self):
+        self.mints = {}
+
+
+class FakeSmart:
+    def __init__(self, sol_usd=100.0):
+        self.sol_usd, self.lock, self.led = sol_usd, threading.RLock(), FakeLedger()
+
+    def put(self, mint, px_sol, trades, last_ago=1.0, now=None):
+        now = now or time.time()
+        self.led.mints[mint] = {"px": px_sol, "last": now - last_ago,
+                                "flow": collections.deque((now - ago, buy, sol, w) for ago, buy, sol, w in trades)}
+
+
+class D:
+    def __init__(self, smart=None):
+        self.smart = smart
+        self.cfg = {"tape": {"enabled": True, "mode": "enforce"}}
+
+
+GOOD = [(5, True, 0.6, "a"), (8, True, 0.4, "b"), (12, False, 0.3, "c")]
+
+
+def run(px_sol, trades=GOOD, last_ago=1.0, quoted=0.01, smart=True, cfg=None):
+    sm = FakeSmart() if smart else None
+    now = time.time()
+    if sm is not None and px_sol is not None:
+        sm.put(MINT, px_sol, trades, last_ago, now)
+    d = D(sm)
+    if cfg:
+        d.cfg["tape"].update(cfg)
+    return tape.check(d, tok(price=quoted), now=now)
+
+
+def test_clean_tape_passes_and_fills_at_worse_price():
+    ok, why, info = run(0.0001025)   # live $0.01025 vs quoted $0.01: +2.5%
+    assert ok and why == "tape ok" and info["buyers"] == 2
+    assert abs(tape.fill_ref(tok(price=0.01), info) - 0.01025) < 1e-12   # never better than the market showed
+
+
+def test_blocks_falling_chasing_stale_sellers_thin():
+    assert run(0.00009)[1].startswith("already falling")                  # -10%
+    assert run(0.00012)[1].startswith("chasing")                          # +20%
+    assert run(0.0001, last_ago=60)[1].startswith("stale")
+    assert run(0.0001, trades=[(5, True, 0.3, "a"), (6, True, 0.2, "b"), (7, False, 1.2, "c")])[1].startswith("sellers")
+    assert run(0.0001, trades=[(5, True, 0.6, "a"), (9, True, 0.4, "a")])[1].startswith("only 1 buyer")
+    assert run(0.0001, trades=[(45, True, 5, "a"), (50, True, 5, "b")])[1].startswith("only 0")   # flow outside 30s window
+
+
+def test_no_live_price_blocks_unless_not_required():
+    assert run(None)[1].startswith("no live on-chain price")
+    assert run(None, smart=False)[1].startswith("no live on-chain price (no stream)")
+    ok, _, info = run(None, cfg={"require_live": False})
+    assert ok and info["live"] is False
+
+
+def test_shadow_mode_never_blocks_but_records():
+    ok, why, info = run(0.00009, cfg={"mode": "shadow"})
+    assert ok and info["would_block"].startswith("already falling")
+    assert tape.fill_ref(tok(price=0.01), info) == 0.01   # shadow keeps the quoted price
+
+
+def test_executor_skips_on_bad_tape(desk, monkeypatch):
+    desk.cfg["tape"] = {"enabled": True, "mode": "enforce"}
+    live = {"px": 0.008}                           # quote is $0.01: live 20% under it = falling knife
+    monkeypatch.setattr(tape, "read", lambda d, m, now=None: {"px_usd": live["px"], "age_s": 1.0, "now": time.time(),
+                                                               "flow": [(time.time() - 3, True, 0.6, "a"),
+                                                                        (time.time() - 4, True, 0.5, "b")]})
+    r = desk.scan_cycle()
+    assert r["opened"] == []
+    live["px"] = 0.0102                            # tape clean (+2%)
+    from conftest import advance
+    advance(20)
+    r = desk.scan_cycle()
+    assert r["opened"], "clean tape should buy"
+    t = r["opened"][0]
+    assert t["entry_tape"]["live"] is True and abs(t["entry_ref"] - 0.0102) < 1e-12   # filled at the worse (live) price

@@ -547,8 +547,9 @@ class ConvRun:
 
     @property
     def live(self):
+        # config.json convrun.live is the master switch: false keeps the model in shadow whatever its saved state says
         ov = self.state.get("live_override")
-        return bool(self.cfg["live"] if ov is None else ov) and self.model is not None
+        return bool(self.cfg["live"]) and ov is not False and self.model is not None
 
     def set_live(self, on):
         self.state["live_override"] = bool(on)
