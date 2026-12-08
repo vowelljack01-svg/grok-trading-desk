@@ -26,7 +26,7 @@ from . import clock, strategy
 log = logging.getLogger("desk.r5")
 
 DEFAULTS = {"enabled": True, "rt_interval_s": 1.0, "rt_fresh_s": 15, "rt_max_dev": 0.5, "flow_window_s": 20,
-            "flow_ratio": 3.0, "flow_min_sol": 0.5, "flow_dd_pct": 6.0, "early_flow_dd_pct": 3.0, "rt_min_n": 8, "rt_min_gain_pct": 2.0,
+            "flow_ratio": 3.0, "rt_anchor_n": 15, "flow_min_sol": 0.5, "flow_dd_pct": 6.0, "early_flow_dd_pct": 3.0, "rt_min_n": 8, "rt_min_gain_pct": 2.0,
             "ml_alpha": 300.0, "ml_min_trades": 100, "ml_skip_q": 0.25, "chase_cap_pct": 40.0,
             "sw_min_age_min": 60, "sw_dd_lo": -40.0, "sw_dd_hi": -15.0, "sw_min_bsp": 0.2, "sw_min_vol5": 2000,
             "sw_min_hist": 10, "sw_max_per_scan": 1, "sw_lab_room": 60,
@@ -394,7 +394,10 @@ class R5:
         raw = px
         if len(anc) >= 3:   # anchor from earlier samples only (a stale mark during a live drop must not move it)
             px = raw * sorted(anc)[len(anc) // 2]
-        if ref and raw:
+        if ref and raw and len(anc) < self.cfg["rt_anchor_n"]:
+            # learn the offset only from the first samples near entry, then freeze it (Grok, Dec 8: during a run the
+            # DexScreener mark is up to ~30 s stale, so mark/live ratios learned mid-run pulled the anchored live price
+            # 3-6% under the truth and under-raised the trail; the SOL/USD offset does not change mid-trade)
             r = ref / raw
             if 0.5 <= r <= 2.0:   # a SOL/USD offset is learned; a wrong pool mapping (far off) is not; median rejects outliers
                 anc.append(r)
@@ -564,6 +567,8 @@ class R5:
         out = {"flags": dict(self.flags), "replay_evidence": REPLAY, "rt_coverage": dict(self.cov),
                "rt_open_triggers": {k: len(v) for k, v in self.trig.items()},
                "rt_vs_mark_median_dev": sorted(self.devs)[len(self.devs) // 2] if self.devs else None,
+               "rt_vs_mark_dev_p10_p50_p90": ([sorted(self.devs)[int(len(self.devs) * q)] for q in (0.1, 0.5, 0.9)]
+                                              if self.devs else None),
                "model": {"trained_on": self.model_n, "skip_below_pct": round(self.model_thr, 2) if self.model_thr is not None else None},
                "last_evaluation": (self.state.get("evaluations") or [None])[-1],
                "rule": "switched on at a round start only when its evidence is positive; learner revert watch (r5_flag)"}

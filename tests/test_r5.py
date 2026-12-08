@@ -243,3 +243,15 @@ def test_rt_live_highs_raise_the_real_stop(desk):
     sm.set(MINT, 0.0110)                                    # dump: closes on the live price at the lock, not at the next mark
     desk.r5.tick()
     assert t["id"] not in desk.book.open and "profit lock" in t["exit_reason"] and t["pnl_pct"] > 0
+
+
+def test_rt_anchor_freezes_after_entry_samples(desk):
+    t = open_trade(desk, 0.01)
+    sm = desk.smart = FakeSmart()
+    for _ in range(20):
+        sm.set(MINT, 0.0100)
+        desk.r5.live_price(t)
+    sm.set(MINT, 0.0150)                     # +50% live while the mark is stale at 0.01
+    for _ in range(30):
+        px, _ = desk.r5.live_price(t)
+    assert len(desk.r5.anchor[t["id"]]) == 15 and abs(px - 0.015) < 1e-9   # no drift toward the stale mark
