@@ -134,12 +134,16 @@ class Watch:
 
     @_locked
     def checked(self, m, found, now=None):
+        """found: True = re-read ok, False = DexScreener answered with NO pairs, None = unknown (batch failed / parse miss:
+        stamps the attempt but never counts as a miss, so a 429 can't drop live coins - Grok Dec 8)."""
         """Stamp a refresh attempt; a coin with no pairs twice in a row is dead and leaves the list (Grok Dec 8: else dead
         coins hog every refresh slot and live coins freeze again)."""
         w = self.coins.get(m)
         if not w:
             return
         w["checked"] = now or self.clock()
+        if found is None:
+            return
         w["misses"] = 0 if found else (w.get("misses") or 0) + 1
         if w["misses"] >= 2:
             self.coins.pop(m, None)

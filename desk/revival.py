@@ -557,11 +557,18 @@ class RevivalStrategy:
                     sp = token_pairs(stale)
                     for m in stale:
                         data.allow_any_origin(m)
-                        t = data.build_token(m, sp.get(m, [])) if sp.get(m) else None
-                        ok = bool(t and t.get("mcap"))
-                        if ok:
+                        if m not in sp:                 # this chunk's request failed: unknown, not dead
+                            cb.checked(m, None)
+                            continue
+                        if not sp[m]:                   # DexScreener answered: no pairs at all
+                            cb.checked(m, False)
+                            continue
+                        t = data.build_token(m, sp[m])
+                        if t and t.get("mcap"):
                             cb.update(m, t["mcap"], liq=t.get("liq_usd"), vol24=t.get("vol_24h"))
-                        cb.checked(m, ok)
+                            cb.checked(m, True)
+                        else:
+                            cb.checked(m, None)         # has pairs but no mcap parsed: not evidence of death
                 except Exception as e:
                     log.warning("comeback refresh: %s", str(e)[:80])
         back = cb.pulled_back() if cb is not None else []
