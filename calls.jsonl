@@ -2,3 +2,4 @@
 {"id": "20261208T1938Z-smooth2", "mint": "GRApsJGp5GX9YNihrWLrW29QH1KLKdLd58uGqrriBAGS", "symbol": "SMOOTH", "conviction": 6, "why": "re-arm after redeploys: finance-parody leader on DOL 401k news; pullback entry; fade if pool <$10k"}
 {"id": "20261208T1943Z-w1", "mint": "GRApsJGp5GX9YNihrWLrW29QH1KLKdLd58uGqrriBAGS", "withdraw": "20261208T1934Z-smooth", "why": "rug_hard: one wallet 90% of supply"}
 {"id": "20261208T1943Z-w2", "mint": "GRApsJGp5GX9YNihrWLrW29QH1KLKdLd58uGqrriBAGS", "withdraw": "20261208T1938Z-smooth2", "why": "rug_hard: one wallet 90% of supply"}
+{"id": "20261208T1947Z-jim", "mint": "seih88PkJUA1mi1KbqJpzKujmaDPsmomBDW5iqr4udn", "symbol": "jim", "conviction": 6, "why": "Jim Rainbow: holders pass (top 14.6%), single pool $43.8k, $55 avg trade, +232% 6h; pullback only; flip if pool <$25k"}
