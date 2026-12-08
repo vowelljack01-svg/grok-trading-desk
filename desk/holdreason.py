@@ -52,7 +52,7 @@ def evidence(t, tok, flow, c, now=None):
     return ev
 
 
-def stream_features(t, flow, now=None, window_s=60):
+def stream_features(t, flow, now=None, window_s=60, sol_usd=None, since=None):
     """Wallet-level picture of the dip from the live stream (the part the old data never had)."""
     if not flow:
         return None
@@ -75,13 +75,25 @@ def stream_features(t, flow, now=None, window_s=60):
     except Exception:
         t0 = 0
     top_sold = {x[3] for x in flow if not x[1] and x[3] in top and x[0] >= t0}
-    return {"buy_sol": round(sum(x[2] for x in buys), 3), "sell_sol": round(sum(x[2] for x in sells), 3),
+    early = {x[3] for x in flow if x[1] and t0 <= x[0] <= t0 + 60}           # bought in the first minute after our entry
+    early_sold = {x[3] for x in flow if not x[1] and x[3] in early}
+    last_buy = max([x[0] for x in flow if x[1]] or [0])
+    liq = t.get("last_liq") or t.get("liq_at_entry")
+    ms = max([x[2] for x in sells] or [0.0])
+    after = [x for x in flow if since and x[0] > since]                         # dip buyers since the first stop hit
+    extra = {"net_sol": round(sum(x[2] for x in buys) - sum(x[2] for x in sells), 3),
+             "max_sell_pct_liq": round(ms * sol_usd / liq * 100, 2) if sol_usd and liq else None,
+             "since_last_buy_s": round(now - last_buy, 1) if last_buy else None,
+             "early_buyers": len(early), "early_sold": len(early_sold),
+             "dip_buyers_after": len({x[3] for x in after if x[1]}) if since else None,
+             "dip_buy_sol_after": round(sum(x[2] for x in after if x[1]), 3) if since else None}
+    return {**extra, "buy_sol": round(sum(x[2] for x in buys), 3), "sell_sol": round(sum(x[2] for x in sells), 3),
             "buyers": len({x[3] for x in buys}), "sellers": len({x[3] for x in sells}),
             "max_sell": round(max([x[2] for x in sells] or [0.0]), 3), "max_buy": round(max([x[2] for x in buys] or [0.0]), 3),
             "top_buyers_known": len(top), "top_buyers_sold": len(top_sold), "n": len(w)}
 
 
-def decide(t, tok, mid, flow, cfg, now=None):
+def decide(t, tok, mid, flow, cfg, now=None, sol_usd=None):
     """Called when the fixed stop-loss would fire. Returns (hold: bool, note: str). Records the evidence on the trade."""
     c = cfg_of(cfg)
     if not c["enabled"]:
@@ -93,16 +105,22 @@ def decide(t, tok, mid, flow, cfg, now=None):
     floor_hit = pct <= -c["floor_pct"]
     mc, v5 = tok.get("mcap"), tok.get("vol_5m")
     dump = bool(mc and v5 is not None and mc < c["dump_max_mcap"] and v5 / mc >= c["dump_vm"])
-    hold = score >= c["min_score"] and not floor_hit and not dump
+    # v1.2 (Grok replay, 2,771 trades): holding without the runner reason loses on 4 of 5 days (3/4 score 399 holds);
+    # pool is the only single separator (liq < 90% of entry: 71% hit the floor) -> both required
+    core = bool(ev.get("runner")) and ev.get("pool") is not False
+    pre_veto = score >= c["min_score"] and not floor_hit and core
+    hold = pre_veto and not dump
     h = t.get("hold_reason") or {}
     if not isinstance(h, dict):
         h = {}
+    if pre_veto and dump:
+        h["vetoed"] = "dump"   # shadow: graded at day end (Grok: small heavy dips are a coin flip, 48/49)
     if not h.get("first_hit_pct"):
-        h.update(first_hit_pct=round(pct, 2), first_hit_at=time.time(), first_score=score,
-                 first_evidence={k: v for k, v in ev.items()}, first_stream=stream_features(t, flow, now),
+        h.update(first_hit_pct=round(pct, 2), first_hit_at=now or time.time(), first_score=score,
+                 first_evidence={k: v for k, v in ev.items()}, first_stream=stream_features(t, flow, now, sol_usd=sol_usd),
                  first_vm=round(tok["vol_5m"] / tok["mcap"], 4) if tok.get("vol_5m") is not None and tok.get("mcap") else None,
                  first_mcap=tok.get("mcap"))
-    h["last_stream"] = stream_features(t, flow, now)
+    h["last_stream"] = stream_features(t, flow, now, sol_usd=sol_usd, since=h.get("first_hit_at"))
     h.update(last_score=score, last_pct=round(pct, 2), marks=h.get("marks", 0) + 1, mode=c["mode"],
              would_hold=bool(h.get("would_hold")) or hold, low_pct=min(h.get("low_pct", 0.0), round(pct, 2)))
     have = [k for k, v in ev.items() if v]
@@ -112,6 +130,8 @@ def decide(t, tok, mid, flow, cfg, now=None):
         note += f", floor -{c['floor_pct']:.0f}% hit"
     if dump:
         note += f", dump on a small coin (5m vol {v5 / mc:.0%} of mcap)"
+    if not core:
+        note += ", needs runner + pool"
     if c["mode"] != "live":
         h["shadow"] = True
         t["hold_reason"] = h

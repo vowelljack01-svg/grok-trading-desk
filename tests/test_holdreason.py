@@ -67,3 +67,29 @@ def test_stream_features_track_top_buyers_selling():
     holdreason.decide(t, GOOD, 0.87, flow, {}, now=now)
     st = t["hold_reason"]["first_stream"]
     assert st["top_buyers_sold"] == 1 and st["max_sell"] == 9.0 and st["buyers"] == 2 and st["sellers"] == 1
+
+
+def test_dump_veto_is_logged_for_grading():
+    t = dict(T)
+    now = time.time()
+    tk = {**GOOD, "mcap": 120000.0, "vol_5m": 25000.0}           # all 5 reasons, but 21% of mcap traded on a small coin
+    hold, note = holdreason.decide(t, tk, 0.87, [(now - 5, True, 3.0, "a")], {}, now=now)
+    assert not hold and t["hold_reason"]["vetoed"] == "dump"
+
+
+def test_no_runner_no_hold():
+    t = {**T, "entry_chg_1h": 30.0}
+    now = time.time()
+    hold, note = holdreason.decide(t, GOOD, 0.87, [(now - 5, True, 3.0, "a")], {}, now=now)
+    assert not hold and "needs runner" in note
+
+
+def test_dip_buyers_after_first_hit():
+    from desk import clock
+    t = {**T, "opened_at": clock.iso()}
+    now = time.time() + 5
+    holdreason.decide(t, GOOD, 0.87, [(now - 5, True, 3.0, "a")], {}, now=now)
+    flow = [(now - 5, True, 3.0, "a"), (now + 10, True, 2.0, "dipper"), (now + 12, True, 1.0, "dipper2")]
+    holdreason.decide(t, GOOD, 0.86, flow, {}, now=now + 15, sol_usd=200.0)
+    st = t["hold_reason"]["last_stream"]
+    assert st["dip_buyers_after"] == 2 and st["dip_buy_sol_after"] == 3.0
