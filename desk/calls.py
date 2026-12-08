@@ -13,6 +13,7 @@ log = logging.getLogger("desk.calls")
 
 URL = "https://raw.githubusercontent.com/vowelljack01-svg/grok-trading-desk/ai-updates/calls.jsonl"
 META_KEY = "desk_calls_seen"
+DEAD_KEY = "desk_calls_dead"   # ids filled/expired/hard-rejected/withdrawn: never re-armed after a restart
 SOL_MINT = re.compile(r"^[1-9A-HJ-NP-Za-km-z]{32,44}$")
 
 
@@ -79,10 +80,23 @@ class Calls:
         except Exception:
             return False
 
+    def _dead(self):
+        raw = self.desk.db.get_meta(DEAD_KEY)
+        try:
+            return set(json.loads(raw) if isinstance(raw, str) else (raw or []))
+        except ValueError:
+            return set()
+
+    def _bury(self, cid):
+        dead = self._dead()
+        dead.add(str(cid))
+        self.desk.db.set_meta(DEAD_KEY, json.dumps(sorted(dead)[-500:]))
+
     def disarm(self, mint, reason):
         """Hard gate fired on a call (rug/honeypot/copycat): stop retrying. True if it was armed."""
         a = self.armed.pop(mint, None)
         if a:
+            self._bury(a["id"])
             log.info("DESK_CALL_EXPIRED %s", json.dumps({"id": a["id"], "mint": mint, "reason": reason[:120]}))
         return bool(a)
 
@@ -91,9 +105,11 @@ class Calls:
         for mint, a in list(self.armed.items()):
             if self._filled_since(mint, a["since"]):
                 self.armed.pop(mint)
+                self._bury(a["id"])
                 log.info("DESK_CALL_FILLED %s", json.dumps({"id": a["id"], "mint": mint}))
             elif now >= a["until"]:
                 self.armed.pop(mint)
+                self._bury(a["id"])
                 log.info("DESK_CALL_EXPIRED %s", json.dumps({"id": a["id"], "mint": mint, "note": a["note"]}))
             else:
                 self.desk.queue_manual_buy(mint, note=a["note"])
@@ -114,12 +130,21 @@ class Calls:
             if "404" not in str(e):
                 log.warning("desk calls fetch failed: %s", str(e)[:80])
             items = []
-        if not self.booted:   # process restart: re-arm calls still inside their window (armed lives in memory; Grok Dec 8)
+        for d in items:   # withdraw line: {"id": "...", "mint": "<same mint>", "withdraw": "<call id>"}
+            if d.get("withdraw") and str(d["withdraw"]) not in self._dead():
+                self._bury(d["withdraw"])
+                a = self.armed.get(d["mint"])
+                if a and str(a["id"]) == str(d["withdraw"]):
+                    self.armed.pop(d["mint"])
+                log.info("DESK_CALL_WITHDRAWN %s", json.dumps({"id": d["withdraw"], "mint": d["mint"]}))
+        items = [d for d in items if not d.get("withdraw")]
+        if not self.booted:
+            dead = self._dead()   # process restart: re-arm calls still inside their window (armed lives in memory; Grok Dec 8)
             self.booted = True
             now = self.clock()
             for d in items:
                 ts = call_ts(d["id"])
-                if str(d["id"]) in seen and ts and now - ts < 60 * float(self.cfg["armed_min"]):
+                if str(d["id"]) in seen and str(d["id"]) not in dead and ts and now - ts < 60 * float(self.cfg["armed_min"]):
                     self.armed[d["mint"]] = {"until": ts + 60 * float(self.cfg["armed_min"]), "since": ts,
                                              "note": note_of(d), "id": d["id"]}
                     log.info("DESK_CALL_REARMED %s", json.dumps({"id": d["id"], "mint": d["mint"],

@@ -105,3 +105,30 @@ def test_hard_gate_disarms_call():
     assert c.disarm(MINT, "hard:rug: one wallet holds 90.0% of supply") and not c.armed
     c.poll()
     assert len(d.q) == 1                                  # no retries after the hard gate
+
+
+def test_disarmed_or_withdrawn_calls_stay_dead_after_restart():
+    from desk.calls import call_ts
+    T = call_ts("20261208T1934Z-x")
+    d = Desk()
+    d.db.m["desk_calls_seen"] = "[]"
+    c = Calls(d, {})
+    c.clock = lambda: T + 60
+    c.fetch = lambda: line("20261208T1934Z-x")
+    c.poll()
+    assert c.disarm(MINT, "hard:rug")                         # T+5 hard gate
+    c2 = Calls(d, {})                                         # restart at T+10
+    c2.clock = lambda: T + 600
+    c2.fetch = lambda: line("20261208T1934Z-x")
+    c2.poll()
+    assert not c2.armed and len(d.q) == 1
+    # withdraw line kills an armed call
+    d3 = Desk()
+    d3.db.m["desk_calls_seen"] = "[]"
+    c3 = Calls(d3, {})
+    c3.clock = lambda: T + 60
+    c3.fetch = lambda: line("20261208T1934Z-y")
+    c3.poll()
+    c3.fetch = lambda: line("20261208T1934Z-y") + "\n" + line("20261208T1936Z-w", withdraw="20261208T1934Z-y")
+    c3.poll()
+    assert not c3.armed and len(d3.q) == 1
