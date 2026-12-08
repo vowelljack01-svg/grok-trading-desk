@@ -107,6 +107,46 @@ load();setInterval(load,10000);
 </script></body></html>"""
 
 
+SIMPLE = r"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Paper Desk</title><style>
+:root{--bg:#0f1115;--card:#181b22;--mut:#8a93a6;--txt:#e9edf5;--g:#22c55e;--r:#ef4444}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.4 -apple-system,system-ui,Segoe UI,Roboto,sans-serif}
+.w{max-width:720px;margin:0 auto;padding:14px}.card{background:var(--card);border-radius:14px;padding:14px;margin:10px 0}
+.row{display:flex;justify-content:space-between;gap:8px;align-items:center}.mut{color:var(--mut);font-size:13px}
+.g{color:var(--g)}.r{color:var(--r)}h3{margin:0 0 8px;font-size:15px;color:var(--mut);font-weight:600}
+.item{padding:8px 0;border-top:1px solid #262a33}.item:first-child{border-top:0}a{color:var(--txt);text-decoration:none;font-weight:600}
+.k{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;text-align:center}.k b{display:block;font-size:22px}svg{width:100%;height:150px}
+</style></head><body><div class="w">
+<div class="card"><div class="row"><b>Today <span id="day" class="mut"></span></b><span class="mut"><span id="st"></span> · <a href="/full" class="mut">full dashboard</a></span></div>
+<div id="trend" style="font-size:20px;margin:8px 0"></div>
+<div class="k"><div><b id="wr">–</b><span class="mut">win rate</span></div><div><b id="ran">–</b><span class="mut">ran +10% or more</span></div><div><b id="nt">–</b><span class="mut">trades</span></div></div></div>
+<div class="card"><h3>Trend today: net % per trade, last <span id="win"></span> trades (above the line = making money)</h3><svg id="roll" viewBox="0 0 300 150" preserveAspectRatio="none"></svg></div>
+<div class="card"><h3>Hour by hour today: net % per trade</h3><svg id="hrs" viewBox="0 0 300 150" preserveAspectRatio="none"></svg></div>
+<div class="card"><h3>Day over day: net % per trade</h3><svg id="days" viewBox="0 0 300 150" preserveAspectRatio="none"></svg></div>
+<div class="card"><h3>Open trades</h3><div id="open"></div></div>
+<div class="card"><h3>Recent trades</h3><div id="recent"></div></div>
+<div class="mut" style="text-align:center;padding:8px">Paper money. Net after costs. Refreshes every 10 s.</div>
+</div><script>
+const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const sg=x=>x>0?"g":x<0?"r":"",pc=x=>x==null?"–":(x>0?"+":"")+x.toFixed(1)+"%",usd=x=>(x<0?"-":"+")+"$"+Math.abs(x).toFixed(2);
+function bars(id,rows){const el=$(id);if(!rows.length){el.innerHTML='<text x="4" y="75" fill="#8a93a6" font-size="11">No trades yet</text>';return}
+const v=rows.map(r=>r.net_pct||0),mx=Math.max(1,...v.map(Math.abs)),n=rows.length,bw=300/n,z=75;let h=`<line x1="0" x2="300" y1="${z}" y2="${z}" stroke="#3a4050"/>`;
+rows.forEach((r,i)=>{const x=v[i],hgt=Math.abs(x)/mx*62,y=x>=0?z-hgt:z;h+=`<rect x="${i*bw+bw*.15}" y="${y}" width="${bw*.7}" height="${Math.max(hgt,1)}" fill="${x>=0?"#22c55e":"#ef4444"}" rx="2"/>`;
+if(n<=16)h+=`<text x="${i*bw+bw/2}" y="146" fill="#8a93a6" font-size="8" text-anchor="middle">${esc(r.label)}</text>`});
+h+=`<text x="2" y="10" fill="#8a93a6" font-size="9">+${mx.toFixed(0)}%</text><text x="2" y="138" fill="#8a93a6" font-size="9">-${mx.toFixed(0)}%</text>`;el.innerHTML=h}
+function line(id,pts){const el=$(id);const v=pts.map(p=>p.net_pct).filter(x=>x!=null);if(v.length<2){el.innerHTML='<text x="4" y="75" fill="#8a93a6" font-size="11">Not enough trades yet</text>';return}
+const mx=Math.max(1,...v.map(Math.abs)),y=x=>(75-x/mx*65).toFixed(1),p=v.map((x,i)=>`${(i/(v.length-1)*300).toFixed(1)},${y(x)}`).join(" ");
+const last=v[v.length-1];el.innerHTML=`<line x1="0" x2="300" y1="75" y2="75" stroke="#8a93a6" stroke-dasharray="4 3"/><text x="296" y="72" fill="#8a93a6" font-size="9" text-anchor="end">zero</text><polyline fill="none" stroke="${last>=0?"#22c55e":"#ef4444"}" stroke-width="2.5" points="${p}"/><text x="2" y="10" fill="#8a93a6" font-size="9">+${mx.toFixed(0)}%</text><text x="2" y="146" fill="#8a93a6" font-size="9">-${mx.toFixed(0)}%</text>`}
+async function load(){try{const[s,d]=await Promise.all([fetch("/api/simple",{cache:"no-store"}).then(r=>r.json()),fetch("/api/summary",{cache:"no-store"}).then(r=>r.json())]);
+const T=s.today||{};$("day").textContent=T.label||"";$("st").textContent=d.status;$("wr").textContent=T.win_rate==null?"–":T.win_rate+"%";$("ran").textContent=T.ran_10??"–";$("nt").textContent=T.trades??0;$("win").textContent=s.window;
+const tr=s.trend;$("trend").innerHTML=tr?(tr.verdict==="up"?`📈 Improving: last ${s.window} trades <b class="${sg(tr.last)}">${pc(tr.last)}</b> per trade vs ${pc(tr.prev)} before`:tr.verdict==="down"?`📉 Slipping: last ${s.window} trades <b class="${sg(tr.last)}">${pc(tr.last)}</b> per trade vs ${pc(tr.prev)} before`:`➡️ Steady: last ${s.window} trades <b class="${sg(tr.last)}">${pc(tr.last)}</b> per trade vs ${pc(tr.prev)} before`):`<span class="mut">Trend shows after ${s.window*2} trades today</span>`;
+line("roll",s.rolling||[]);bars("hrs",s.hours||[]);bars("days",s.days||[]);
+$("open").innerHTML=d.open.length?d.open.map(o=>`<div class="item"><div class="row"><a href="${esc(o.url)}" target="_blank">${esc(o.symbol)}</a><span class="${sg(o.pnl_pct)}">${pc(o.pnl_pct)}</span></div><div class="mut">${o.minutes_open}m open${o.trail_armed?" · riding the trail":""}</div></div>`).join(""):'<div class="mut">None right now</div>';
+$("recent").innerHTML=d.recent.length?d.recent.map(t=>`<div class="item"><div class="row"><a href="${esc(t.url)}" target="_blank">${esc(t.symbol)}</a><span class="${sg(t.pnl_pct)}">${pc(t.pnl_pct)}</span></div><div class="mut">${esc(String(t.reason||"").split(" (")[0].split(" - ")[0])} · ${esc(t.closed_local)}</div></div>`).join(""):'<div class="mut">No closed trades yet</div>';
+}catch(e){$("st").textContent="OFFLINE"}}load();setInterval(load,10000);
+</script></body></html>"""
+
+
 def make_handler(desk):
     class H(BaseHTTPRequestHandler):
         def _send(self, code, body, ctype="application/json"):
@@ -122,7 +162,12 @@ def make_handler(desk):
             path = self.path.split("?")[0]
             try:
                 if path == "/":
+                    return self._send(200, SIMPLE, "text/html; charset=utf-8")
+                if path == "/full":
                     return self._send(200, PAGE, "text/html; charset=utf-8")
+                if path == "/api/simple":
+                    from . import simple
+                    return self._send(200, json.dumps(simple.build(desk), default=str))
                 if path == "/api/summary":
                     return self._send(200, json.dumps(desk.summary(), default=str))
                 if path == "/health":
