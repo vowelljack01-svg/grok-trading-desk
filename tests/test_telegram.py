@@ -64,7 +64,7 @@ def test_buy_and_sell_detected_once(desk):
     f._check_trades()
     msgs = drain(f)
     assert len(msgs) == 1 and "BUY" in msgs[0] and "SYM" + "a" in msgs[0] and "dexscreener.com/solana/Pa" in msgs[0]
-    assert "graduated" in msgs[0] and "Stop" in msgs[0] and "trail arms at" in msgs[0] and "1h +20%" in msgs[0]
+    assert "$" in msgs[0]   # simple feed (Dec 8): one line per buy
     f._check_trades()
     assert drain(f) == []  # no duplicates
     t = desk.db.trades("id='a'")[0]
@@ -73,7 +73,7 @@ def test_buy_and_sell_detected_once(desk):
     desk.db.upsert_trade(t)
     f._check_trades()
     msgs = drain(f)
-    assert len(msgs) == 1 and "SELL" in msgs[0] and "stop loss" in msgs[0] and "-$1.30" in msgs[0] and "held 7m" in msgs[0]
+    assert len(msgs) == 1 and "SELL" in msgs[0] and "-$1.30" in msgs[0] and "-12.7%" in msgs[0] and "since reset" in msgs[0]
 
 
 def test_open_and_close_between_polls_sends_both(desk):
@@ -82,7 +82,7 @@ def test_open_and_close_between_polls_sends_both(desk):
     trade(desk, "b", "closed", closed_at=clock.iso(), exit_reason="time stop (45m, trail never armed)", pnl_usd=0.5, pnl_pct=5)
     f._check_trades()
     msgs = drain(f)
-    assert len(msgs) == 2 and "BUY" in msgs[0] and "SELL" in msgs[1] and "time stop" in msgs[1]
+    assert len(msgs) == 2 and "BUY" in msgs[0] and "SELL" in msgs[1] and "+5.0%" in msgs[1]
 
 
 def test_pause_blocks_new_entries_only(desk):
@@ -111,7 +111,8 @@ def test_commands_only_from_owner(desk):
 def test_digest_and_startup_render(desk):
     f = mk(desk)
     d = f.digest_text()
-    assert "Balance" in d and "Scanned" in d and "Health" in d
+    assert "Since reset" in d and "Scanned" not in d   # simple card (Dec 8)
+    assert "Since reset" in f.cmd_status() and "Health" in f.cmd_status()
     assert "PAPER" in f.startup_text()
 
 

@@ -264,5 +264,9 @@
     "top_min_bsp5": 0.5,
     "legacy_top_min_p": 0.35,
     "any_coin": true
+  },
+  "telegram": {
+    "digest_seconds": 3600,
+    "_note": "Dec 8 (Jack: too busy): one simple card every hour (no spam) (money since reset, trend, hour-by-hour bars, open trades) plus a one-line BUY/SELL per trade."
   }
 }
