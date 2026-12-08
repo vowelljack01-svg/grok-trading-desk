@@ -188,3 +188,13 @@ def test_rt_anchor_corrects_biased_sol_usd(desk):
     sm.led.mints[MINT] = {"px": 0.0092 / 100.0, "last": time.time(), "flow": collections.deque()}   # true -13.2%
     desk.r5.tick()
     assert t["id"] in desk.r5.trig["rt_exits"]               # raw (-2.5%) would have missed it
+
+
+def test_rt_triggers_survive_restart(desk):
+    t = open_trade(desk, 0.01)
+    desk.smart = FakeSmart()
+    desk.smart.set(MINT, 0.0086)
+    desk.r5.tick()
+    from desk.r5 import R5
+    again = R5(desk, desk.cfg)
+    assert t["id"] in again.trig["rt_exits"]

@@ -165,7 +165,10 @@ class R5:
         self.flags = {k: False for k in FLAGS}
         self.flags.update({k: bool(v) for k, v in (self.db.get_meta("r5_flags") or {}).items() if k in FLAGS})
         self.state = self.db.get_meta("r5_state") or {"evaluations": []}
-        self.trig = {"rt_exits": {}, "rt_flow": {}}   # rule -> trade_id -> first trigger
+        self.trig = {"rt_exits": {}, "rt_flow": {}}   # rule -> trade_id -> first trigger (persisted: deploys are frequent)
+        for k, v in (self.db.get_meta("r5_trig") or {}).items():
+            if k in self.trig and isinstance(v, dict):
+                self.trig[k].update(v)
         self.cov = collections.Counter()
         self.anchor, self.devs = {}, collections.deque(maxlen=500)
         self.model, self.model_n, self.model_thr = None, 0, None
@@ -333,7 +336,7 @@ class R5:
             px = raw * sorted(anc)[len(anc) // 2]
         if ref and raw:
             r = ref / raw
-            if 1 - self.cfg["rt_max_dev"] <= r <= 1 + self.cfg["rt_max_dev"]:
+            if 0.5 <= r <= 2.0:   # a SOL/USD offset is learned; a wrong pool mapping (far off) is not; median rejects outliers
                 anc.append(r)
         if ref and not (1 - self.cfg["rt_max_dev"] <= px / ref <= 1 + self.cfg["rt_max_dev"]):
             return None, "mismatch"
@@ -367,11 +370,14 @@ class R5:
                 if t["id"] not in self.trig[rule]:
                     self.trig[rule][t["id"]] = {"reason": reason, "at_min": round(mins, 2), "px": px,
                                                 "rt_pct": self._pct_at(t, px), "symbol": t.get("symbol"), "stage": t.get("stage")}
+                    self._save_trig()
         for tid in [k for k in self.anchor if k not in open_ids]:
             self.anchor.pop(tid, None)
+        done = False
         for rule, d in self.trig.items():
             for tid in [k for k in d if k not in open_ids]:
                 tr = d.pop(tid)
+                done = True
                 try:
                     row = self.db.one("SELECT pnl_pct, exit_reason, status FROM trades WHERE id=?", (tid,))
                     row = dict(row) if row else None
@@ -382,6 +388,14 @@ class R5:
                 self.db.insert("r5_rt", {"ts": clock.iso(), "trade_id": tid, "symbol": tr["symbol"], "stage": tr["stage"],
                                          "rule": rule, "reason": tr["reason"], "at_min": tr["at_min"], "rt_pct": tr["rt_pct"],
                                          "actual_pct": row["pnl_pct"], "actual_reason": (row.get("exit_reason") or "")[:80]})
+        if done:
+            self._save_trig()
+
+    def _save_trig(self):
+        try:
+            self.db.set_meta("r5_trig", self.trig)
+        except Exception as e:
+            log.warning("r5 trigger save failed: %s", e)
 
     # ---------------------------------------------------------------- evidence + round-start switch-on
     def rt_evidence(self, rule):
