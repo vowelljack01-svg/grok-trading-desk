@@ -51,3 +51,9 @@ def test_mark_cycle_holds_runner_dip_then_floor_sells(desk):
     desk.md.toks[MINT] = tok(t["fill_price"] * 0.72)           # -28%: floor
     c = desk.mark_cycle()[0]
     assert c["exit_reason"].startswith("hold broke") and "floor" in c["exit_reason"] and c["hold_reason"]["first_hit_pct"] < -12
+
+
+def test_small_coin_heavy_dip_volume_never_held():
+    t = dict(T)
+    hold, note = holdreason.decide(t, {**GOOD, "mcap": 120000.0, "vol_5m": 6000.0}, 0.87, None, {}, now=time.time())
+    assert not hold and "dump" in note

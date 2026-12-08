@@ -22,7 +22,11 @@ import time
 log = logging.getLogger("desk.hold")
 
 DEFAULTS = {"enabled": True, "mode": "live", "min_score": 4, "floor_pct": 25.0, "vol_keep": 0.6, "liq_keep": 0.9,
-            "flow_window_s": 30, "flow_max_sell_ratio": 1.5, "runner_chg_1h": 80.0}
+            "flow_window_s": 30, "flow_max_sell_ratio": 1.5, "runner_chg_1h": 80.0,
+            "dump_vm": 0.03, "dump_max_mcap": 200000.0}
+# v1.1 (Dec 8 noon, Claude's own-pool study, 2,119 dips of -12..-20% after a +25% run, 249 coins, both halves):
+# a small coin (< $200k) dipping on heavy volume (5m volume >= 3% of mcap) went another -25% first 50-64% of the time,
+# median low -70% (rugs). Never hold that dip. Bigger coins with a quiet dip recovered to the high 55-62%.
 
 
 def cfg_of(cfg):
@@ -58,7 +62,9 @@ def decide(t, tok, mid, flow, cfg, now=None):
     score = sum(1 for v in ev.values() if v)
     pct = (mid / base - 1) * 100
     floor_hit = pct <= -c["floor_pct"]
-    hold = score >= c["min_score"] and not floor_hit
+    mc, v5 = tok.get("mcap"), tok.get("vol_5m")
+    dump = bool(mc and v5 is not None and mc < c["dump_max_mcap"] and v5 / mc >= c["dump_vm"])
+    hold = score >= c["min_score"] and not floor_hit and not dump
     h = t.get("hold_reason") or {}
     if not isinstance(h, dict):
         h = {}
@@ -72,6 +78,8 @@ def decide(t, tok, mid, flow, cfg, now=None):
     note = f"score {score}/5 (have {','.join(have) or '-'}; missing {','.join(miss) or '-'})"
     if floor_hit:
         note += f", floor -{c['floor_pct']:.0f}% hit"
+    if dump:
+        note += f", dump on a small coin (5m vol {v5 / mc:.0%} of mcap)"
     if c["mode"] != "live":
         h["shadow"] = True
         t["hold_reason"] = h
