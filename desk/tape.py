@@ -27,6 +27,10 @@ DEFAULTS = {"enabled": True, "mode": "enforce", "fresh_s": 20, "max_below_pct": 
             # per-stage minimum buying in the flow window (Grok, Dec 8 9:19 AM CT: curve coins with < 3 SOL bought in 30 s
             # n28 0 wins, < 6 buyers n23 0 wins, >= 30 SOL n7 57% wins). Busy curve coins still trade; thin ones wait a scan.
             "stage_min": {"bonding_curve": {"buy_sol": 10.0, "buyers": 6}},
+            # per-playbook minimum SOL bought in the flow window (Grok + Claude, Dec 8 10:05 AM CT: graduated_trend with
+            # < 5 SOL bought in 30 s n14 -$10.40 0 wins; all playbooks < 5 SOL n35, 0 winners)
+            "playbook_min": {},          # config.json: {"graduated_trend": {"buy_sol": 5.0}}
+            "shadow_min_buy_sol": 5.0,   # recorded on every buy (would_thin_all) to grade a global floor on Dec 9
             # rules that block in enforce mode; the rest are recorded only (would_block) so they can be judged in $
             "enforce_rules": ["no_live", "mismatch", "stale", "falling", "sellers", "buyers", "thin"]}
 
@@ -102,9 +106,15 @@ def check(desk, tok, cfg=None, now=None):
             why = f"only {len(buyers)} buyer(s) in {c['flow_s']}s"
         else:
             sm = (c.get("stage_min") or {}).get(tok.get("stage")) or {}
+            pm = (c.get("playbook_min") or {}).get(tok.get("playbook")) or {}
             if b < float(sm.get("buy_sol") or 0) or len(buyers) < int(sm.get("buyers") or 0):
                 rule = "thin"
                 why = f"thin {tok.get('stage')}: {b:.1f} SOL bought by {len(buyers)} buyers in {c['flow_s']}s"
+            elif b < float(pm.get("buy_sol") or 0):
+                rule = "thin"
+                why = f"thin {tok.get('playbook')}: {b:.1f} SOL bought in {c['flow_s']}s (needs {float(pm['buy_sol']):g})"
+        if "buy_sol" in info and c.get("shadow_min_buy_sol"):
+            info["would_thin_all"] = info["buy_sol"] < float(c["shadow_min_buy_sol"])
     info["would_block"] = why
     info["rule"] = rule
     block = bool(why) and c["mode"] == "enforce" and rule in (c.get("enforce_rules") or ())

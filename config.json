@@ -255,6 +255,8 @@
     "enforce_rules": ["no_live", "mismatch", "stale", "falling", "chasing", "sellers", "buyers", "thin"],
     "max_above_pct": 8.0,
     "stage_min": {"bonding_curve": {"buy_sol": 10.0, "buyers": 6}},
+    "playbook_min": {"graduated_trend": {"buy_sol": 5.0}},
+    "_note_dec8_gt_tape": "Dec 8 10:05 AM CT (hourly review with Grok): graduated_trend entries with < 5 SOL bought in 30 s: n14, -$10.40, 0 wins, 0 A+ (Flokimas 4 buys all -13 to -16%). All playbooks < 5 SOL: n35, 0 winners. graduated_trend now needs 5+ SOL of buying (rule 'thin', re-checked next scan, not banned); every other buy records would_thin_all to grade a global floor on Dec 9.",
     "_note_dec8_curve": "Dec 8 9:25 AM CT (Grok's 593-trade review): curve coins since 7:58 AM CT 59 trades, 8.5% won, -21.7%, -$64 of -$79. Entry tape: < 3 SOL bought in 30 s n28 0 wins; < 6 buyers n23 0 wins; >= 30 SOL n7 57% won (median +7.9%). Curve buys need 10+ SOL bought by 6+ buyers in 30 s (rule 'thin'); the coin is re-checked next scan, not banned. Chasing cap 15 -> 8%: live 8%+ over the quote n18 -21.4% vs 3-8% n17 -14.1%.",
     "_note_dec8_chasing": "Dec 8 9:00 AM CT (Grok + Claude): when live is 15-50% over the quote, the quote is stale. Filling at the quote is a fake head start; filling at live with stops on the quote puts the real stop at -35% and makes +15% partials real losses. So the buy waits one scan (~40 s) for the quote to catch up, then fills with every level consistent. The coin is not skipped.",
     "fill_at_worse": false,

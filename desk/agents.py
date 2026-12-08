@@ -488,7 +488,8 @@ class Executor(_Agent):
         if self.book.exposure() + t.size_usd > eq * r["max_total_exposure_pct"] / 100 * 1.0001:
             return self.log(c.mint, c.symbol, "NOT_FILLED", ["would breach max exposure"], ref=t.trade_id)
         from . import tape   # last look at the live on-chain tape (desk/tape.py)
-        tape_ok, tape_why, tape_info = tape.check(self.desk, tok, self.cfg)
+        pb_now = ((getattr(t, "tuner", None) or {}).get("brain") or {}).get("playbook")
+        tape_ok, tape_why, tape_info = tape.check(self.desk, {**tok, "playbook": pb_now} if pb_now else tok, self.cfg)
         if not tape_ok:
             return self.log(c.mint, c.symbol, "NOT_FILLED", [f"tape: {tape_why}"], {"tape": tape_info}, ref=t.trade_id)
         px = tape.fill_ref(tok, tape_info, self.cfg)
