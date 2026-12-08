@@ -157,3 +157,18 @@ def test_graduated_trend_needs_buying_and_shadow_floor():
     assert not ok and info["rule"] == "thin"
     ok, _, info = tape.check(d, {**tok(price=0.01), "playbook": "post_migration"}, now=now)
     assert ok and info["would_thin_all"] is True
+
+
+def test_fragile_pop_waits_deep_pool_or_crowd_buys():
+    """Jeje (Dec 8 2:30 PM CT): 3 wallets ~2.4 SOL each on a $10.4k pool; one sell put us through the -12% stop in 40 s."""
+    crew = [(5, True, 2.46, "a"), (10, True, 2.43, "b"), (20, True, 2.36, "c"), (25, True, 0.3, "d"), (28, False, 0.2, "e")]
+    sm = FakeSmart(sol_usd=135.0)
+    now = time.time()
+    sm.put(MINT, 0.01 / 135.0, crew, 1.0, now)
+    d = D(sm)
+    ok, why, info = tape.check(d, tok(price=0.01, liq=10400.0), now=now)
+    assert not ok and info["rule"] == "fragile" and info["top_pool_pct"] > 9
+    ok, why, info = tape.check(d, tok(price=0.01, liq=70000.0), now=now)   # same buyers, deep pool: fine
+    assert ok and info["top_pool_pct"] < 2
+    ok, why, info = tape.check(d, tok(price=0.01, liq=10400.0, stage="bonding_curve"), now=now)
+    assert info["rule"] != "fragile"   # curve coins have their own 'thin' floor

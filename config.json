@@ -252,7 +252,7 @@
     "_note": "Dec 8 (Claude): last look at the live on-chain tape before a buy (desk/tape.py). Starts in shadow to measure coverage and price agreement, then enforce.",
     "enabled": true,
     "mode": "enforce",
-    "enforce_rules": ["no_live", "mismatch", "stale", "falling", "chasing", "sellers", "buyers", "thin"],
+    "enforce_rules": ["no_live", "mismatch", "stale", "falling", "chasing", "sellers", "buyers", "thin", "fragile"],
     "max_above_pct": 8.0,
     "stage_min": {"bonding_curve": {"buy_sol": 10.0, "buyers": 6}},
     "playbook_min": {"graduated_trend": {"buy_sol": 5.0}},
