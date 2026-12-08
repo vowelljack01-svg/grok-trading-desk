@@ -797,6 +797,14 @@ class TelegramFeed:
             fn = {"/buy": self.cmd_buy, "/sell": self.cmd_sell, "/sellall": lambda _a: self.cmd_sellall()}[cmd]
             self.send(fn(arg), priority=True)
             return
+        if cmd in ("/live", "/engine", "/ebuy", "/esell"):   # execution engine (trader/): Jack's Live ON/OFF switch + backup commands
+            try:
+                from trader import tg as trader_tg
+                reply = trader_tg.handle(cmd, arg, self.desk.db)
+            except Exception as e:
+                reply = f"Engine error: {esc(str(e)[:150])}"
+            self.send(reply or "Engine: unknown command", priority=True)
+            return
         handler = {"/status": self.cmd_status, "/positions": self.cmd_positions, "/trades": self.cmd_trades,
                    "/pause": self.cmd_pause, "/resume": self.cmd_resume, "/help": self.cmd_help,
                    "/progress": self.cmd_progress,
@@ -812,6 +820,7 @@ class TelegramFeed:
                 "/sellall – sell every open position\n/status – this round's balance and P&amp;L, health\n/positions – open positions with live P&amp;L\n"
                 "/trades – last 10 closed trades\n/progress – scorecard: is it getting better?\n/pause – stop NEW entries (exits keep running)\n/resume – allow new entries\n"
                 "/tuner – auto-tuner adjustments and segment results\n/rounds – trading rounds (100 closed trades each)\n"
+                "/live – Live ON/OFF switch (locked to paper for now)\n/engine – multi-chain engine wallet and positions\n"
                 "/help – this list")
 
     def cmd_status(self):

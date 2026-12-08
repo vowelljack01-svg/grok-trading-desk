@@ -700,6 +700,11 @@ def main():
     desk.start_when_leader()
     from .telegram import start_telegram  # Telegram live feed (no-op unless TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID are set)
     tg = start_telegram(desk)
+    try:   # multi-chain execution engine (trader/): paper only, own daemon thread, leader only, never raises here
+        from trader.service import start_trader
+        start_trader(desk, tg)
+    except Exception as e:
+        log.warning("trader engine not started: %s", e)
     if tg is not None:  # auto-tuner / round summaries go to Telegram (queued, never blocks trading)
         import html as _html
         desk.tuner_notify = lambda text: tg.send(_html.escape(text, quote=False))  # Telegram parse_mode=HTML
