@@ -30,7 +30,8 @@
   },
   "strategy": {
     "trade_stages": [
-      "graduated"
+      "graduated",
+      "bonding_curve"
     ],
     "long_only": true,
     "leverage": 1,
@@ -51,7 +52,7 @@
     "max_candidates_per_cycle": 10,
     "cooldown_minutes": 2,
     "cooldown_basis": "closed_trades",
-    "max_new_entries_per_cycle": 2
+    "max_new_entries_per_cycle": 4
   },
   "filters": {
     "graduated": {
@@ -115,11 +116,17 @@
     "stage_size_mult": {
       "bonding_curve": 0.5
     },
-    "max_pct_of_mcap": 3.0
+    "max_pct_of_mcap": 3.0,
+    "round_guard": {
+      "enabled": false,
+      "_note": "Dec 8 (Jack): paper trades as much as possible to learn; the guard's defensive mode only allowed P(runner) >= 0.45 setups. Back on for real money."
+    }
   },
   "profile": "learning",
   "rounds": {
     "enabled": true,
+    "mode": "daily",
+    "_note": "Dec 8 (Jack): one round = one trading day (midnight-midnight CT); trades_per_round only applies in mode trades",
     "trades_per_round": 100
   },
   "tuner": {
@@ -128,7 +135,8 @@
     "step": 0.25,
     "min_mult": 0.25,
     "max_mult": 1.5,
-    "explore_pct": 0.15,
+    "explore_pct": 1.0,
+    "_note_explore": "Dec 8: a segment the tuner cuts to its floor still trades at the floor size (never switched off)",
     "neg_mean_pct": -8.0,
     "pos_mean_pct": 3.0,
     "t_threshold": 1.0,
@@ -185,16 +193,19 @@
     "candle_wait_s": 4.0,
     "candle_calls_per_scan": 4,
     "ext_candle_pct": 15.0,
-    "picky": true,
+    "picky": false,
+    "trade_all": true,
+    "_note_trade_all": "Dec 8 (Jack): trade as much as possible, good or bad, to learn; learning happens once at day end",
     "disabled_playbooks": [
       "fresh_launch",
       "curve_momentum"
     ],
-    "_note_dec8": "Dec 8 (Claude): bonding-curve trading off (225 trades, -$184.07, -20.8% net, red every round); flat 5% size, conviction sizing off (R6: $50+ trades -21.4% net, 0 wins of 10).",
+    "_note_dec8": "Dec 8 (Claude): flat 5% size, conviction sizing off (R6: $50+ trades -21.4% net, 0 wins of 10). Curve coins back on at 0.5x size (Jack: trade as much as possible to learn).",
     "_note3": "wins pass (Dec 7): curve_momentum direct entries off (30 trades, 13% win rate, -13%/trade; R3+R4 21 trades 10% WR, -17%); post_migration/curve_momentum scalps sell all at +10%"
   },
   "learner": {
     "enabled": true,
+    "schedule": "day_end",
     "every_n": 30,
     "revert_gap_pct": 3.0,
     "exit_min_n": 30,

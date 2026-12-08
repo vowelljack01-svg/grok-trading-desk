@@ -288,7 +288,15 @@ class Brain:
             rows = None
         return candle_features(rows, tok.get("price_usd"), time.time()) if rows else None
 
+    def trade_all(self):
+        """brain.trade_all (Jack, Dec 8: "trade as much as possible, good or bad, to learn as much as possible"): no
+        picky bar and no switched-off playbooks, whatever the saved learner state says. Entries still wait for a
+        better price (pullback / confirmation); they are not thrown away."""
+        return bool(self.cfg.get("trade_all"))
+
     def picky(self):
+        if self.trade_all():
+            return False
         m = (self.state.get("mode") or {}).get("picky", self.cfg.get("picky", False))
         return bool(m)
 
@@ -341,7 +349,7 @@ class Brain:
             if qf is None:   # not enough history yet: absolute bands
                 qf, qs = -5.0, -18.0
             rule = None
-            disabled = pb in (self.state.get("disabled_playbooks") or []) and not confirmed
+            disabled = pb in (self.state.get("disabled_playbooks") or []) and not confirmed and not self.trade_all()
             if disabled:   # picky mode (round 3): a playbook the data shows keeps losing -> wait for a pullback + bounce
                 action, mult, rule = "wait_pullback", 0.0, "playbook_off"
             elif self.picky() and not confirmed:

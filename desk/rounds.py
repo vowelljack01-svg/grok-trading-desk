@@ -36,6 +36,10 @@ class Rounds:
         rc = cfg.get("rounds") or {}
         self.enabled = rc.get("enabled", True)
         self.round_size = int(rc.get("trades_per_round", rc.get("round_size", 100)))
+        # "daily" (Jack, Dec 8 7:51 AM CT): one round = one trading day (midnight-midnight America/Chicago), trade as much
+        # as the setups allow, learn once at the end of the day, compare day after day. "trades": every round_size trades.
+        self.mode = rc.get("mode", "trades")
+        self.cfg = cfg
         self.target_balance = float(cfg.get("starting_balance_usd", 100))
         st = self.db.get_meta("rounds_state")
         if not st:
@@ -99,10 +103,17 @@ class Rounds:
                 return self.switch_capital(request=req)
             if abs(self.target_balance - self.start_balance) > 0.01:
                 return self.switch_capital()
+            if self.mode == "daily":
+                return self.end_round() if self.day_over() else None
             rows = self._closed_in_round(self.current())
             if len(rows) >= self.round_size:
                 return self.end_round(rows)
         return None
+
+    def day_over(self):
+        """Daily mode: the current round started on an earlier trading day than today."""
+        started = self.state.get("started_at")
+        return bool(started) and clock.local_day(self.cfg, clock.parse(started)) != clock.local_day(self.cfg)
 
     def on_close(self, trade):
         """Tag a just-closed trade with the current round, then end the round if it is full."""
@@ -112,6 +123,8 @@ class Rounds:
             if trade.get("round") != self.current():
                 trade["round"] = self.current()
                 self.db.execute('UPDATE trades SET "round"=? WHERE id=?', (self.current(), trade["id"]))
+            if self.mode == "daily":
+                return self.end_round() if self.day_over() else None
             rows = self._closed_in_round(self.current())
             if len(rows) >= self.round_size:
                 return self.end_round(rows)
@@ -135,6 +148,12 @@ class Rounds:
             rows = rows if rows is not None else self._closed_in_round(rnd)
             stats = self.round_stats(rows)
             eq_before = self.book.equity()
+            learner = getattr(self.desk, "learner", None)
+            if learner is not None and self.mode == "daily":   # the one learning pass of the day
+                try:
+                    learner.maybe_run(force=True, day_end=True)
+                except Exception as e:
+                    log.exception("end-of-day learner failed: %s", e)
             tuner = getattr(self.desk, "tuner", None)
             changes = []
             if tuner is not None:
@@ -294,7 +313,8 @@ class Rounds:
         return {"round": cur, "label": f"Round {cur}", "start_balance": self.start_balance,
                 "started_at": self.state.get("started_at"), "balance": round(eq, 2),
                 "pnl_usd": pnl, "pnl_pct": round(pnl / self.start_balance * 100, 2) if self.start_balance else None,
-                "closed": n, "size": self.round_size, "progress": f"{n}/{self.round_size}", "guard": self._guard(),
+                "closed": n, "size": self.round_size,
+                "progress": f"{n} trades today" if self.mode == "daily" else f"{n}/{self.round_size}", "guard": self._guard(),
                 "all_time_pnl_usd": self.all_time_pnl(eq)}
 
     def all_time_pnl(self, eq=None):
@@ -319,7 +339,7 @@ class Rounds:
         cur = self.current()
         rows = self._closed_in_round(cur)
         eq = self.book.equity()
-        return {"enabled": self.enabled, "current_round": cur, "round_size": self.round_size,
+        return {"enabled": self.enabled, "current_round": cur, "round_size": self.round_size, "mode": self.mode,
                 "start_balance": self.start_balance,
                 "round_started_at": self.state.get("started_at"),
                 "closed_in_round": len(rows), "remaining_in_round": max(0, self.round_size - len(rows)),

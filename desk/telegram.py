@@ -368,7 +368,8 @@ class TelegramFeed:
         if r.get("enabled") and r.get("current_round") is not None:
             return s, (f"🎯 Round {r['current_round']}: <b>{usd(r.get('round_equity_now', s['balance']))}</b> "
                        f"({money(r.get('round_pnl_usd', 0), True)}, {pct(r.get('round_pnl_pct', 0))}) on ${float(r.get('start_balance') or 100):.0f} · "
-                       f"{r.get('closed_in_round', 0)}/{r.get('round_size', 100)} trades"
+                       + (f"{r.get('closed_in_round', 0)} trades today" if r.get("mode") == "daily" else
+                          f"{r.get('closed_in_round', 0)}/{r.get('round_size', 100)} trades")
                        + (f"\n📉 All rounds so far: <b>{money(r['all_time_pnl_usd'], True)}</b> net"
                           if r.get("all_time_pnl_usd") is not None else "")
                        + (f"\n🛡️ {((s.get('headline') or {}).get('guard') or {}).get('text')}"
