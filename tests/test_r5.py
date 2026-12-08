@@ -387,3 +387,19 @@ def test_rt_one_tick_spike_does_not_raise_stop(desk):
         sm.set(MINT, px)
         desk.r5.tick()
     assert t["id"] in desk.book.open and (t.get("high_water") or 0) < 0.0105
+
+
+def test_rt_same_bad_print_read_twice_does_not_confirm(desk):
+    """Grok on #79: one swap's price is re-read every 1 s tick; it must not confirm itself."""
+    t = open_trade(desk, 0.01)
+    sm = desk.smart = FakeSmart()
+    t["profit_locks"] = [[50.0, 20.0]]
+    for px in (0.0100,) * 8:
+        sm.set(MINT, px)
+        desk.r5.tick()
+    sm.set(MINT, 0.0168)                     # one bad print, no new swap after it
+    for _ in range(3):
+        desk.r5.tick()
+    sm.set(MINT, 0.0100)
+    desk.r5.tick()
+    assert t["id"] in desk.book.open and (t.get("high_water") or 0) < 0.0105
