@@ -16,10 +16,10 @@ min_auc and the top decile's actual runner rate is >= 2x the average; otherwise 
 
 PLAN BY TIER (cutoffs = quantiles of the model's own training predictions; tuned on the older half of the history):
   top    (>= 80th pct): HOLD - sell a third at +15% (covers costs), let the rest run to +75%; -15% stop; 120 min; the
-                         5-minute no-follow-through / volume-fade / sell-spike scalper exits are off. Size $10 x top_size_mult
-                         (1.0 until >= 20 live top-tier trades average > +2%, then +0.25 per learner run up to 2.0 = $20),
-                         capped at 18% of equity; the rolling-edge brake does not shrink it.
-  middle (70-80th pct): the current scalp plan (+10% sell-all where the playbook has it) at a flat $5 (the minimum).
+                         5-minute no-follow-through / volume-fade / sell-spike scalper exits are off. Size 15% of equity x
+                         top_size_mult (1.0 until >= 20 live top-tier trades average > +2%, then +0.25 per learner run up to
+                         1.34 = 20%), x market heat x rolling-edge brake, capped at 20% of equity, 3% of mcap and liquidity.
+  middle (70-80th pct): the current scalp plan (+10% sell-all where the playbook has it) at 1% of equity ($5 minimum).
   bottom (< 70th pct):  skip.
 Replay (held-out last 40% of scans, brain candidates, one entry per coin per 45 min, targets filled AT the target, gapped
 stops at the observed price, 5% round-trip costs): current scalp n=165, -9.17%/trade (-$0.46 at $5) -> conviction plan
@@ -36,10 +36,11 @@ log = logging.getLogger("desk.convrun")
 
 DEFAULTS = {"enabled": True, "live": True, "run_pct": 30.0, "stop_pct": 12.0, "horizon_min": 60, "gap_min": 3,
             "window_h": 24, "max_rows": 10000, "min_rows": 1500, "l2": 10.0, "skip_q": 0.70, "top_q": 0.80,
-            "min_auc": 0.65, "refit_age_h": 2.0, "top_size_mult_max": 2.0,
-            # tier sizing (owner, Dec 7): scalp/middle tier a flat $5 (the minimum), top tier $10 x top_size_mult (1.0 -> 2.0 as
-            # live top-tier trades prove out = $10 -> $20), never above top_max_pct_equity of equity or any hard RISK cap
-            "scalp_usd": 5.0, "top_usd": 10.0, "top_max_pct_equity": 18.0,
+            "min_auc": 0.65, "refit_age_h": 2.0, "top_size_mult_max": 1.34,
+            # tier sizing (owner, Dec 7, $500 wallet): middle tier 1% of equity (= the $5 minimum), top tier 15% of equity
+            # x top_size_mult (1.0 -> 1.34 as live top-tier trades prove out = 15% -> 20%, $75 -> $100), both x market heat
+            # x rolling-edge brake (floor 0.8x), never above top_max_pct_equity or any hard RISK cap (3% of mcap, liquidity...)
+            "scalp_pct_equity": 1.0, "top_pct_equity": 15.0, "top_max_pct_equity": 20.0,
             "plan": {"stop_pct": 15.0, "partial_tp_pct": 15.0, "partial_frac": 0.33, "runner_tp_pct": 75.0,
                      "time_stop_minutes": 120, "activation_pct": 500.0, "trail_pct": 25.0}}
 
@@ -400,8 +401,8 @@ class ConvRun:
 
     def tier_size(self, d, equity, caps, regime_mult=1.0, edge_mult=1.0, min_usd=5.0):
         """(size, note, binding) from the conviction tier, (None, reason, None) to skip, or None when no live tier applies.
-        Scalp tier: scalp_usd x regime x edge, floored at the minimum. Top tier: top_usd x top_size_mult x regime (the rolling-edge
-        brake does not shrink top-tier holds), capped at top_max_pct_equity of equity. Hard caps (market cap, liquidity, cash,
+        Middle tier: scalp_pct_equity of equity x regime x edge, floored at the minimum. Top tier: top_pct_equity x top_size_mult
+        x regime x edge, capped at top_max_pct_equity of equity. Hard caps (market cap, liquidity, cash,
         exposure) always apply; if they force a trade below the minimum it is skipped."""
         tier = (d or {}).get("conv_tier")
         if not self.live or tier not in ("top", "mid"):
@@ -410,11 +411,11 @@ class ConvRun:
         if tier == "top":
             cap_eq = equity * self.cfg["top_max_pct_equity"] / 100
             hard["top_equity_cap"] = cap_eq
-            target = self.cfg["top_usd"] * self.size_mult(d) * float(regime_mult or 1.0)
+            target = equity * self.cfg["top_pct_equity"] / 100 * self.size_mult(d) * float(regime_mult or 1.0) * float(edge_mult or 1.0)
         else:
             if "per_coin_cap" in (caps or {}):
                 hard["per_coin_cap"] = caps["per_coin_cap"]
-            target = self.cfg["scalp_usd"] * float(regime_mult or 1.0) * float(edge_mult or 1.0)
+            target = equity * self.cfg["scalp_pct_equity"] / 100 * float(regime_mult or 1.0) * float(edge_mult or 1.0)
         bind = min(hard, key=hard.get) if hard else None
         lim = hard[bind] if bind else target
         if lim < min_usd:
@@ -495,10 +496,10 @@ class ConvRun:
                "model": {k: m.get(k) for k in ("version", "trained_at", "rows", "heldout_auc")} if m else None,
                "thresholds": {"skip_below": round(m["skip_thr"], 4), "top_from": round(m["top_thr"], 4)} if m else None,
                "top_plan": self.cfg["plan"], "top_size_mult": self.state.get("top_size_mult", 1.0),
-               "sizing": {"skip": 0, "mid_usd": self.cfg["scalp_usd"],
-                          "top_usd": round(self.cfg["top_usd"] * self.size_mult({"conv_tier": "top"}), 2),
-                          "top_max_usd": round(self.cfg["top_usd"] * self.cfg["top_size_mult_max"], 2),
+               "sizing": {"skip": 0, "mid_pct_equity": self.cfg["scalp_pct_equity"],
+                          "top_pct_equity": round(self.cfg["top_pct_equity"] * self.size_mult({"conv_tier": "top"}), 2),
                           "top_max_pct_equity": self.cfg["top_max_pct_equity"],
+                          "times": "market heat x rolling-edge brake (0.8-1.5x); minimum $5",
                           "rule": "caps always apply (3% of mcap, liquidity, cash, exposure); skip if they force < minimum"},
                "last_refit": {k: rep.get(k) for k in ("ts", "rows", "heldout_n", "heldout_auc", "heldout_runner_rate",
                                                       "top_decile_runner_rate", "adopted", "why", "seconds")},

@@ -10,6 +10,12 @@ liquidation value (what it would fetch if sold now, after slippage and fees), so
 $100 and a carried position's P&L from that point counts in the new round. Trades are tagged with the round they
 CLOSE in (open ones carry the current round), so every closed trade belongs to exactly one round. The full trade
 history stays in Postgres; nothing is deleted.
+
+Wallet size (owner, Dec 7 10:11 PM CT: "work off a 500 dollar wallet not a 100"): each round records its own start
+balance (state["start_balance"]; rounds before the switch were $100). When config starting_balance_usd differs from the
+current round's start, check() runs switch_capital(): the current round is closed early as a PARTIAL round (its trades
+and stats kept, no tuner run), open positions are re-based exactly as at a normal round end, and the next round starts at
+the new balance. Rounds are compared on % of their own start and avg %/trade, so $100-era and $500-era rounds line up.
 """
 import json, logging
 
@@ -24,13 +30,25 @@ class Rounds:
         rc = cfg.get("rounds") or {}
         self.enabled = rc.get("enabled", True)
         self.round_size = int(rc.get("trades_per_round", rc.get("round_size", 100)))
-        self.start_balance = float(cfg.get("starting_balance_usd", 100))
+        self.target_balance = float(cfg.get("starting_balance_usd", 100))
         st = self.db.get_meta("rounds_state")
         if not st:
-            st = {"current": 1, "started_at": clock.iso(), "history": []}
+            st = {"current": 1, "started_at": clock.iso(), "history": [], "start_balance": self.target_balance}
             self.db.set_meta("rounds_state", st)
             self.db.execute('UPDATE trades SET "round"=? WHERE "round" IS NULL', (1,))  # existing history = round 1
         self.state = st
+        if "start_balance" not in st:   # rounds tracked before per-round start balances: the $100 era
+            st["start_balance"] = 100.0
+            self.db.set_meta("rounds_state", st)
+
+    @property
+    def start_balance(self):
+        """The CURRENT round's start balance."""
+        return float(self.state.get("start_balance") or 100.0)
+
+    @staticmethod
+    def start_of(rec):
+        return float((rec or {}).get("start_balance") or 100.0)
 
     def current(self):
         return int(self.state["current"])
@@ -50,11 +68,13 @@ class Rounds:
         return [dict(r) for r in self.db.query(
             'SELECT * FROM trades WHERE status=\'closed\' AND "round"=? ORDER BY closed_at', (rnd,))]
 
-    def round_stats(self, rows):
+    def round_stats(self, rows, start=None):
+        start = float(start or self.start_balance)
         n = len(rows)
         pnl = sum(r.get("pnl_usd") or 0 for r in rows)
         wins = sum(1 for r in rows if (r.get("pnl_usd") or 0) > 0)
-        return {"closed": n, "pnl_usd": round(pnl, 2), "pnl_pct_on_start": round(pnl / self.start_balance * 100, 2),
+        return {"closed": n, "pnl_usd": round(pnl, 2), "pnl_pct_on_start": round(pnl / start * 100, 2),
+                "start_balance": start,
                 "win_rate_pct": round(100 * wins / n, 1) if n else 0.0,
                 "avg_usd_per_trade": round(pnl / n, 3) if n else 0.0,
                 "avg_pct_per_trade": round(sum(r.get("pnl_pct") or 0 for r in rows) / n, 2) if n else 0.0}
@@ -64,6 +84,8 @@ class Rounds:
             return None
         with self.book.lock:
             self._tag_untagged()
+            if abs(self.target_balance - self.start_balance) > 0.01:
+                return self.switch_capital()
             rows = self._closed_in_round(self.current())
             if len(rows) >= self.round_size:
                 return self.end_round(rows)
@@ -120,19 +142,21 @@ class Rounds:
                     log.exception("exit-variant review failed at round end: %s", e)
             carried = self._rebase_open_positions()
             open_val = sum(self.book.liq_value(t) for t in self.book.open.values())
-            self.book.cash = self.start_balance - open_val
+            new = self.target_balance
+            self.book.cash = new - open_val
             self.book.save_cash()
             d = self.db.get_meta("day")
             if d:  # keep "today" P&L continuous across the reset (shift the day's baseline by the reset amount)
-                d["start_equity"] = round(d["start_equity"] + (self.start_balance - eq_before), 6)
+                d["start_equity"] = round(d["start_equity"] + (new - eq_before), 6)
                 self.db.set_meta("day", d)
             rec = {"round": rnd, "started_at": self.state.get("started_at"), "ended_at": clock.iso(), **stats,
-                   "equity_before_reset": round(eq_before, 2), "reset_to": self.start_balance,
+                   "equity_before_reset": round(eq_before, 2), "reset_to": new,
                    "carried_open": carried, "tuner_changes": [c["msg"] for c in changes],
                    "tuner_version": tuner.state["version"] if tuner is not None else None}
             self.state["history"] = (self.state.get("history") or []) + [rec]
             self.state["current"] = rnd + 1
             self.state["started_at"] = clock.iso()
+            self.state["start_balance"] = new
             self.db.set_meta("rounds_state", self.state)
             self.book.record_equity(source=f"round_{rnd}_reset")
             r5 = getattr(self.desk, "r5", None)
@@ -155,11 +179,55 @@ class Rounds:
         log.info(msg.replace("\n", " | "))
         return rec
 
+    def switch_capital(self):
+        """Close the current round early as a partial round and start the next one at target_balance (history kept)."""
+        with self.book.lock:
+            rnd, old, new = self.current(), self.start_balance, self.target_balance
+            rows = self._closed_in_round(rnd)
+            stats = self.round_stats(rows, old)
+            eq_before = self.book.equity()
+            carried = self._rebase_open_positions()
+            open_val = sum(self.book.liq_value(t) for t in self.book.open.values())
+            self.book.cash = new - open_val
+            self.book.save_cash()
+            d = self.db.get_meta("day")
+            if d:   # "today" P&L stays continuous across the deposit
+                d["start_equity"] = round(d["start_equity"] + (new - eq_before), 6)
+                self.db.set_meta("day", d)
+            self.db.set_meta("starting_balance", new)
+            self.book.starting_balance = new
+            why = f"wallet switch ${old:.0f} -> ${new:.0f} (owner); round closed early at {len(rows)} trades"
+            rec = {"round": rnd, "started_at": self.state.get("started_at"), "ended_at": clock.iso(), **stats,
+                   "equity_before_reset": round(eq_before, 2), "reset_to": new, "partial": True, "end_reason": why,
+                   "carried_open": carried, "tuner_changes": [], "tuner_version": None}
+            self.state["history"] = (self.state.get("history") or []) + [rec]
+            self.state["current"] = rnd + 1
+            self.state["started_at"] = clock.iso()
+            self.state["start_balance"] = new
+            self.db.set_meta("rounds_state", self.state)
+            self.book.record_equity(source=f"capital_switch_{int(new)}")
+            try:
+                self.desk.audit.append("RISK", "CAPITAL_SWITCH", None, rec)
+            except Exception as e:
+                log.warning("capital switch audit failed: %s", e)
+        msg = (f"💵 Wallet now ${new:.0f} (was ${old:.0f}). Round {rnd} closed early as a partial round: {stats['closed']} trades, "
+               f"P&L ${stats['pnl_usd']:+.2f} ({stats['pnl_pct_on_start']:+.1f}% of its ${old:.0f} start), avg "
+               f"{stats['avg_pct_per_trade']:+.1f}%/trade. Round {rnd + 1} starts now on ${new:.0f}; rounds compare in % of start.")
+        cb = getattr(self.desk, "tuner_notify", None)
+        if cb:
+            try:
+                cb(msg)
+            except Exception as e:
+                log.warning("capital switch notify failed: %s", e)
+        log.info(msg)
+        return rec
+
     def summary_text(self, rec):
+        st = self.start_of(rec)
         lines = [f"🏁 Round {rec['round']} complete: {rec['closed']} closed trades",
-                 f"P&L ${rec['pnl_usd']:+.2f} ({rec['pnl_pct_on_start']:+.1f}% on ${self.start_balance:.0f}) · "
+                 f"P&L ${rec['pnl_usd']:+.2f} ({rec['pnl_pct_on_start']:+.1f}% on ${st:.0f}) · "
                  f"win {rec['win_rate_pct']:.0f}% · avg ${rec['avg_usd_per_trade']:+.2f}/trade ({rec['avg_pct_per_trade']:+.1f}%)",
-                 f"Balance reset to ${self.start_balance:.0f} (was ${rec['equity_before_reset']:.2f})"
+                 f"Balance reset to ${rec['reset_to']:.0f} (was ${rec['equity_before_reset']:.2f})"
                  + (f"; {len(rec['carried_open'])} open position(s) carried over, re-based at current value"
                     if rec["carried_open"] else "")]
         if rec["tuner_changes"]:
@@ -175,7 +243,7 @@ class Rounds:
         return "\n".join(lines)
 
     def headline(self):
-        """Headline P&L = current balance vs the current round's $100 start (resets to $0 at each round end)."""
+        """Headline P&L = current balance vs the current round's start balance (resets to $0 at each round end)."""
         cur = self.current()
         eq = self.book.equity()
         n = len(self._closed_in_round(cur))
@@ -190,6 +258,7 @@ class Rounds:
         rows = self._closed_in_round(cur)
         eq = self.book.equity()
         return {"enabled": self.enabled, "current_round": cur, "round_size": self.round_size,
+                "start_balance": self.start_balance,
                 "round_started_at": self.state.get("started_at"),
                 "closed_in_round": len(rows), "remaining_in_round": max(0, self.round_size - len(rows)),
                 "round_equity_now": round(eq, 2),
@@ -228,7 +297,7 @@ class RoundComparison:
         self.desk, self.db = rounds.desk, rounds.db
 
     def _row(self, rnd, rows, finished, rec=None):
-        start = self.rounds.start_balance
+        start = self.rounds.start_of(rec) if finished else self.rounds.start_balance
         pn = [float(r.get("pnl_usd") or 0) for r in rows]
         wins = [p for p in pn if p > 0]
         losses = [p for p in pn if p <= 0]
@@ -248,10 +317,10 @@ class RoundComparison:
         if finished:
             eq_before = (rec or {}).get("equity_before_reset")
             pnl = round(eq_before - start, 2) if eq_before is not None else round(sum(pn), 2)
-            basis = "balance at round end vs $100 start" if eq_before is not None else "closed trades"
+            basis = f"balance at round end vs ${start:.0f} start" if eq_before is not None else "closed trades"
         else:
             pnl = round(self.desk.book.equity() - start, 2)
-            basis = "current balance (incl. open positions) vs $100 start"
+            basis = f"current balance (incl. open positions) vs ${start:.0f} start"
         started = (rec or {}).get("started_at") if finished else self.rounds.state.get("started_at")
         return {
             "round": rnd, "label": f"R{rnd}", "finished": finished, "in_progress": not finished,
@@ -263,6 +332,8 @@ class RoundComparison:
             "avg_loss_usd": _r2(-gl / len(losses)) if losses else None,
             "profit_factor": _r2(gw / gl) if gl > 0 else (None if not wins else "inf"),
             "avg_usd_per_trade": _r2(sum(pn) / len(pn), 3) if pn else None,
+            "avg_pct_per_trade": _r2(_avg([r.get("pnl_pct") for r in rows])) if rows else None,
+            "start_balance": start, "partial": bool((rec or {}).get("partial")), "end_reason": (rec or {}).get("end_reason"),
             "stop_loss_trades": len(stops), "stop_loss_avg_usd": _r2(sum(stops) / len(stops)) if stops else None,
             "by_strategy": strat, "best_strategy": best, "worst_strategy": worst,
             "tuner_changes": list((rec or {}).get("tuner_changes") or []),
@@ -299,20 +370,26 @@ class RoundComparison:
         avg_prev_pnl = _avg([r["pnl_usd"] for r in earlier])
         avg_prev_win = _avg([r["win_rate"] for r in earlier])
         avg_prev_exp = _avg([r["avg_usd_per_trade"] for r in earlier])
+        avg_prev_pct = _avg([r.get("pnl_pct") for r in earlier])
+        avg_prev_tpct = _avg([r.get("avg_pct_per_trade") for r in earlier])
         vs_prev = {"round": prev_one["label"], "pnl_usd": d(last["pnl_usd"], prev_one["pnl_usd"]),
+                   "pnl_pct_pts": d(last.get("pnl_pct"), prev_one.get("pnl_pct")),
                    "win_rate_pts": d(last["win_rate"], prev_one["win_rate"]),
-                   "avg_usd_per_trade": d(last["avg_usd_per_trade"], prev_one["avg_usd_per_trade"])}
+                   "avg_usd_per_trade": d(last["avg_usd_per_trade"], prev_one["avg_usd_per_trade"]),
+                   "avg_pct_per_trade": d(last.get("avg_pct_per_trade"), prev_one.get("avg_pct_per_trade"))}
         vs_avg = {"rounds": [r["label"] for r in earlier], "pnl_usd": d(last["pnl_usd"], avg_prev_pnl),
+                  "pnl_pct_pts": d(last.get("pnl_pct"), avg_prev_pct),
                   "win_rate_pts": d(last["win_rate"], avg_prev_win),
-                  "avg_usd_per_trade": d(last["avg_usd_per_trade"], avg_prev_exp)}
-        # verdict on avg $/trade (comparable across rounds) with a band of max($0.10, 20% of |reference|)
-        ref = avg_prev_exp if avg_prev_exp is not None else prev_one["avg_usd_per_trade"]
-        delta = d(last["avg_usd_per_trade"], ref)
-        band = max(0.10, 0.20 * abs(ref or 0))
+                  "avg_usd_per_trade": d(last["avg_usd_per_trade"], avg_prev_exp),
+                  "avg_pct_per_trade": d(last.get("avg_pct_per_trade"), avg_prev_tpct)}
+        # verdict on avg %/trade (comparable across rounds AND wallet sizes) with a band of max(1 pt, 20% of |reference|)
+        ref = avg_prev_tpct if avg_prev_tpct is not None else prev_one.get("avg_pct_per_trade")
+        delta = d(last.get("avg_pct_per_trade"), ref)
+        band = max(1.0, 0.20 * abs(ref or 0))
         verdict = "not enough rounds yet" if delta is None else (
             "improving" if delta > band else "lagging" if delta < -band else "flat")
         return {"verdict": verdict, "latest_round": last["label"], "vs_previous": vs_prev, "vs_earlier_avg": vs_avg,
-                "band_usd_per_trade": round(band, 3)}
+                "band_pct_per_trade": round(band, 2)}
 
 
 def comparison(desk):
@@ -342,12 +419,13 @@ def trend_text(tr):
         return "Trend: not enough rounds yet" + (f" ({tr['detail']})" if tr and tr.get("detail") else "")
     icon = {"improving": "📈 Improving", "lagging": "📉 Lagging", "flat": "➖ Flat"}.get(tr["verdict"], tr["verdict"])
     vp, va = tr["vs_previous"], tr["vs_earlier_avg"]
-    parts = [f"{tr['latest_round']} vs {vp['round']}: win {_pts(vp['win_rate_pts'])}, P&L {_money(vp['pnl_usd'])}"]
+    parts = [f"{tr['latest_round']} vs {vp['round']}: win {_pts(vp['win_rate_pts'])}, P&L {_pts(vp.get('pnl_pct_pts'))} of start, "
+             f"avg/trade {_pts(vp.get('avg_pct_per_trade'))}"]
     if len(va["rounds"]) >= 1 and va["rounds"] != [vp["round"]]:
         parts.append(f"{tr['latest_round']} vs avg of {', '.join(va['rounds'])}: win {_pts(va['win_rate_pts'])}, "
-                     f"P&L {_money(va['pnl_usd'])}")
+                     f"P&L {_pts(va.get('pnl_pct_pts'))}, avg/trade {_pts(va.get('avg_pct_per_trade'))}")
     elif len(va["rounds"]) >= 1:
-        parts.append(f"{tr['latest_round']} vs earlier-rounds avg: win {_pts(va['win_rate_pts'])}, P&L {_money(va['pnl_usd'])}")
+        parts.append(f"{tr['latest_round']} vs earlier-rounds avg: win {_pts(va['win_rate_pts'])}, P&L {_pts(va.get('pnl_pct_pts'))}")
     return f"{icon}: " + " · ".join(parts)
 
 
@@ -356,19 +434,23 @@ def comparison_text(comp, html_escape=True):
     import html as _html
     if not comp:
         return "Rounds not available."
-    lines = [f"<b>Round-by-round</b> (each round = {comp['rounds'][0]['size'] if comp['rounds'] else 100} closed trades, "
-             f"${comp['start_balance']:.0f} start)"]
-    table = ["Rnd  Trades   P&L       Win   AvgW   AvgL   PF    StopAvg"]
+    lines = [f"<b>Round-by-round</b> (each round = {comp['rounds'][0]['size'] if comp['rounds'] else 100} closed trades; "
+             f"now ${comp['start_balance']:.0f} start; compare P&L% and Avg% across wallet sizes)"]
+    table = ["Rnd  Start Trades   P&L       P&L%   Win  Avg%   Avg$   PF"]
     for r in comp["rounds"]:
         mark = "" if r["finished"] else "*"
-        table.append(f"{(r['label'] + mark):<4} {r['progress']:<8} {_money(r['pnl_usd']):<9} "
-                     f"{('–' if r['win_rate'] is None else str(round(r['win_rate'])) + '%'):<5} "
-                     f"{_money(r['avg_win_usd'], False):<6} {_money(r['avg_loss_usd']):<6} {_pf(r['profit_factor']):<5} "
-                     f"{_money(r['stop_loss_avg_usd'])}")
+        mark = "p" if r.get("partial") else mark
+        pp, ap = r.get("pnl_pct"), r.get("avg_pct_per_trade")
+        table.append(f"{(r['label'] + mark):<4} ${r.get('start_balance', 100):<4.0f} {r['progress']:<8} {_money(r['pnl_usd']):<9} "
+                     f"{('–' if pp is None else f'{pp:+.1f}%'):<6} "
+                     f"{('–' if r['win_rate'] is None else str(round(r['win_rate'])) + '%'):<4} "
+                     f"{('–' if ap is None else f'{ap:+.1f}%'):<6} {_money(r['avg_usd_per_trade']):<6} {_pf(r['profit_factor'])}")
     body = "\n".join(table)
     lines.append("<pre>" + (_html.escape(body) if html_escape else body) + "</pre>")
     if any(not r["finished"] for r in comp["rounds"]):
         lines.append("<i>* = round in progress</i>")
+    if any(r.get("partial") for r in comp["rounds"]):
+        lines.append("<i>p = partial round (closed early at the wallet switch)</i>")
     for r in comp["rounds"]:
         bits = []
         if r["best_strategy"] and r["worst_strategy"] and r["best_strategy"] != r["worst_strategy"]:

@@ -165,18 +165,24 @@ def test_tier_sizing_and_fixed_fees():
     from desk import costs
     from desk.convrun import ConvRun
     cr = ConvRun.__new__(ConvRun)
-    cr.cfg = {"live": True, "scalp_usd": 5.0, "top_usd": 10.0, "top_max_pct_equity": 18.0, "top_size_mult_max": 2.0}
+    cr.cfg = {"live": True, "scalp_pct_equity": 1.0, "top_pct_equity": 15.0, "top_max_pct_equity": 20.0, "top_size_mult_max": 1.34}
     cr.state = {"top_size_mult": 1.0, "model": {"w": []}}
-    caps = {"per_trade_target": 9.5, "per_coin_cap": 9.5, "cash": 90, "total_exposure": 90, "mcap_cap": 300}
-    assert cr.tier_size({"conv_tier": "mid"}, 95, caps, 1.0, 0.5, 5.0)[0] == 5.0      # edge brake never takes it under $5
-    assert cr.tier_size({"conv_tier": "top"}, 95, caps, 1.0, 0.5, 5.0)[0] == 10.0     # edge brake does not touch top tier
-    cr.state["top_size_mult"] = 2.0
-    s, note, bind = cr.tier_size({"conv_tier": "top"}, 95, caps, 1.0, 1.0, 5.0)
-    assert s == pytest.approx(17.1) and bind == "top_equity_cap"                       # $20 target, 18% of $95 equity
-    assert cr.tier_size({"conv_tier": "top"}, 95, {**caps, "mcap_cap": 12}, 1.0, 1.0, 5.0)[0] == 12
-    s, why, _ = cr.tier_size({"conv_tier": "mid"}, 95, {**caps, "mcap_cap": 3.6}, 1.0, 1.0, 5.0)
+    caps = {"per_trade_target": 50, "per_coin_cap": 50, "cash": 480, "total_exposure": 480, "mcap_cap": 3000}
+    assert cr.tier_size({"conv_tier": "mid"}, 500, caps, 1.0, 0.8, 5.0)[0] == 5.0      # 1% of $500, brake floored at $5
+    assert cr.tier_size({"conv_tier": "top"}, 500, caps, 1.0, 1.0, 5.0)[0] == 75.0     # 15% of equity
+    assert cr.tier_size({"conv_tier": "top"}, 500, caps, 1.0, 0.8, 5.0)[0] == 60.0     # edge brake applies (floor 0.8x)
+    cr.state["top_size_mult"] = 1.34
+    s, note, bind = cr.tier_size({"conv_tier": "top"}, 500, caps, 1.5, 1.5, 5.0)
+    assert s == pytest.approx(100.0) and bind == "top_equity_cap"                       # proven + hot: capped at 20%
+    assert cr.tier_size({"conv_tier": "top"}, 500, {**caps, "mcap_cap": 36}, 1.0, 1.0, 5.0)[0] == 36   # 3% of a $1.2k mcap
+    s, why, _ = cr.tier_size({"conv_tier": "mid"}, 500, {**caps, "mcap_cap": 3.6}, 1.0, 1.0, 5.0)
     assert s is None and "minimum" in why                                              # 3%-of-mcap cap below $5 -> skip
-    assert cr.tier_size({"conv_tier": "skip"}, 95, caps) is None
+    assert cr.tier_size({"conv_tier": "skip"}, 500, caps) is None
     d = type("D", (), {"smart": type("S", (), {"sol_usd": 66.0})(), "cfg": {}})()
     assert costs.fixed_fee_usd(d) == pytest.approx(0.066)
     assert costs.table(d)["round_trip_fixed_pct_of_size"]["$5"] == pytest.approx(2.64)
+    # price impact vs pool depth
+    g = {"stage": "graduated", "liq_usd": 20000, "mcap": 60000}
+    assert costs.impact_pct(g, 100, d) == pytest.approx(1.0)                           # $100 into a $10k quote side
+    bc = {"stage": "bonding_curve", "liq_usd": 0, "mcap": 5000}
+    assert 2.0 < costs.impact_pct(bc, 75, d) < 4.0                                     # pump.fun curve depth ~ $3.2k at $5k mcap

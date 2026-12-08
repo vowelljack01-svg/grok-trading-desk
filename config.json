@@ -2,7 +2,7 @@
   "_readme": "All desk tunables. Override any value with an env var DESK__<path> using double underscores, e.g. DESK__strategy__stop_pct=10 or DESK__risk__daily_loss_limit_pct=25. Values are parsed as JSON when possible. Active profile: LEARNING MODE (loose, trade often, learn from everything). Previous strict settings: configs/strict.json.",
   "mode": "paper",
   "live_trading_enabled": false,
-  "starting_balance_usd": 100,
+  "starting_balance_usd": 500,
   "timezone": "America/Chicago",
   "timing": {
     "scan_interval_s": 45,

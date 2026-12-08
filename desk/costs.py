@@ -36,3 +36,34 @@ def table(desk, sizes=(2, 5, 10, 15, 20)):
     f = fixed_fee_usd(desk)
     return {"fixed_fee_usd_per_tx": f, "sol_usd": round(sol_usd(desk), 2), "fixed_fee_sol_per_tx": cfg_of(getattr(desk, "cfg", {}))["fixed_fee_sol_per_tx"],
             "round_trip_fixed_pct_of_size": {f"${s}": round(2 * f / s * 100, 2) for s in sizes}}
+
+
+# ---------------------------------------------------------------- price impact vs pool depth
+IMPACT_DEFAULTS = {"impact_enabled": True, "curve_virtual_sol_k": 32.0, "max_impact_pct": 25.0}
+
+
+def quote_reserve_usd(tok, desk=None, cfg=None):
+    """USD depth on the quote (SOL) side of the pool a buy walks into.
+    Graduated (PumpSwap / Raydium): constant-product pool, quote side ~ half the reported liquidity.
+    Bonding curve: pump.fun's virtual reserves (30 SOL x 1.073B tokens, k ~ 3.2e10) give quote reserve
+    vSOL = sqrt(32 x mcap_in_SOL), i.e. R_usd = sqrt(32 x mcap_usd x SOL_usd)  (~$3.2k at a $5k mcap, ~$10k at $50k)."""
+    c = {**IMPACT_DEFAULTS, **cfg_of(cfg if cfg is not None else getattr(desk, "cfg", {}))}
+    liq = float(tok.get("liq_usd") or 0)
+    if tok.get("stage") == "bonding_curve" or liq <= 0:
+        mcap = float(tok.get("mcap") or 0)
+        if mcap <= 0:
+            return None
+        return (c["curve_virtual_sol_k"] * mcap * sol_usd(desk, cfg)) ** 0.5
+    return liq / 2.0
+
+
+def impact_pct(tok, size_usd, desk=None, cfg=None):
+    """Average price impact (%) of a market buy of size_usd (and, symmetrically, of selling it back): for x*y=k the average
+    fill is ~ size/R above the pre-trade price. Added on top of the stage's flat slippage_pct, per side."""
+    c = {**IMPACT_DEFAULTS, **cfg_of(cfg if cfg is not None else getattr(desk, "cfg", {}))}
+    if not c["impact_enabled"] or not size_usd:
+        return 0.0
+    r = quote_reserve_usd(tok, desk, cfg)
+    if not r:
+        return 0.0
+    return round(min(c["max_impact_pct"], float(size_usd) / r * 100), 3)

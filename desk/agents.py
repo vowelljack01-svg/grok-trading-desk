@@ -382,9 +382,15 @@ class Risk(_Agent):
                 binding = tsz[2] or binding
                 decision = {**decision, "tier_size": tsz[1]}
                 tuner_info = {**tuner_info, "brain": decision}
+        # price impact against pool depth (bigger sizes on a $500 wallet walk the curve): added to the stage's flat slippage,
+        # per side; the executor fills and every exit marks with this slippage
+        imp = costs.impact_pct(tok, size, self.desk, self.cfg)
+        slip_pct = round(st["slippage_pct"] + imp, 3)
+        loss_frac += 2 * imp / 100
+        tuner_info = {**tuner_info, "impact_pct": imp}
         tid = f"{re.sub('[^A-Za-z0-9]', '', c.symbol)[:8] or 'X'}-{c.mint[:4]}-{clock.now():%Y%m%d%H%M%S}"
         t = Ticket(tid, a, sk, tok, size, stop, {k: round(v, 2) for k, v in caps.items()}, binding,
-                   round(size * loss_frac, 2), st["slippage_pct"], st["fee_pct"],
+                   round(size * loss_frac, 2), slip_pct, st["fee_pct"],
                    clock.iso(clock.now() + datetime.timedelta(seconds=60)), seal=_RISK_SEAL, tuner=tuner_info)
         why = []
         if decision:
@@ -395,6 +401,8 @@ class Risk(_Agent):
         if caps.get("mcap_cap") is not None and (size >= caps["mcap_cap"] - 0.01 or binding == "mcap_cap"):
             why.append(f"size capped at {mcap_pct:g}% of market cap (${caps['mcap_cap']:.2f} of ${tok['mcap']:,.0f})")
             __import__("logging").getLogger("desk.risk").info("%s: market-cap cap binds, size $%.2f (mcap $%.0f)", c.symbol, size, tok["mcap"])
+        if imp >= 0.5:
+            why.append(f"price impact {imp:.1f}% per side vs pool depth (slippage {slip_pct:.1f}%)")
         self.log(c.mint, c.symbol, "APPROVED", [f"${size:.2f} ({binding} binding), risk ${t.risk_at_stop_usd:.2f}"] + why,
                  {"caps": t.caps, "stop": stop, "brain": {k: decision[k] for k in ("action", "playbook", "ev", "version")} if decision else None},
                  ref=tid)

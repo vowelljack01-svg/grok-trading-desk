@@ -47,7 +47,7 @@ def test_round_ends_at_30_and_resets_balance(ldesk):
     assert ldesk.rounds.current() == 1
     ldesk.rounds.on_close(_closed(ldesk, N - 1))
     assert ldesk.rounds.current() == 2
-    assert round(ldesk.book.equity(), 6) == 100.0
+    assert round(ldesk.book.equity(), 6) == ldesk.cfg["starting_balance_usd"] == 500
     hist = ldesk.rounds.summary()["history"]
     assert hist[-1]["closed"] == N
     assert any("Round 1 complete" in m for m in ldesk.msgs)
@@ -84,5 +84,32 @@ def test_carried_open_position_rebased(ldesk):
     for i in range(N):
         ldesk.rounds.on_close(_closed(ldesk, i))
     assert ldesk.rounds.current() == 2
-    assert round(ldesk.book.equity(), 6) == 100.0
+    assert round(ldesk.book.equity(), 6) == ldesk.cfg["starting_balance_usd"] == 500
     assert "O1" in ldesk.book.open   # carried over, not closed
+
+
+def test_capital_switch_closes_partial_round_and_restarts_at_500(ldesk):
+    r = ldesk.rounds
+    # simulate the $100 era: round 5 in progress on a $100 start with 3 closed trades
+    r.state.update(current=5, start_balance=100.0, history=[{"round": 4, "closed": 100, "pnl_usd": -20.0, "pnl_pct_on_start": -20.0,
+                                                            "win_rate_pct": 30.0, "avg_usd_per_trade": -0.2, "avg_pct_per_trade": -6.0,
+                                                            "equity_before_reset": 80.0, "reset_to": 100.0, "carried_open": [],
+                                                            "tuner_changes": [], "started_at": None, "ended_at": None}])
+    ldesk.book.cash = 92.0
+    for i in range(3):
+        _closed(ldesk, i, pct=-10, size=8.0, rnd=5)
+    rec = r.check()
+    assert rec["partial"] and rec["round"] == 5 and rec["start_balance"] == 100.0 and rec["closed"] == 3
+    assert rec["pnl_pct_on_start"] == pytest.approx(-2.4) and rec["reset_to"] == 500
+    assert r.current() == 6 and r.start_balance == 500 and round(ldesk.book.equity(), 6) == 500
+    assert r.check() is None                                   # one switch only
+    h = r.headline()
+    assert h["start_balance"] == 500 and h["pnl_usd"] == 0
+    from desk.rounds import RoundComparison, comparison_text
+    comp = RoundComparison(r).build()
+    r5 = [x for x in comp["rounds"] if x["round"] == 5][0]
+    assert r5["partial"] and r5["start_balance"] == 100.0 and r5["avg_pct_per_trade"] == -10
+    assert comp["rounds"][-1]["start_balance"] == 500
+    txt = comparison_text(comp)
+    assert "P&L%" in txt and "partial" in txt
+    assert any("Wallet now $500" in m for m in ldesk.msgs)

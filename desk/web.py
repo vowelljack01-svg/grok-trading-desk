@@ -26,7 +26,7 @@ h3{margin:0 0 6px;font-size:15px;color:var(--mut);font-weight:600;text-transform
 <div class="card"><h3>Recent trades</h3><div id="recent"></div></div>
 <div class="card"><h3>What it's learning <span id="prof" class="mut"></span></h3><div id="learn"></div></div>
 <div class="card"><h3>Scorecard: is it getting better? <span class="mut">this round</span></h3><div id="prog"></div>
-<div class="mut" style="margin-top:10px">Equity curve (account balance, resets to $100 each round)</div><svg id="peq" viewBox="0 0 300 120" preserveAspectRatio="none"></svg>
+<div class="mut" style="margin-top:10px">Equity curve (account balance, resets to the round start each round: $100 through R5, $500 from R6)</div><svg id="peq" viewBox="0 0 300 120" preserveAspectRatio="none"></svg>
 <div class="mut" style="margin-top:6px">Rolling expectancy: avg $ per trade over the last 25 closed trades (can span rounds)</div><svg id="pre" viewBox="0 0 300 120" preserveAspectRatio="none"></svg>
 <div id="pdet"></div></div>
 <div class="card"><h3>Cumulative (all rounds / calendar day)</h3><div id="cum"></div></div>
@@ -66,7 +66,7 @@ const ic=v=>({improving:"📈 Improving",worse:"📉 Worse",lagging:"📉 Laggin
 const rl=H.label||(CR.round!=null?`Round ${CR.round}`:"Current round");
 const hp=(H.pnl_usd!=null&&!H.error)?H.pnl_usd:cm.pnl_usd;
 let h=`<div style="font-size:22px;font-weight:700">${esc(rl)} · ${esc(H.progress||((cm.trades||0)+"/100"))} closed</div>
-<div>P&amp;L <b class="${sg(hp)}">${m(hp)}</b>${H.pnl_pct!=null?` (${H.pnl_pct>0?"+":""}${H.pnl_pct}%)`:""} on $100 start <span class="mut">· resets to $0 next round</span></div>`;
+<div>P&amp;L <b class="${sg(hp)}">${m(hp)}</b>${H.pnl_pct!=null?` (${H.pnl_pct>0?"+":""}${H.pnl_pct}%)`:""} on $${H.start_balance??100} start <span class="mut">· resets to $0 next round</span></div>`;
 h+=cm.trades?wl("Closed in this round",cm):`<div class="mut">No closed trades in this round yet.</div>`;
 h+=`<div class="mut" style="margin-top:6px">Round-over-round: ${ic(RT.verdict)} <span class="mut">(see round-by-round above)</span></div>`;
 h+=`<div class="mut">Settings version now: <code>${esc(P.config_version)}</code></div>`;
@@ -88,14 +88,14 @@ h+=(L.top||[]).map(t=>`<div class="item"><div class="row"><a href="${esc(t.url)}
 el.innerHTML=h;})();
 (()=>{const C=d.round_comparison;const el=$("rcmp");const m=x=>x==null?"–":(x>0?"+":x<0?"-":"")+"$"+Math.abs(x).toFixed(2);
 if(el){if(!C||C.error){el.innerHTML='<div class="mut">Round comparison unavailable</div>';}else{
-let h=`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><tr class="mut"><th style="text-align:left">Round</th><th>Trades</th><th>P&amp;L</th><th>Win</th><th>Avg win</th><th>Avg loss</th><th>PF</th><th>Stop-loss avg</th><th>Best / worst strategy</th><th>Tuner changes</th></tr>`;
+let h=`<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><tr class="mut"><th style="text-align:left">Round</th><th>Start</th><th>Trades</th><th>P&amp;L</th><th>Avg %/trade</th><th>Win</th><th>Avg win</th><th>Avg loss</th><th>PF</th><th>Stop-loss avg</th><th>Best / worst strategy</th><th>Tuner changes</th></tr>`;
 h+=C.rounds.map(r=>{const bs=r.best_strategy,ws=r.worst_strategy;const st=bs&&ws&&bs!==ws?`${esc(bs)} / ${esc(ws)}`:(bs?esc(bs):"–");
-return `<tr style="border-top:1px solid #262a33${r.in_progress?";font-weight:700":""}"><td>${esc(r.label)}${r.in_progress?" ◀ in progress":""}</td><td style="text-align:center">${esc(r.progress)}</td><td style="text-align:center" class="${sg(r.pnl_usd)}">${m(r.pnl_usd)} (${r.pnl_pct}%)</td><td style="text-align:center">${r.win_rate==null?"–":r.win_rate+"%"}</td><td style="text-align:center">${m(r.avg_win_usd)}</td><td style="text-align:center">${m(r.avg_loss_usd)}</td><td style="text-align:center">${r.profit_factor==null?"–":r.profit_factor}</td><td style="text-align:center">${m(r.stop_loss_avg_usd)}${r.stop_loss_trades?" ("+r.stop_loss_trades+")":""}</td><td style="text-align:center">${st}</td><td style="text-align:center">${r.finished?r.tuner_changes.length:"–"}</td></tr>`}).join("")+`</table></div>`;
+return `<tr style="border-top:1px solid #262a33${r.in_progress?";font-weight:700":""}"><td>${esc(r.label)}${r.in_progress?" ◀ in progress":""}${r.partial?" (partial)":""}</td><td style="text-align:center">$${r.start_balance??100}</td><td style="text-align:center">${esc(r.progress)}</td><td style="text-align:center" class="${sg(r.pnl_usd)}">${m(r.pnl_usd)} (${r.pnl_pct}%)</td><td style="text-align:center" class="${sg(r.avg_pct_per_trade)}">${r.avg_pct_per_trade==null?"–":(r.avg_pct_per_trade>0?"+":"")+r.avg_pct_per_trade+"%"}</td><td style="text-align:center">${r.win_rate==null?"–":r.win_rate+"%"}</td><td style="text-align:center">${m(r.avg_win_usd)}</td><td style="text-align:center">${m(r.avg_loss_usd)}</td><td style="text-align:center">${r.profit_factor==null?"–":r.profit_factor}</td><td style="text-align:center">${m(r.stop_loss_avg_usd)}${r.stop_loss_trades?" ("+r.stop_loss_trades+")":""}</td><td style="text-align:center">${st}</td><td style="text-align:center">${r.finished?r.tuner_changes.length:"–"}</td></tr>`}).join("")+`</table></div>`;
 const T=C.trend||{};const pts=x=>x==null?"–":(x>0?"+":"")+x.toFixed(1)+" pts";
 if(T.verdict==="not enough rounds yet"){h+=`<div style="margin-top:8px">Trend: not enough rounds yet <span class="mut">(${esc(T.detail||"")})</span></div>`;}
 else{const ic={improving:"📈 Improving",lagging:"📉 Lagging",flat:"➖ Flat"}[T.verdict]||esc(T.verdict);const vp=T.vs_previous||{},va=T.vs_earlier_avg||{};
-h+=`<div style="margin-top:8px;font-size:16px"><b>${ic}</b></div><div class="mut">${esc(T.latest_round)} vs ${esc(vp.round)}: win ${pts(vp.win_rate_pts)}, P&amp;L ${m(vp.pnl_usd)} · ${esc(T.latest_round)} vs avg of earlier rounds (${esc((va.rounds||[]).join(", "))}): win ${pts(va.win_rate_pts)}, P&amp;L ${m(va.pnl_usd)}</div>`;}
-h+=`<div class="mut" style="margin-top:4px">Completed rounds: P&amp;L = balance at round end vs $100 start. Current round: current balance vs $100 start.</div>`;
+h+=`<div style="margin-top:8px;font-size:16px"><b>${ic}</b></div><div class="mut">${esc(T.latest_round)} vs ${esc(vp.round)}: win ${pts(vp.win_rate_pts)}, P&amp;L ${pts(vp.pnl_pct_pts)} of start, avg/trade ${pts(vp.avg_pct_per_trade)} · ${esc(T.latest_round)} vs avg of earlier rounds (${esc((va.rounds||[]).join(", "))}): win ${pts(va.win_rate_pts)}, P&amp;L ${pts(va.pnl_pct_pts)}, avg/trade ${pts(va.avg_pct_per_trade)}</div>`;}
+h+=`<div class="mut" style="margin-top:4px">Completed rounds: P&amp;L = balance at round end vs that round's start ($100 through R5, $500 after). Current round: current balance vs its start. Compare rounds on P&amp;L % and avg %/trade.</div>`;
 el.innerHTML=h;}}
 const cu=$("cum");if(cu){const R=(d.rounds||{}).history||[];const allR=R.reduce((a,x)=>a+(x.pnl_usd||0),0)+(((d.rounds||{}).round_closed_stats||{}).pnl_usd||0);
 cu.innerHTML=`<div class="item"><div class="row"><span>Calendar-day P&amp;L</span><span class="${sg(d.today_pnl)}">${m(d.today_pnl)} (${d.today_pnl_pct}%)</span></div></div>`+

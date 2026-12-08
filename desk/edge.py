@@ -7,8 +7,8 @@ It only resizes inside RISK's existing caps; it never pauses trading (owner: no 
 Replay (R3+R4, 168 trades, N=30, k=0.25): -$31.53 -> -$20.23 (-$0.188 -> -$0.120/trade). That gain is the smaller average size
 (0.63x) during a losing stretch -- a flat 0.63x would have done about the same (-$20.02) -- so it is a risk brake that scales
 back up automatically once the rolling edge turns positive, not a timing edge (yet).
-Dec 7 (owner): floor raised 0.5x -> 0.8x (it sat pinned at 0.5x), and with the learned conviction tiers live it no longer
-shrinks top-tier holds at all; middle-tier trades are floored at the $5 minimum anyway (desk/convrun.py tier_size)."""
+Dec 7 (owner): floor raised 0.5x -> 0.8x (it sat pinned at 0.5x). It multiplies both conviction tiers' size
+(desk/convrun.py tier_size); middle-tier trades are floored at the $5 minimum."""
 import statistics
 
 DEFAULTS = {"enabled": True, "window": 30, "k": 0.25, "lo": 0.8, "hi": 1.5, "min_n": 10, "per_playbook": True,

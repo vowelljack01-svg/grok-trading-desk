@@ -367,7 +367,7 @@ class TelegramFeed:
         r = s.get("rounds") or {}
         if r.get("enabled") and r.get("current_round") is not None:
             return s, (f"🎯 Round {r['current_round']}: <b>{usd(r.get('round_equity_now', s['balance']))}</b> "
-                       f"({money(r.get('round_pnl_usd', 0), True)}, {pct(r.get('round_pnl_pct', 0))}) on $100 · "
+                       f"({money(r.get('round_pnl_usd', 0), True)}, {pct(r.get('round_pnl_pct', 0))}) on ${float(r.get('start_balance') or 100):.0f} · "
                        f"{r.get('closed_in_round', 0)}/{r.get('round_size', 100)} trades")
         return s, f"Balance <b>{usd(s['balance'])}</b>"
 
@@ -780,7 +780,8 @@ class TelegramFeed:
         cs = s["round_closed_stats"]
         lines = [f"<b>Round {s['current_round']}</b>: {s['closed_in_round']}/{s['round_size']} closed · "
                  f"equity {usd(s['round_equity_now'])} ({money(s['round_pnl_usd'], True)} on ${rounds.start_balance:.0f})",
-                 f"Closed so far: win {cs['win_rate_pct']:.0f}% · avg ${cs['avg_usd_per_trade']:+.2f}/trade"]
+                 f"Closed so far: win {cs['win_rate_pct']:.0f}% · avg ${cs['avg_usd_per_trade']:+.2f}/trade "
+                 f"({cs['avg_pct_per_trade']:+.1f}%) · P&L {cs['pnl_pct_on_start']:+.1f}% of start"]
         from .rounds import comparison, comparison_text
         try:
             lines += ["", comparison_text(comparison(self.desk))]

@@ -415,7 +415,7 @@ def strategy_counts(p):
 
 
 def digest_line(p, top_shown=False):
-    """One short line for the minute digest: CURRENT round only (P&L = balance vs the round's $100 start)."""
+    """One short line for the minute digest: CURRENT round only (P&L = balance vs the round's start balance)."""
     if not p or p.get("error"):
         return None
     h = p.get("headline") or {}
@@ -445,7 +445,7 @@ def _group_lines(rows, limit=6):
 
 
 def scorecard_text(p, title="📈 <b>Progress scorecard</b>"):
-    """Scorecard scoped to the CURRENT round (P&L = balance vs the round's $100 start). All-time / earlier-round
+    """Scorecard scoped to the CURRENT round (P&L = balance vs the round's start balance). All-time / earlier-round
     figures appear only in the round-by-round section at the end."""
     if not p or p.get("error"):
         return "Progress scorecard unavailable right now."
@@ -458,7 +458,7 @@ def scorecard_text(p, title="📈 <b>Progress scorecard</b>"):
     pnl_pct = h.get("pnl_pct") if h and not h.get("error") else None
     bal = h.get("balance")
     lines = [f"🎯 <b>{esc_label(label)}: {_usd(bal) if bal is not None else '?'}</b> (<b>{_usd(pnl, True)}</b>"
-             + (f", {pnl_pct:+.1f}%" if pnl_pct is not None else "") + f" on $100 start) · {prog} trades",
+             + (f", {pnl_pct:+.1f}%" if pnl_pct is not None else "") + f" on ${float(h.get('start_balance') or 100):.0f} start) · {prog} trades",
              f"{title} · PAPER · settings <code>{p['config_version']}</code>", ""]
     if m.get("trades"):
         lines.append(f"Closed in this round: win {_p(m['win_rate'])} · avg {_usd(m['expectancy_usd'], True)}/trade · "

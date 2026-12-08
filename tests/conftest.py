@@ -54,13 +54,18 @@ class Recorder(Alerts):
 @pytest.fixture
 def cfg():
     """Strict profile (the original tuned settings) - used by the rule tests."""
-    return config.load(path=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "configs", "strict.json"), env={})
+    c = config.load(path=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "configs", "strict.json"), env={})
+    c["costs"] = {**(c.get("costs") or {}), "impact_enabled": False}   # rule tests assert exact fills; impact has its own test
+    return c
 
 
 @pytest.fixture
 def learning_cfg():
-    """Active config.json = learning mode."""
-    return config.load(env={})
+    """Active config.json = learning mode (wallet-size mechanics tested on the $100 basis the tests were written for)."""
+    c = config.load(env={})
+    c["costs"] = {**(c.get("costs") or {}), "impact_enabled": False}
+    c["starting_balance_usd"] = 100
+    return c
 
 
 @pytest.fixture
