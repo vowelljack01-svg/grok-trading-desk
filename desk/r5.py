@@ -410,6 +410,8 @@ class R5:
     def _flow_rule(self, t, flow, px, now, dd_pct=None):
         c = self.cfg
         dd = c["flow_dd_pct"] if dd_pct is None else dd_pct
+        if t.get("trade_style") == "core_hold" and dd_pct is None:   # a core rides normal dips; only a deep dump exits
+            dd = max(dd, 18.0)
         if t.get("trail_armed") or px > t["entry_ref"] * (1 - dd / 100):
             return None
         cut = now - c["flow_window_s"]

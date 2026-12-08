@@ -576,6 +576,13 @@ class Executor(_Agent):
                          trail_pct=rh["trail_pct"], time_stop_minutes=rh["time_stop_minutes"],
                          partial_tp_pct=rh["partial_tp_pct"], partial_frac=rh["partial_frac"],
                          profit_locks=rh["profit_locks"], trade_style="runner_hold")
+        ch = core_hold_plan(self.desk, c.mint, tok, tape_info, self.cfg)
+        if ch:   # re-buy on a coin whose crowd is still arriving: hold it as a core position (Jack, Dec 8: Shitcoin, HOE)
+            trade.update(stop=base * (1 - ch["stop_pct"] / 100), activation_price=base * (1 + ch["activation_pct"] / 100),
+                         trail_pct=ch["trail_pct"], time_stop_minutes=ch["time_stop_minutes"], partial_tp_pct=None,
+                         partial_frac=None, profit_locks=ch["profit_locks"], sell_spike_ratio=None, vol_fade_frac=None,
+                         trade_style="core_hold")
+            trade["entry_tape"] = {**trade["entry_tape"], "core": ch["why"]}
         ti = getattr(t, "tuner", None) or {}
         trade.update(tuner_version=ti.get("tuner_version"), tuner_mult=ti.get("tuner_mult", 1.0),
                      tuner_explore=1 if ti.get("tuner_explore") else 0, regime_heat=ti.get("regime_heat"),
@@ -666,3 +673,49 @@ def runner_hold_plan(tok, cfg):
     except (TypeError, ValueError):
         return None
     return c if ok else None
+
+
+CORE_HOLD = {"enabled": True, "stop_pct": 25.0, "activation_pct": 50.0, "trail_pct": 30.0, "time_stop_minutes": 240,
+             "profit_locks": [[50.0, 20.0], [100.0, 50.0], [200.0, 120.0]], "min_crowd_ratio": 0.8, "min_new_buyers": 10,
+             "liq_keep": 0.9, "flow_dd_pct": 18.0}
+
+
+def core_hold_plan(desk, mint, tok, tape_info, cfg):
+    """CORE HOLD on a re-buy (Jack, Dec 8 12:05 PM CT: "this HOE coin, you have bought it and sold it for a loss and bought it
+    and sold it for a loss, when if you would have just held it ... you would be up 50%. That's a major flaw").
+    In/out on re-traded coins lost on Dec 7-8 while holding won on most of them, but a BLANKET core hold lost on every
+    Tookie day (1,485 re-entries: -$4,094 vs scalp -$1,427; 13% rugs). So the core is gated on the crowd still arriving:
+      - we already traded this coin today (this is a re-buy),
+      - price is above our first fill of the day (the coin proved us right),
+      - the pool is at least 90% of what it was at our first buy,
+      - new buyers are still arriving (new buyers last 10 min >= 0.8x the 10 min before, or 10+ new when none before).
+    Core exits: -25% floor, sell flow only past -18%, pool < 90% of entry, 3+ key holders out, then wide locks/trail.
+    Paper experiment, graded daily as trade_style core_hold vs the scalp re-buys."""
+    c = {**CORE_HOLD, **((cfg or {}).get("core_hold") or {})}
+    if not c["enabled"] or tok.get("stage") != "graduated":
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        z = ZoneInfo((cfg or {}).get("timezone", "America/Chicago"))
+        day0 = clock.now().astimezone(z).replace(hour=0, minute=0, second=0, microsecond=0)
+        prior = desk.db.query("SELECT fill_price, liq_at_entry, opened_at FROM trades WHERE mint=? AND opened_at >= ? "
+                              "ORDER BY opened_at ASC", (mint, clock.iso(day0)))
+    except Exception:
+        return None
+    prior = [dict(r) for r in prior]
+    if not prior:
+        return None
+    first = prior[0]
+    px, liq = tok.get("price_usd") or 0, tok.get("liq_usd") or 0
+    if not first.get("fill_price") or px <= first["fill_price"]:
+        return None
+    if first.get("liq_at_entry") and liq < first["liq_at_entry"] * c["liq_keep"]:
+        return None
+    a, b = tape_info.get("new_buyers_10m"), tape_info.get("new_buyers_prev_10m")
+    if a is None:
+        return None
+    crowd_ok = (a >= c["min_crowd_ratio"] * b) if b else (a >= c["min_new_buyers"])
+    if not crowd_ok:
+        return None
+    return {**c, "why": f"re-buy #{len(prior) + 1}: {(px / first['fill_price'] - 1) * 100:+.0f}% over first fill, "
+                        f"new buyers {a} vs {b} prior 10m, pool ${liq:,.0f}"}
