@@ -44,7 +44,9 @@ def variant_enters(v, d, gates):
     return True
 
 
-def variant_plan(v, plan):
+def variant_plan(v, plan, d=None):
+    if v.get("plan_fn"):   # per-decision plan (e.g. the conviction plan: top tier holds)
+        return v["plan_fn"](d or {}, dict(plan or {}))
     p = dict(plan or {})
     if v.get("scalp_plan") and (p.get("partial_frac") or 0) >= 0.999:
         p.update(v["scalp_plan"])
@@ -71,7 +73,7 @@ class ShadowLab:
             if time.time() - self.last_by_mint.get(m, 0) < self.cfg["dedupe_minutes"] * 60 or len(self.active) >= self.cfg["max_active"]:
                 return None
             only = d.get("only")   # tagged observations (e.g. r5 second_wave) are shadowed by their own variant only
-            entries = {name: variant_plan(v, d.get("plan")) for name, v in VARIANTS.items()
+            entries = {name: variant_plan(v, d.get("plan"), d) for name, v in VARIANTS.items()
                        if ((name in only) if only else not v.get("only_tagged")) and variant_enters(v, d, gates)}
             if not entries:
                 return None

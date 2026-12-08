@@ -314,6 +314,9 @@ class Risk(_Agent):
         r5 = getattr(self.desk, "r5", None)
         if decision and r5 is not None:   # round-5 upgrades: narrative tags, entry-model prediction, spike flag
             decision = r5.annotate(tok, decision)
+        cr = getattr(self.desk, "convrun", None)
+        if decision and cr is not None:   # learned conviction: P(runner) + tier (top: hold, middle: scalp, bottom: skip)
+            decision = cr.annotate(tok, decision)
         lab = getattr(self.desk, "lab", None)
         if decision and lab is not None:
             try:
@@ -327,9 +330,12 @@ class Risk(_Agent):
             emult, einfo = ed.mult(decision.get("playbook")) if ed is not None else (1.0, {})
             if paused:
                 return reject([f"market regime: {paused} - new entries paused"])
-            blk = r5.entry_block(decision) if r5 is not None else None   # only flags switched on at a round start
+            blk = (cr.entry_block(decision) if cr is not None else None) or \
+                (r5.entry_block(decision) if r5 is not None else None)   # r5: only flags switched on at a round start
             if blk:
                 return reject([blk])
+            if cr is not None:   # top conviction tier: learned size multiplier (1.0 until live top-tier trades prove it)
+                rmult = rmult * cr.size_mult(decision)
             tuner_info = {**tuner_info, "regime_heat": heat, "regime_mult": rmult, "edge_mult": emult, "edge": einfo}
         if decision:
             # multi-factor entry brain: enter / enter small / wait for pullback or confirmation / skip / explore
@@ -481,6 +487,9 @@ class Executor(_Agent):
                      regime_mult=ti.get("regime_mult"), edge_mult=ti.get("edge_mult"))
         from .r5 import R5
         trade.update(R5.trade_tags(dec))
+        cr = getattr(self.desk, "convrun", None)
+        if cr is not None:   # top conviction tier: hold plan (1/3 at +15%, rest to the runner target)
+            trade.update(cr.trade_fields(trade, dec))
         rounds = getattr(self.desk, "rounds", None)
         if rounds is not None:
             trade["round"] = rounds.current()

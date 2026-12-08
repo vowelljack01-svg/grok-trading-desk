@@ -698,6 +698,9 @@ class TelegramFeed:
             r5 = getattr(self.desk, "r5", None)
             if r5 is not None:
                 lines.append(esc(r5.text()))
+            cr = getattr(self.desk, "convrun", None)
+            if cr is not None:
+                lines.append(esc(cr.text()))
         except Exception:
             pass
         return "\n".join(lines)
@@ -762,6 +765,9 @@ class TelegramFeed:
             r5 = getattr(self.desk, "r5", None)
             if r5 is not None:
                 lines.append(esc(r5.text()))
+            cr = getattr(self.desk, "convrun", None)
+            if cr is not None:
+                lines.append(esc(cr.text()))
         except Exception:
             pass
         return "\n".join(lines)

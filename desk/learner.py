@@ -92,6 +92,10 @@ class Learner:
                 out += self.check_styles()
                 out += self.check_shadow_lab()
                 out += self.check_regime(trades)
+                cr = getattr(self.desk, "convrun", None)
+                if cr is not None:   # learned conviction: refit on new scans (traded + skipped), tune top-tier size
+                    for kind, text in cr.learn():
+                        out.append(self._decide(kind, "adopt", text, {}))
             except Exception:
                 log.exception("learner run failed")
             st["last_run_at"] = clock.iso()
@@ -226,6 +230,11 @@ class Learner:
 
     def _restore(self, p):
         b = self.desk.brain
+        if p["kind"] == "convrun_live":   # conviction plan did worse live -> back to the current plan
+            cr = getattr(self.desk, "convrun", None)
+            if cr is not None:
+                cr.set_live(False)
+            return
         if p["kind"] == "r5_flag":   # round-5 upgrade switched on at a round start -> switch it back off
             r5 = getattr(self.desk, "r5", None)
             if r5 is not None:

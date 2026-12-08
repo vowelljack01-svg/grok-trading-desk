@@ -311,6 +311,9 @@ class R5:
         tp, frac = t.get("partial_tp_pct"), t.get("partial_frac")
         if tp and frac and frac >= 0.999 and not t.get("partial_taken") and px >= t["entry_ref"] * (1 + tp / 100):
             return f"scalp take-profit (+{tp:.0f}% target hit, sold all)"
+        rtp = t.get("runner_tp_pct")
+        if rtp and t.get("partial_taken") and px >= t["entry_ref"] * (1 + rtp / 100):
+            return f"runner target (+{rtp:.0f}% hit)"
         return None
 
     def _flow_rule(self, t, flow, px, now):

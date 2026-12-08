@@ -79,6 +79,8 @@ FEATURE_COLS = {  # per-trade learning features (added by migration on existing 
     "regime_heat": "{real}", "regime_mult": "{real}", "edge_mult": "{real}",
     # round-5 upgrades (desk/r5.py): narrative tags + entry-model prediction at entry
     "narrative": "TEXT", "ml_pred": "{real}",
+    # learned conviction (desk/convrun.py): P(runner) at entry, tier, runner target for top-tier holds
+    "p_runner": "{real}", "conv_tier": "TEXT", "runner_tp_pct": "{real}",
 }
 
 TRADE_COLS = ["id", "mint", "symbol", "stage", "pair", "url", "status", "opened_at", "closed_at", "entry_ref", "fill_price", "qty",
@@ -118,11 +120,11 @@ class DB:
             for col in ("bs", "v5"):
                 if col not in have:
                     self.execute(f"ALTER TABLE price_path ADD COLUMN {col} {real}")
-        if self.kind == "postgres":
-            self.execute(f"ALTER TABLE brain_obs ADD COLUMN IF NOT EXISTS regime_heat {real}")
-        else:
-            if "regime_heat" not in {r["name"] for r in self.query("PRAGMA table_info(brain_obs)")}:
-                self.execute(f"ALTER TABLE brain_obs ADD COLUMN regime_heat {real}")
+        for bcol in ("regime_heat", "p_runner"):
+            if self.kind == "postgres":
+                self.execute(f"ALTER TABLE brain_obs ADD COLUMN IF NOT EXISTS {bcol} {real}")
+            elif bcol not in {r["name"] for r in self.query("PRAGMA table_info(brain_obs)")}:
+                self.execute(f"ALTER TABLE brain_obs ADD COLUMN {bcol} {real}")
         for col, typ in FEATURE_COLS.items():
             t = typ.format(real=real)
             if self.kind == "postgres":

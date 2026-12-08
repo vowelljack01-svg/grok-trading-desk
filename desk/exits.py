@@ -87,6 +87,9 @@ def replay(trade, path, params):
             green = True
         if tp_px and left == 1.0 and frac and mid >= tp_px:
             banked, left = frac * net_pnl_pct(trade, mid), 1.0 - frac
+        rtp = params.get("runner_tp_pct")   # conviction hold: the rest goes at the runner target
+        if rtp and left < 1.0 and left > 0 and mid >= e * (1 + rtp / 100):
+            return done(mid, "runner_tp", t)
         if not armed and hw >= act:
             armed = True
         if armed:

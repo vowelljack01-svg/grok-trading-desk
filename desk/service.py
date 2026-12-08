@@ -57,7 +57,9 @@ class Desk:
         self.edge = EdgeSizer(self, self.cfg)
         self.lab = ShadowLab(self, self.cfg)
         from .r5 import R5
-        self.r5 = R5(self, self.cfg)   # round-5 upgrades: shadow now, switched on at a round start on positive evidence
+        self.r5 = R5(self, self.cfg)
+        from .convrun import ConvRun
+        self.convrun = ConvRun(self, self.cfg)   # learned conviction = P(runner) -> tiered plan (hold / scalp / skip)   # round-5 upgrades: shadow now, switched on at a round start on positive evidence
         self.smart = None   # smart-money tracker (public on-chain trade events only; see desk/smartmoney.py)
         if (self.cfg.get("smart_money") or {}).get("enabled", True) and os.environ.get("SMART_MONEY", "1") != "0":
             try:
@@ -98,6 +100,10 @@ class Desk:
             self.regime.update(toks)
         except Exception:
             log.exception("regime update failed")
+        try:
+            self.convrun.on_scan(toks)   # per-coin history for the conviction model's live features
+        except Exception:
+            log.exception("convrun scan hook failed")
         try:
             self.r5.on_scan(toks)   # second_wave shadow observations
         except Exception:
@@ -376,6 +382,9 @@ class Desk:
             if frac >= 0.999:   # scalp take-profit: the whole position goes at the target
                 return f"scalp take-profit (+{tp:.0f}% target hit, sold all)", mid
             self.executor.partial(t, mid, frac, f"partial take-profit: +{tp:.0f}% target hit, selling {frac:.0%}, trailing the rest")
+        rtp = t.get("runner_tp_pct")   # conviction hold (desk/convrun.py): the rest goes at the runner target
+        if rtp and t.get("partial_taken") and mid >= t["entry_ref"] * (1 + rtp / 100):
+            return f"runner target (+{rtp:.0f}% hit, conviction hold sold the rest)", mid
         sr = t.get("sell_spike_ratio")
         b, s_ = tok.get("buys_5m"), tok.get("sells_5m")
         if sr and b is not None and s_ is not None and not t.get("trail_armed") and minutes_open >= 1 and s_ >= 10 \
@@ -434,7 +443,8 @@ class Desk:
         """Market heat, rolling-edge sizing and the shadow lab (variant comparison + promotion check)."""
         out = {}
         for k, fn in (("regime", lambda: self.regime.summary()), ("edge", lambda: self.edge.summary()),
-                      ("shadow_lab", lambda: self.lab.summary()), ("round5", lambda: self.r5.summary())):
+                      ("shadow_lab", lambda: self.lab.summary()), ("round5", lambda: self.r5.summary()),
+                      ("conviction", lambda: self.convrun.summary())):
             try:
                 out[k] = fn()
             except Exception as e:
@@ -475,6 +485,7 @@ class Desk:
         if self.smart is not None and os.environ.get("SMART_MONEY_STREAM", "1") != "0":
             self.smart.start()
         self.r5.start()
+        self.convrun.start()
         try:
             self.lab.load_state()   # in-flight shadow-lab observations from the previous instance
         except Exception:
