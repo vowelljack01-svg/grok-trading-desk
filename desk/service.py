@@ -107,10 +107,16 @@ class Desk:
                                  watch=watch, liq_sol=liq_sol, crowd=crowd)
 
     # ------------------------------------------------------------ manual buys from Telegram (paper; Jack, Dec 8)
-    def queue_manual_buy(self, mint):
+    def queue_manual_buy(self, mint, note=None):
+        """Paper buy request (Telegram paste, or a Claude+Grok desk call with a note) -> normal pipeline next scan."""
         q = getattr(self, "manual_q", None)
         if q is None:
             q = self.manual_q = []
+        if note:
+            if not hasattr(self, "manual_notes"):
+                self.manual_notes = {}
+            self.manual_notes[mint] = note
+            data.allow_any_origin(mint)   # desk calls can be Bags/Meteora launches, not only pump.fun
         if mint not in q:
             q.append(mint)
         return len(q)
@@ -144,7 +150,8 @@ class Desk:
                 self._manual_report(fake, "already holding it")
                 continue
             cands[:] = [c for c in cands if c.mint != m]
-            sig = {"strength": 1.0, "source": "manual", "text": "manual buy from Telegram"}
+            note = (getattr(self, "manual_notes", None) or {}).pop(m, None)
+            sig = {"strength": 1.0, "source": "manual", "text": f"desk call: {note}" if note else "manual buy from Telegram"}
             self.scout.log(m, tok["symbol"], "PROPOSE", [sig["text"]], {"signal": sig})
             out.append(Candidate(m, tok["symbol"], tok["stage"], tok, sig, clock.iso()))
         return out
@@ -639,6 +646,12 @@ class Desk:
             self.multichain.start()
         except Exception:
             log.exception("multichain start failed")
+        try:   # Claude + Grok call-chat ape calls -> paper buys through the normal pipeline (Jack, Dec 8 1:24 PM CT)
+            from .calls import Calls
+            self.calls = Calls(self, self.cfg.get("desk_calls"))
+            self.calls.start()
+        except Exception:
+            log.exception("desk calls start failed")
         try:
             self.lab.load_state()   # in-flight shadow-lab observations from the previous instance
         except Exception:
