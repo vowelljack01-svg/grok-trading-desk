@@ -10,6 +10,8 @@ revert watch (kind "r5_flag": if the next 30 trades average >= 3 pts worse than 
                first trigger and its would-be P&L, compare with the actual exit when the trade closes (table r5_rt).
 2. rt_flow   - early exit on live sell flow: down >= 6% and >= 3x more SOL sold than bought (>= 0.5 SOL) in the last 20 s,
                before the trail arms. Same shadow comparison.
+2b. gt_young - graduated_trend only on pairs younger than 1 day (older ones never move: see REPLAY). Replay-positive in both
+               chronological halves -> switched on at the round-5 start; also a shadow-lab variant for ongoing measurement.
 3. ml_gate   - learned entry model: ridge regression on every closed trade's entry features (+ narrative tags) predicting
                P&L %, refit every 30 trades; the gate skips the bottom quarter. Shadow-lab variant.
 4. chase_cap - skip vertical spikes (5m change >= 40%). Shadow-lab variant.
@@ -27,8 +29,8 @@ DEFAULTS = {"enabled": True, "rt_interval_s": 1.0, "rt_fresh_s": 15, "rt_max_dev
             "flow_ratio": 3.0, "flow_min_sol": 0.5, "flow_dd_pct": 6.0, "rt_min_n": 8, "rt_min_gain_pct": 2.0,
             "ml_alpha": 300.0, "ml_min_trades": 100, "ml_skip_q": 0.25, "chase_cap_pct": 40.0,
             "sw_min_age_min": 60, "sw_dd_lo": -40.0, "sw_dd_hi": -15.0, "sw_min_bsp": 0.2, "sw_min_vol5": 2000,
-            "sw_min_hist": 10, "sw_max_per_scan": 1, "sw_lab_room": 60}
-FLAGS = ("rt_exits", "rt_flow", "ml_gate", "chase_cap")
+            "sw_min_hist": 10, "sw_max_per_scan": 1, "sw_lab_room": 60, "gt_max_age_min": 1440}
+FLAGS = ("rt_exits", "rt_flow", "ml_gate", "chase_cap", "gt_young")
 # the replay / held-out evidence behind each upgrade (research in /workspace/r5-research; shown in /api/summary)
 REPLAY = {
     "rt_exits": "no tick history to replay; ceiling if stops filled at -16%: R3+R4 177 trades -7.1% -> -4.7%/trade "
@@ -42,6 +44,11 @@ REPLAY = {
     "second_wave": "snapshot replay (+10% / -12% / 45m, 5% round-trip costs): n=146 entries on 28 coins, older half "
                    "-5.85%, newer -5.76%/trade vs -6.4% for any scanned coin and -9.5% for the brain's candidates. "
                    "Shadow only.",
+    "gt_young": "graduated_trend on pairs >= 1 day old: 65 trades, 12% win rate, -4.4%/trade, -$10.1; older half n=32 "
+                "-3.39%/trade (-$3.46), newer half n=33 -5.40%/trade (-$6.65, 1 win); median MFE +1.4% - they never move enough "
+                "to beat ~5% round-trip costs (exits: volume faded 43, sell spike 16, no follow-through 10 of 85). Pairs < 1 day: "
+                "n=20, -7.1% older / +3.7% newer half. Since the 7:31 PM CT rules: 0 for 13, -$3.87. Enable rule: replay "
+                "positive in both halves -> on at the round-5 start.",
     "narrative": "8,547 snapshot entries: animal -7.3%, celebrity -6.5%, crypto-meta -7.0%, meme -6.7%, tech-brand -2.7% "
                  "(7 coins), none -6.8%/trade; 377 trades: no narrative clearly better. Logged + model input only.",
 }
@@ -155,6 +162,7 @@ def register_lab_variants():
     from . import shadowlab
     shadowlab.VARIANTS.setdefault("ml_gate", {"require": lambda d: d.get("ml_ok") is not False, "flag": "ml_gate"})
     shadowlab.VARIANTS.setdefault("chase_cap_40", {"require": lambda d: not d.get("chase"), "flag": "chase_cap"})
+    shadowlab.VARIANTS.setdefault("gt_young", {"require": lambda d: not d.get("gt_old"), "flag": "gt_young"})
     shadowlab.VARIANTS.setdefault("second_wave", {"only_tagged": True})
 
 
@@ -208,7 +216,8 @@ class R5:
                 self._model_try = time.time()
                 self._ensure_model()
             ns = narratives(tok.get("symbol"), tok.get("name"))
-            extra = {"narrative": ",".join(ns) or None, "chase": (tok.get("chg_5m") or 0) >= self.cfg["chase_cap_pct"]}
+            extra = {"narrative": ",".join(ns) or None, "chase": (tok.get("chg_5m") or 0) >= self.cfg["chase_cap_pct"],
+                     "gt_old": d.get("playbook") == "graduated_trend" and (tok.get("pair_age_min") or 0) >= self.cfg["gt_max_age_min"]}
             if self.model is not None:
                 pred = ridge_predict(self.model, model_x(from_tok(tok)))
                 extra.update(ml_pred=round(pred, 2), ml_ok=pred >= self.model_thr)
@@ -221,6 +230,8 @@ class R5:
         """Live gates, only for switched-on flags. Returns a reject reason or None."""
         if self.flags.get("ml_gate") and d.get("ml_ok") is False:
             return f"entry model: predicted {d.get('ml_pred'):+.1f}% is in the bottom quarter (r5 ml_gate)"
+        if self.flags.get("gt_young") and d.get("gt_old"):
+            return f"graduated_trend on a pair older than {self.cfg['gt_max_age_min'] / 60:.0f}h (r5 gt_young: 65 such trades, 12% wins)"
         if self.flags.get("chase_cap") and d.get("chase"):
             return f"vertical spike: 5m change >= {self.cfg['chase_cap_pct']:.0f}% (r5 chase_cap)"
         return None
@@ -420,9 +431,14 @@ class R5:
                 "current_usd_per_obs": (rep["variants"].get("current") or {}).get("usd_per_obs"),
                 "ok": variant in rep["promotable"]}
 
+    # replay / held-out results that were positive in both chronological halves (static: computed from the trade history)
+    REPLAY_OK = {"gt_young": {"n_skipped": 65, "older_half_skipped_avg_pct": -3.39, "newer_half_skipped_avg_pct": -5.40,
+                              "usd_saved": 10.11, "ok": True}}
+
     def evidence(self):
         return {"rt_exits": self.rt_evidence("rt_exits"), "rt_flow": self.rt_evidence("rt_flow"),
-                "ml_gate": self.lab_evidence("ml_gate"), "chase_cap": self.lab_evidence("chase_cap_40")}
+                "ml_gate": self.lab_evidence("ml_gate"), "chase_cap": self.lab_evidence("chase_cap_40"),
+                "gt_young": dict(self.REPLAY_OK["gt_young"], lab=self.lab_evidence("gt_young"))}
 
     def on_round_start(self, rnd):
         """Hooked from rounds.end_round (book lock held) -> evaluated on the r5 thread right after."""

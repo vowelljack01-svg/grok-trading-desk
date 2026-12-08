@@ -105,8 +105,9 @@ def test_round_start_switches_on_positive_evidence_with_revert_watch(desk):
     assert desk.r5.rt_evidence("rt_exits")["ok"] and not desk.r5.rt_evidence("rt_flow")["ok"]
     desk.rounds.end_round()                 # round-reset event -> r5.on_round_start(next round)
     assert desk.r5.flags["rt_exits"] and not desk.r5.flags["rt_flow"] and not desk.r5.flags["ml_gate"]
+    assert desk.r5.flags["gt_young"]       # replay-positive in both halves -> on at the round start
     pend = [p for p in desk.learner.lstate()["pending"] if p["kind"] == "r5_flag"]
-    assert [p["key"] for p in pend] == ["rt_exits"]
+    assert [p["key"] for p in pend] == ["rt_exits", "gt_young"]
     assert desk.db.get_meta("r5_flags")["rt_exits"] is True
     assert desk.r5.evaluate_round(desk.rounds.current()) is None      # once per round
     desk.learner._restore(pend[0])          # revert watch fires -> switched back off
@@ -116,7 +117,7 @@ def test_round_start_switches_on_positive_evidence_with_revert_watch(desk):
 def test_round_start_keeps_shadow_when_evidence_weak(desk):
     _rt_rows(desk, 0.5)
     rec = desk.r5.evaluate_round(5)
-    assert rec["enabled"] == [] and not any(desk.r5.flags.values())
+    assert rec["enabled"] == ["gt_young"] and [k for k, v in desk.r5.flags.items() if v] == ["gt_young"]
     _rt_rows(desk, 8.0, n=3)               # too few rows for rt_flow / still weak overall -> nothing
     assert desk.r5.evaluate_round(5) is None
 
@@ -173,7 +174,7 @@ def test_learner_does_not_claim_r5_variants(desk):
     assert out[0]["verdict"] == "keep" and not desk.brain.state.get("gate_overrides")
     assert desk.r5.lab_evidence("chase_cap_40")["ok"]
     rec = desk.r5.evaluate_round(5)
-    assert rec["enabled"] == ["chase_cap"]
+    assert rec["enabled"] == ["chase_cap", "gt_young"]
 
 
 def test_rt_anchor_corrects_biased_sol_usd(desk):
@@ -198,3 +199,15 @@ def test_rt_triggers_survive_restart(desk):
     from desk.r5 import R5
     again = R5(desk, desk.cfg)
     assert t["id"] in again.trig["rt_exits"]
+
+
+def test_gt_young_blocks_old_graduated_trend_only_when_on(desk):
+    d = desk.r5.annotate(tok(pair_age_min=5000.0), {"pre_gate": "enter", "playbook": "graduated_trend"})
+    young = desk.r5.annotate(tok(pair_age_min=300.0), {"pre_gate": "enter", "playbook": "graduated_trend"})
+    pm = desk.r5.annotate(tok(pair_age_min=5000.0), {"pre_gate": "enter", "playbook": "post_migration"})
+    assert d["gt_old"] and not young["gt_old"] and not pm["gt_old"]
+    assert desk.r5.entry_block(d) is None
+    desk.r5.set_flag("gt_young", True)
+    assert "graduated_trend" in desk.r5.entry_block(d)
+    assert desk.r5.entry_block(young) is None and desk.r5.entry_block(pm) is None
+    assert VARIANTS["gt_young"]["require"](d) is False and VARIANTS["gt_young"]["require"](young) is True
