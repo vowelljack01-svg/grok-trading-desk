@@ -19,8 +19,41 @@ def build_engine(store=None, notify=None):
         c = c.strip()
         if c in CHAINS:
             venues[c] = Kyber(c)
+    hl = None
+    if os.environ.get("TRADER_PERPS", "1") != "0":
+        from .hl import Hyperliquid
+        hl = Hyperliquid()
     return Engine(venues, DexPrices(), store=store, start_usd=float(os.environ.get("TRADER_START_USD", "500")),
-                  notify=notify)
+                  notify=notify, hl=hl)
+
+
+USDC = {"sol": "EPjFWdd5AufqSSqWnUbPDYAPiAn9LuGPJx1Gc2gVrtgk", "base": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "bsc": "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d", "eth": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+        "arb": "0xaf88d065e77c8cC2239aaf3e2f6EA5e7DD7Bc531"}
+
+
+def self_check(eng):
+    """One line per venue at startup: can we price and quote? (the Claude sandbox can't reach these APIs)."""
+    res = {}
+    for c, v in eng.venues.items():
+        try:
+            eng.refresh_prices([f"{c}:{USDC[c]}"])
+            nusd = eng.native_usd.get(c)
+            q = v.quote(v.native, USDC[c], int(10 / nusd * 10 ** v.native_decimals), native_usd=nusd) if nusd else None
+            res[c] = f"ok native=${nusd:.2f} $10->{q['out'] / 10 ** (6 if c != 'bsc' else 18):.2f} USDC impact {q['impact_pct']:.2f}% gas ${q['gas_usd']:.3f}" if q else "no native price"
+        except Exception as e:
+            res[c] = f"FAIL {str(e)[:80]}"
+    if eng.perps is not None:
+        try:
+            m = eng.perps.hl.all_markets()
+            b = eng.perps.hl.book("BTC")
+            stocks = sum(1 for k in m if ":" in k)
+            res["hl"] = f"ok {len(m)} markets ({stocks} on builder dexes) BTC {m['BTC']['mark']:.0f} ask {b['asks'][0][0]:.0f}"
+        except Exception as e:
+            res["hl"] = f"FAIL {str(e)[:80]}"
+    for c, r in res.items():
+        log.info("TRADER_SELFCHECK %s %s", c, r)
+    return res
 
 
 def start_trader(desk, tg=None):
@@ -36,7 +69,14 @@ def start_trader(desk, tg=None):
     every = float(os.environ.get("TRADER_TICK_S", "5"))
 
     def loop():
+        checked = False
         while not desk.stop_event.is_set():
+            if not checked and getattr(desk, "is_leader", False):
+                checked = True
+                try:
+                    self_check(eng)
+                except Exception as e:
+                    log.warning("trader: self check failed: %s", e)
             if getattr(desk, "is_leader", False):
                 try:
                     eng.tick()
