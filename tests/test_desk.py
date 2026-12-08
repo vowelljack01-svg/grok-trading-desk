@@ -270,3 +270,10 @@ def test_sqlite_leader_lock_and_scan_meta(desk):
     desk.scan_cycle()
     assert desk.db.get_meta("last_scan") == desk.last_scan
     assert desk.summary()["scan"]["leader"] is False or desk.summary()["scan"]["leader"] is True
+
+
+def test_pool_cap_limits_size(desk):
+    desk.cfg["risk"]["max_pct_of_liq"] = 0.03       # $120k pool -> $36 cap, under the $40 per-coin cap
+    t = open_trade(desk)
+    assert t["ticket"]["binding"] == "pool_cap"
+    assert t["size_usd"] == pytest.approx(36, abs=0.01)
