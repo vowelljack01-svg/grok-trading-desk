@@ -543,6 +543,8 @@ class Executor(_Agent):
                          vol_fade_frac=dec["plan"].get("vol_fade_frac"), entry_candles=dec.get("candles"),
                          entry_flow=dec.get("flow"))
         trade["entry_vol_5m"] = tok.get("vol_5m")
+        # never-green risk tag (Grok, Dec 7-8: never-greens have fewer 5m buys and lower mcap on both days); graded, not gated
+        tape_info = {**tape_info, "ng_risk": bool((tok.get("buys_5m") or 0) < 100 and (tok.get("mcap") or 0) < 20000)}
         trade["entry_tape"] = tape_info
         sm_ = getattr(self.desk, "smart", None)
         if sm_ is not None and tape_info.get("top_buyers"):
