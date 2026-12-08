@@ -340,9 +340,13 @@ class SmartMoney:
                                             "params": [{"mentions": [prog]}, {"commitment": "confirmed"}]}))
                     self.connected, self.error, backoff = True, None, 5
                     while not self._stop.is_set():
-                        msg = json.loads(ws.recv(timeout=90))
+                        raw = ws.recv(timeout=90)
                         self.last_msg = time.time()
                         self.msgs += 1
+                        # CPU saver: most notifications are failed txs or carry no event -> skip before JSON parsing
+                        if '"err":null' not in raw or "Program data: " not in raw:
+                            continue
+                        msg = json.loads(raw)
                         v = ((msg.get("params") or {}).get("result") or {}).get("value")
                         if v and not v.get("err"):
                             self.handle(parse_logs(v.get("logs")))
