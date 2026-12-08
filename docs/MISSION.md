@@ -1,0 +1,21 @@
+# Mission (Jack, Dec 8 2026). Read this first, every run.
+
+## Goal
+Build the deepest-thinking, best trading bot possible. It's a **conviction brain**: an ultra-disciplined, human-like trader that never sleeps and acts at machine speed. It reads who is in the coin, enters A+ setups, holds real runners, harvests, and learns from every trade.
+
+**Near-term target (Jack, 11:56 AM CT):** the line is "flat, but flat negative: consistently slightly bad". Keep the consistency and make it **consistently slightly positive**. Expectancy per trade is the number to move.
+
+## Rules (Jack's answers, Dec 8 12:02 PM CT)
+1. **Paper only** until Jack personally says go live with real money.
+2. **Claude builds, analyzes, merges and ships**, all day, without check-ins. **Grok is an advisor:** its usage runs out fast, so don't ask Grok for heavy replays or builds. Grok gives judgment, X/social reads and review. Claude does the computing (Tookie data: data-tookie branch; live: Railway logs).
+3. **Holding a proven runner for a big move (+100% or more) is fine** while the live evidence still says hold.
+4. **Sentiment from X counts as real evidence**, alongside wallet flow. Dig deep with what we have before buying anything.
+5. **Ask Jack before any spend**, unless it's a major thing that needs attention quickly.
+6. **One end-of-day update to Jack** unless something breaks.
+
+## Standing principles
+- **Trade better, not less.** No cooldowns, bans or penalties that cut trade count. Fix losses with better entries and exits inside the learning model.
+- **Trade as much as possible on paper** to learn. Rounds run by the CT day, brain changes land at day end, and days are compared. Obvious bugs get fixed right away.
+- **Think like a human trader:** read the flow, protect capital, cut fast when wrong, treat the money as your own, and stay positive (bad numbers are the next fix). Always report real net $, and never use fees as the excuse for a loss.
+- **Honest testing:** unseen days, rugs at -99%, no look-ahead (no hindsight endpoints), 2+ days before PROVEN.
+- **The brain's current beliefs live in docs/BRAIN.md** (PROVEN / BELIEVED / TESTING / DEAD). Jack's playbook is in docs/JACK.md.
