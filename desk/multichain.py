@@ -18,7 +18,7 @@ log = logging.getLogger("desk.multichain")
 # Tag mc_runner so its dollars stay separate from the Solana desk. First-pass rule, graded daily like everything else.
 CHAIN_MAP = {"base": "base", "bsc": "bsc", "ethereum": "eth", "arbitrum": "arb"}
 PAPER = {"enabled": True, "size_usd": 10.0, "min_liq": 15000, "min_vol_1h": 20000, "buy_ratio": 1.3, "min_chg_1h": 15.0,
-         "max_chg_1h": 500.0, "min_age_h": 0.25, "max_mcap": 5_000_000, "max_open": 5,
+         "max_chg_1h": 500.0, "min_age_h": 0.25, "min_avg_trade_usd": 20.0, "max_mcap": 5_000_000, "max_open": 5,
          "exits": {"tp": [[30, 0.5]], "sl_pct": 15, "trail_pct": 20, "trail_arm_pct": 20, "max_minutes": 240}}
 # Hyperliquid wallets copied on paper (Grok, Dec 8 19:00Z, from the HL leaderboard: long public records, not HFT/makers).
 # $10 margin each, 5x max; graded on fill vs theirs and PnL under source "copy".
@@ -27,7 +27,14 @@ COPY_WALLETS = [["0x6859da14835424957a1e6b397d8026b1d9ff7e1e", "hl_6859 20/32 gr
                 ["0xfeec88b13fc0be31695069f02bac18538a154e9c", "hl_feec BTC 13/17"]]
 HP_CHAIN = {"eth": 1, "bsc": 56, "base": 8453}   # honeypot.is has no Arbitrum (400 Invalid chain, Grok 19:02Z)
 DEFAULTS = {"enabled": True, "copy_wallets": COPY_WALLETS, "copy_usd": 10.0, "copy_max_lev": 5.0, "max_tax_pct": 10.0, "interval_s": 600, "follow_h": 3.0, "max_follow": 400, "top_n": 5, "paper": PAPER,
-            "feeds": ["token-profiles/latest/v1", "token-boosts/latest/v1", "token-boosts/top/v1"]}
+            "feeds": ["token-profiles/latest/v1", "token-boosts/latest/v1", "token-boosts/top/v1"],
+            # organic volume leaders the promo feeds miss (Grok, Dec 8 19:25Z): GeckoTerminal free API, paced
+            "gecko": True, "gecko_per_cycle": 2, "gecko_pause_s": 6.0}
+GECKO = "https://api.geckoterminal.com/api/v2/networks"
+# (gecko network id, DexScreener chainId)
+GECKO_NETS = [("base", "base"), ("bsc", "bsc"), ("eth", "ethereum"), ("arbitrum", "arbitrum")]
+GECKO_KINDS = ["trending_pools?duration=1h", "new_pools"]
+STABLES = {"USDC", "USDT", "DAI", "USDE", "FDUSD", "USD1", "USDS", "PYUSD", "TUSD", "WETH", "WBNB", "ETH", "BNB", "WBTC", "CBBTC"}
 META_KEY = "multichain_follow"
 
 
@@ -116,10 +123,31 @@ def honeypot(chain, token, timeout=10):
     return (not hp and info["sim_ok"]), info
 
 
+def not_a_meme(sym):
+    """Stables/majors and tokenized stocks (NVDAc, MSTRc...) sit atop the volume lists; they are not what we trade."""
+    s = (sym or "").strip()
+    return s.upper() in STABLES or (2 <= len(s) <= 6 and s[:-1].isupper() and s.endswith("c"))
+
+
+def gecko_tokens(d, net_prefix):
+    """Base-token addresses from a GeckoTerminal pools response."""
+    out = []
+    for p in (d or {}).get("data") or []:
+        bid = (((p.get("relationships") or {}).get("base_token") or {}).get("data") or {}).get("id") or ""
+        if bid.startswith(net_prefix + "_"):
+            out.append(bid[len(net_prefix) + 1:])
+    return out
+
+
 def paper_pick(r, cfg):
     """None if the row passes the mc_runner rule, else the reason it doesn't."""
     if r.get("chain") not in CHAIN_MAP:
         return "chain not tradeable"
+    if not_a_meme(r.get("symbol")):
+        return "stable/major/tokenized stock"
+    txns = (r.get("buys_1h") or 0) + (r.get("sells_1h") or 0)
+    if txns and (r.get("vol_1h") or 0) / txns < cfg.get("min_avg_trade_usd", 20):
+        return "micro-buy bot (avg trade < $%g)" % cfg.get("min_avg_trade_usd", 20)
     checks = (((r.get("liq") or 0) >= cfg["min_liq"], "pool"), ((r.get("vol_1h") or 0) >= cfg["min_vol_1h"], "volume"),
               ((r.get("buys_1h") or 0) >= cfg["buy_ratio"] * max(r.get("sells_1h") or 0, 1), "buyers lead"),
               (cfg["min_chg_1h"] <= (r.get("chg_1h") or -1e9) <= cfg["max_chg_1h"], "1h move"),
@@ -134,6 +162,25 @@ class MultiChain:
         self.cfg = {**DEFAULTS, **(cfg or {})}
         self.follow = {}
         self.last = None
+        self.gecko_i = 0
+        self.sleep = time.sleep
+
+    def gecko_fetch(self, toks):
+        """A couple of GeckoTerminal calls per cycle, rotating network x (trending 1h | new pools); ~1 call per 6 s."""
+        if not self.cfg.get("gecko"):
+            return
+        combos = [(n, k) for n in GECKO_NETS for k in GECKO_KINDS]
+        for j in range(int(self.cfg.get("gecko_per_cycle", 2))):
+            (gnet, dchain), kind = combos[self.gecko_i % len(combos)]
+            self.gecko_i += 1
+            if j:
+                self.sleep(float(self.cfg.get("gecko_pause_s", 6.0)))
+            try:
+                d = data.get_json(f"{GECKO}/{gnet}/{kind}", headers={"Accept": "application/json"}, ttl=300)
+                for a in gecko_tokens(d, gnet)[:20]:
+                    toks.setdefault(dchain, set()).add(a)
+            except Exception as e:
+                log.warning("multichain gecko %s/%s: %s", gnet, kind.split("?")[0], str(e)[:80])
 
     def fetch(self):
         toks = {}
@@ -144,6 +191,7 @@ class MultiChain:
                         toks.setdefault(x["chainId"], set()).add(x["tokenAddress"])
             except Exception as e:
                 log.warning("multichain feed %s: %s", path, str(e)[:80])
+        self.gecko_fetch(toks)
         # keep following tokens we already track even after they drop off the feeds
         for f in self.follow.values():
             toks.setdefault(f["chain"], set()).add(f["token"])

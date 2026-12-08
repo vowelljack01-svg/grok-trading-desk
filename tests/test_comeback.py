@@ -60,3 +60,11 @@ def test_revival_universe_relaxed_for_comeback_and_text():
     sig, why = revival.signal(t, rcfg)
     assert sig, why
     assert sig["text"].startswith("[revival] comeback (peak") and sig["comeback"]["peak"] == 900_000
+
+
+def test_revival_signal_rejects_micro_buy_bot():
+    rcfg = revival.cfg_of({})
+    t = {"vol_24h": 24_000, "vol_5m": 1_000, "vol_1h": 9_318, "chg_1h": 20.0, "chg_5m": 3.0, "buys_1h": 2835,
+         "sells_1h": 889, "buys_24h": 9000, "sells_24h": 3000}
+    sig, why = revival.signal(t, rcfg)
+    assert sig is None and any("micro-buy" in w for w in why)
