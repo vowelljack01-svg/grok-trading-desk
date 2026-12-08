@@ -42,7 +42,7 @@ def is_perp(d):
 def perp_order(d):
     """Desk perp call -> trader.api order dict, always on Coinbase US perps (chain "cb"): Hyperliquid is not tradable
     from the US (Jack Dec 8 2:18 PM CT), so "hl" calls are routed to Coinbase too. Token = Coinbase root symbol
-    (BTC, ETH, SOL, CDEGLD ...). Margin capped at $60 paper (BTC's 0.01 lot is ~$53 margin at 9x), leverage at 10x
+    (BTC, ETH, SOL, CDEGLD ...). Margin capped at $80 paper (BTC 0.01 lot ~$53 at 9x; SOL 5-SOL lot ~$75 at its 4x cap), leverage at 10x
     (Coinbase clips to each market's own cap)."""
     coin = str(d["coin"])
     if d["side"] == "close":
@@ -54,7 +54,7 @@ def perp_order(d):
     if d.get("tp_pct"):
         ex["tp"] = [[float(d["tp_pct"]), 1.0]]
     return {"side": "buy" if d["side"] == "long" else "sell", "chain": "cb", "token": coin,
-            "size_usd": min(float(d.get("usd") or 10), 60.0), "lev": min(float(d.get("lev") or 3), 10.0),
+            "size_usd": min(float(d.get("usd") or 10), 80.0), "lev": min(float(d.get("lev") or 3), 10.0),
             "exits": ex, "source": "desk_call"}
 
 
