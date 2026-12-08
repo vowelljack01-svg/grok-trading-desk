@@ -94,6 +94,9 @@ PLAYBOOKS["second_wave"] = {"stop_pct": 12, "activation_pct": 15, "trail_pct": 1
                             "vol_fade_frac": 0.3}
 for _pb in PLAYBOOKS.values():
     _pb.update(RIDE)
+# Grok's Tookie replay (Dec 8 9:35 AM CT, own-pool, by day): on second_wave entries the half-then-trail plan is WORSE than
+# all out at +10 (slice -6.34% vs -5.05%, wins 35% vs 48%): the second half gives the +10 back. second_wave sells all at +10.
+PLAYBOOKS["second_wave"].update({"partial_frac": 1.0, "activation_pct": 10})
 
 DEFAULTS = {"shadow_weight": 0.5, "enabled": True, "explore_pct": 0.15, "ridge_lambda": 40.0, "clip_lo": -50.0, "clip_hi": 80.0,
             "q_full": 0.65, "q_small": 0.25, "skip_ev_pct": -35.0, "pullback_pct": 12.0, "bounce_pct": 3.0,
