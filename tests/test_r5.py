@@ -235,7 +235,7 @@ def test_second_wave_live_pick_and_brain_plan(desk):
 def test_rt_live_highs_raise_the_real_stop(desk):
     t = open_trade(desk, 0.01)
     sm = desk.smart = FakeSmart()
-    desk.r5.set_flag("rt_exits", True)
+    assert not desk.r5.flags.get("rt_exits")     # must work with rt_exits OFF (as live)
     t["profit_locks"] = [[10.0, 5.0], [20.0, 12.0]]
     for px in (0.0100,) * 8 + (0.0105, 0.0110, 0.0118, 0.0124):   # steady (anchor ~1.0), then a live spike to +24% between two DexScreener marks
         sm.set(MINT, px)
@@ -244,6 +244,15 @@ def test_rt_live_highs_raise_the_real_stop(desk):
     sm.set(MINT, 0.0110)                                    # dump: closes on the live price at the lock, not at the next mark
     desk.r5.tick()
     assert t["id"] not in desk.book.open and "profit lock" in t["exit_reason"] and t["pnl_pct"] > 0
+
+
+def test_rt_stop_loss_stays_gated(desk):
+    t = open_trade(desk, 0.01)
+    sm = desk.smart = FakeSmart()
+    for px in (0.0100,) * 8 + (0.0080,):
+        sm.set(MINT, px)
+        desk.r5.tick()
+    assert t["id"] in desk.book.open     # red stop waits for the mark while rt_exits is off
 
 
 def test_rt_anchor_freezes_after_entry_samples(desk):
