@@ -186,7 +186,8 @@ class R5:
                 self.trig[k].update(v)
         self.cov = collections.Counter()
         self.anchor, self.devs = {}, collections.deque(maxlen=500)
-        self.last_live = {}   # trade id -> previous live price (two-tick high confirmation)
+        self.last_live = {}   # trade id -> (live price, swap time) of the previous distinct swap (high confirmation)
+        self.swap_ts = {}
         self.model, self.model_n, self.model_thr = None, 0, None
         self.hist = {}     # mint -> deque[(ts, price)] for second_wave
         self.sw_picks = []  # live second_wave candidates from the last scan: [(tok, signal)]
@@ -436,6 +437,7 @@ class R5:
             if now - (st.get("last") or 0) > self.cfg["rt_fresh_s"]:
                 return None, "stale"
             px, flow = st["px"] * sm.sol_usd, list(st.get("flow") or ())
+            self.swap_ts[t["id"]] = st.get("last")   # which swap this price came from (high confirmation)
         ref = t.get("last_mark") or t.get("entry_ref")
         # per-trade anchor: median of (DexScreener mark / stream price) over this trade's samples, so a biased SOL/USD
         # estimate or a pool-specific price unit cannot shift the stop; the median keeps one stale mark from moving it
@@ -477,6 +479,7 @@ class R5:
             self.anchor.pop(tid, None)
         for tid in [k for k in self.last_live if k not in open_ids]:
             self.last_live.pop(tid, None)
+            self.swap_ts.pop(tid, None)
         done = False
         for rule, d in self.trig.items():
             for tid in [k for k in d if k not in open_ids]:
@@ -513,9 +516,15 @@ class R5:
         # a new high must hold for two live ticks (SHITCAT 13:55 CT: one +68% tick 3 s after entry raised the core lock to
         # +20%, the next normal tick "broke" it and closed the trade at -7.6% in 11 s). The confirmed high is the lower of
         # this tick and the previous one, so a one-tick spike never moves the stop; a real run lags by one tick (~1 s).
+        # Grok (#8): the stream price only changes on a swap and stays fresh 15 s, so a lone bad print is re-read on every
+        # 1 s tick; confirm only against an EARLIER swap, never the same print read twice.
+        cur_ts = self.swap_ts.get(t["id"])
         prev = self.last_live.get(t["id"])
-        self.last_live[t["id"]] = px
-        conf = min(px, prev) if prev else None
+        conf = None
+        if prev is None or prev[1] != cur_ts:
+            if prev is not None:
+                conf = min(px, prev[0])
+            self.last_live[t["id"]] = (px, cur_ts)
         if conf and conf > (t.get("high_water") or t["entry_ref"]):
             px_hi, px = px, conf
             # live highs move the REAL position (Dec 8 10:20 AM CT, un-gated 11:15 AM CT: it sat behind the rt_exits
