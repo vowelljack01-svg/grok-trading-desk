@@ -105,3 +105,11 @@ def test_enforce_rules_block_only_listed_rules():
 def test_mismatched_live_price_blocks():
     ok, why, info = run(0.0005)      # live 5x the quote: wrong pool/unit, not a move
     assert not ok and info["rule"] == "mismatch"
+
+
+def test_chasing_pays_live_price_but_keeps_quote_ref():
+    ok, why, info = run(0.00012)      # live +20% over the quote
+    assert ok and info["rule"] == "chasing"
+    assert abs(tape.pay_px(tok(price=0.01), info) - 0.012) < 1e-12
+    ok, _, info = run(0.0001025)      # +2.5%: not chasing, pays the quote
+    assert tape.pay_px(tok(price=0.01), info) == 0.01

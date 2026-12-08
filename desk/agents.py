@@ -492,7 +492,10 @@ class Executor(_Agent):
         if not tape_ok:
             return self.log(c.mint, c.symbol, "NOT_FILLED", [f"tape: {tape_why}"], {"tape": tape_info}, ref=t.trade_id)
         px = tape.fill_ref(tok, tape_info, self.cfg)
-        fill = px * (1 + t.slippage_pct / 100)
+        pay = tape.pay_px(tok, tape_info, self.cfg) if tape_info.get("live") else px
+        if pay > px:
+            tape_info = {**tape_info, "pay_px": pay}   # chasing: charged at the live price, stops stay on the quote
+        fill = max(px, pay) * (1 + t.slippage_pct / 100)
         ffee = costs.fixed_fee_usd(self.desk, self.cfg)   # flat Solana tx cost (network + priority + tip) per swap
         s = self.cfg["strategy"]
         tuner_ = getattr(self.desk, "tuner", None)
