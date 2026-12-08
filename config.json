@@ -248,6 +248,9 @@
     "mode": "enforce",
     "enforce_rules": ["no_live", "mismatch", "stale", "falling", "sellers", "buyers"],
     "fill_at_worse": false,
+    "max_sell_ratio": 1.0,
+    "min_buyers": 3,
+    "_note_dec8_buyers": "Dec 8 9:00 AM CT (Claude): 53 trades since 7:58 AM CT. Live tape at entry with SOL sold >= bought: n16, -27.4%, 0 wins; buys > sells: n32, -11.9%, 7 wins. 0-2 buyers in 30 s: n15, -24.9%, 0 wins; 21+ buyers: -10.4%. Old bot: buyers_lead n34 -0.3% vs n24 -16.9%. Buy only when buyers lead (sells < buys) with 3+ buyers; the coin is re-checked next scan.",
     "_note_dec8_fill": "Dec 8 8:45 AM CT (Claude): filling at the live price while marks/stops run on the DexScreener quote stopped trades out within 1-2 s (BISONS 14:28:01->14:28:02) and two mismatched live prices filled 4-5x too high (-96%, -99%). Fills back on the quote (same source as the marks); a live price >50% off the quote blocks the buy.",
     "_note_dec8_enforce": "Dec 8 8:20 AM CT (Claude): 17 shadow-checked trades 8:00-8:15 AM CT. Flagged falling/sellers/0 buyers: 6 trades -$6.93; stale/not on-chain: 5 trades -$3.17; chasing: 4 trades -$0.78 (2 of 3 winners); tape OK: 2 trades -$1.34. Enforce all but chasing (chasing stays recorded). A blocked coin is not banned: the scout re-checks it next scan and buys once the tape is live with buyers in control. Buys now fill at the higher of quote and live price."
   },
