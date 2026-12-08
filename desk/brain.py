@@ -69,7 +69,10 @@ SCALP_TP = {"partial_tp_pct": 10, "partial_frac": 1.0}
 # So: bank HALF at +10%, trail the rest (arms at +15%, 10% off the high), and ratchet the stop once a trade is up so a
 # winner cannot turn into a loser: +10% high -> stop at +5%, +20% -> +12%, +35% -> +22% (on the entry reference).
 RIDE = {"partial_tp_pct": 10, "partial_frac": 0.5, "activation_pct": 15, "trail_pct": 10,
-        "profit_locks": [[10.0, 5.0], [20.0, 12.0], [35.0, 22.0]]}
+        "profit_locks": [[15.0, 5.0], [20.0, 12.0], [35.0, 22.0]]}
+# Dec 8 2 PM CT (Grok replay, 32 non-core trades, 1-min candles): the +10 -> +5 rung was a breakeven stop that gapped
+# through (8 first-rung exits avg -1.6%, 5 of them inside 2 min = Jack's "in and out so fast"); first rung now +15 -> +5:
+# -$7.51 -> -$4.48. Same-day tune: [10,5] stays the variant to grade on Dec 9.
 # Dec 8 (Claude, old-bot lesson): no "not green in 3-5 min" exit. The old bot (Tookie, Oct 31) tested faster exits on
 # never-green trades (sell at -8 to -20% if never +3/5/10%) on 1,617 practice trades and 58 real-path trades: worse on
 # every variant, both halves -- dips that recover outnumber the ones that bleed. Exits stay on evidence: live sell flow
