@@ -38,8 +38,11 @@ class Macro:
         from trader import api
         e = api.engine()
         hl = getattr(getattr(e, "perps", None), "hl", None)
-        if hl is None:
-            return None
+        if hl is None:   # HL trading is off (US), but its public market data still feeds the macro talk
+            if getattr(self, "_hl", None) is None:
+                from trader.hl import Hyperliquid
+                self._hl = Hyperliquid()
+            hl = self._hl
         mk = hl.all_markets()
         rows = summarize(mk, self.last)
         self.last = {r["coin"]: r["mark"] for r in rows}
