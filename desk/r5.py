@@ -497,8 +497,10 @@ class R5:
                 # a profit lock / trail hit while the trade is green closes at the live price whatever the flag: the
                 # lock was raised by live highs, so waiting 25-30 s for the next mark gives the gain back. Stop-loss
                 # closes stay behind rt_exits and its evidence.
-                lock_hit = rule == "rt_exits" and px > (t.get("fill_price") or t["entry_ref"]) and \
-                    (reason.startswith("profit lock") or reason.startswith("trailing stop"))
+                # Dec 8 1 PM CT (Grok: 7 lock exits ran +16% avg MFE and paid +0.2%, 4 gapped through the +5% lock): a lock or
+                # trail hit closes at the live price even when the tick already gapped under the fill -- the next 25-30 s
+                # mark is never better than the live price at the moment the lock broke.
+                lock_hit = rule == "rt_exits" and (reason.startswith("profit lock") or reason.startswith("trailing stop"))
                 if self.flags.get(rule) or lock_hit:
                     with book.lock:
                         if t["id"] in book.open:

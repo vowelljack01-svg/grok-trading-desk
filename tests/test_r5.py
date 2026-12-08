@@ -311,3 +311,16 @@ def test_higher_low_broken_pre_pop_cancels(desk):
     for i, px in enumerate((1.15, 0.99, 1.05)):           # pre-pop = 1.0; dips below it -> no entry
         picks = r.hl_scan({"HLyy": {**base, "price_usd": px, "chg_5m": 15.0 if i == 0 else 1.0}}, set(), now + i * 20)
     assert not picks and "HLyy" not in r.hl
+
+
+def test_rt_lock_gap_below_fill_closes_at_live(desk):
+    t = open_trade(desk, 0.01)
+    sm = desk.smart = FakeSmart()
+    t["profit_locks"] = [[10.0, 5.0]]
+    for px in (0.0100,) * 8 + (0.0112,):        # +12%: lock arms at +5%
+        sm.set(MINT, px)
+        desk.r5.tick()
+    assert t["stop"] > t["fill_price"]
+    sm.set(MINT, 0.0098)                        # one tick gaps from +12% to under the fill
+    desk.r5.tick()
+    assert t["id"] not in desk.book.open and "profit lock" in t["exit_reason"]
