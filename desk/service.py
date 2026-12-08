@@ -84,6 +84,49 @@ class Desk:
         rows += self.db.query("SELECT DISTINCT mint FROM trades WHERE closed_at >= ?", (since,))
         return {r["mint"] for r in rows}
 
+    # ------------------------------------------------------------ manual buys from Telegram (paper; Jack, Dec 8)
+    def queue_manual_buy(self, mint):
+        q = getattr(self, "manual_q", None)
+        if q is None:
+            q = self.manual_q = []
+        if mint not in q:
+            q.append(mint)
+        return len(q)
+
+    def _manual_report(self, c, text):
+        fn = getattr(self, "manual_notify", None)
+        self.audit.append("LOGGER", "MANUAL_BUY", c.mint, {"result": text})
+        if fn:
+            try:
+                fn(f"{c.symbol}: {text}")
+            except Exception:
+                log.exception("manual buy notify failed")
+
+    def _manual_candidates(self, held, cands):
+        q, self.manual_q = list(getattr(self, "manual_q", None) or []), []
+        out = []
+        if not q:
+            return out
+        try:
+            toks = self.md.lookup(q)
+        except Exception as e:
+            toks = {}
+            log.warning("manual buy lookup failed: %s", e)
+        for m in q:
+            tok = toks.get(m)
+            fake = Candidate(m, (tok or {}).get("symbol") or m[:6], (tok or {}).get("stage"), tok or {}, {}, clock.iso())
+            if not tok or not tok.get("price_usd"):
+                self._manual_report(fake, "not bought: no price for that contract yet")
+                continue
+            if m in held:
+                self._manual_report(fake, "already holding it")
+                continue
+            cands[:] = [c for c in cands if c.mint != m]
+            sig = {"strength": 1.0, "source": "manual", "text": "manual buy from Telegram"}
+            self.scout.log(m, tok["symbol"], "PROPOSE", [sig["text"]], {"signal": sig})
+            out.append(Candidate(m, tok["symbol"], tok["stage"], tok, sig, clock.iso()))
+        return out
+
     def scan_cycle(self):
         self.cycle_no += 1
         self.brain.new_scan()
@@ -170,6 +213,8 @@ class Desk:
                 continue
             self.scout.log(tok["mint"], tok["symbol"], "PROPOSE", [sig["text"]], {"signal": sig})
             cands.append(Candidate(tok["mint"], tok["symbol"], tok["stage"], tok, sig, clock.iso()))
+        manual = self._manual_candidates(held, cands)   # Telegram 'paste a contract to buy' (Jack, Dec 8)
+        cands = manual + cands
         opened = []
         locked, why = self.book.lock_state()
         max_new = int(self.cfg["scout"].get("max_new_entries_per_cycle", 0) or 0)   # 0 = unlimited
@@ -183,7 +228,10 @@ class Desk:
             try:
                 a = self.analyst.review(c)
                 sk = self.skeptic.review(a)
+                is_manual = (c.signal or {}).get("source") == "manual"
                 if sk.verdict == "REJECTED" or a.verdict != "SUPPORTED":
+                    if is_manual:
+                        self._manual_report(c, "not bought: " + "; ".join((sk.hard or [])[:2] + (a.reasons if a.verdict != "SUPPORTED" else [])[:2]))
                     continue
                 with self.book.lock:
                     t = self.risk.review(a, sk)
@@ -192,6 +240,8 @@ class Desk:
                         if tr:
                             opened.append(tr)
                             self.shadow.mark_entered(tr["mint"])
+                    if is_manual and not (t and tr):
+                        self._manual_report(c, "not bought: risk desk said no (size/limits/paused)")
             except Exception as e:
                 if data.is_rate_limited(e):   # transient API rate limit: one candidate skipped, not a desk failure
                     log.warning("pipeline skipped for %s: %s", c.symbol, str(e)[:80])

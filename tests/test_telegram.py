@@ -183,3 +183,30 @@ def test_ai_updates_new_only_after_last():
     assert [d["id"] for d in f(None, items, "3")] == []
     assert [d["id"] for d in f(None, items, None)] == ["3"]
     assert [d["id"] for d in f(None, items, "zz")] == ["3"]
+
+
+def test_paste_contract_buys_then_sell_and_sellall(desk):
+    from tests.conftest import MINT, tok
+    desk.md.toks = {}                                   # nothing scanned: only the manual buy can open it
+    f = mk(desk)
+    f._handle_update({"update_id": 9, "message": {"chat": {"id": 6804924517}, "text": MINT}})
+    assert "queued" in drain(f)[0]
+    desk.md.toks = {MINT: tok(c5=-1.0, c1h=-5.0)}        # no strategy signal: opened only because it was asked for
+    desk.md.discover = lambda ucfg, extra=(): ([], {}, [])
+    desk.scan_cycle()
+    opens = list(desk.book.open.values())
+    msgs = drain(f)
+    assert len(opens) == 1 and opens[0]["mint"] == MINT, msgs
+    assert "No open position" in f.cmd_sell("nope")
+    assert "Sold TEST" in f.cmd_sell("test")
+    assert not desk.book.open
+    assert "No open positions" in f.cmd_sellall()
+
+
+def test_manual_buy_reports_skip_reason(desk):
+    from tests.conftest import MINT
+    f = mk(desk)
+    desk.md.toks = {}
+    f.cmd_buy(MINT)
+    desk.scan_cycle()
+    assert any("no price" in m for m in drain(f) if isinstance(m, str))
