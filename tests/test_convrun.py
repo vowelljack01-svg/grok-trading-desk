@@ -1,5 +1,6 @@
 """Learned conviction = P(runner): dataset labels, model + held-out gate, tiers -> plan, live loop, revert, shadow lab."""
 import math, random
+import pytest
 
 from conftest import tok, MINT, advance
 from desk import convrun as CR, exits
@@ -158,3 +159,24 @@ def test_summary_and_live_calibration(desk):
     s = desk.convrun.summary()
     assert s["live"] and s["live_calibration"]["top"]["n"] == 1
     assert "conviction" in desk.consistency_summary()
+
+
+def test_tier_sizing_and_fixed_fees():
+    from desk import costs
+    from desk.convrun import ConvRun
+    cr = ConvRun.__new__(ConvRun)
+    cr.cfg = {"live": True, "scalp_usd": 5.0, "top_usd": 10.0, "top_max_pct_equity": 18.0, "top_size_mult_max": 2.0}
+    cr.state = {"top_size_mult": 1.0, "model": {"w": []}}
+    caps = {"per_trade_target": 9.5, "per_coin_cap": 9.5, "cash": 90, "total_exposure": 90, "mcap_cap": 300}
+    assert cr.tier_size({"conv_tier": "mid"}, 95, caps, 1.0, 0.5, 5.0)[0] == 5.0      # edge brake never takes it under $5
+    assert cr.tier_size({"conv_tier": "top"}, 95, caps, 1.0, 0.5, 5.0)[0] == 10.0     # edge brake does not touch top tier
+    cr.state["top_size_mult"] = 2.0
+    s, note, bind = cr.tier_size({"conv_tier": "top"}, 95, caps, 1.0, 1.0, 5.0)
+    assert s == pytest.approx(17.1) and bind == "top_equity_cap"                       # $20 target, 18% of $95 equity
+    assert cr.tier_size({"conv_tier": "top"}, 95, {**caps, "mcap_cap": 12}, 1.0, 1.0, 5.0)[0] == 12
+    s, why, _ = cr.tier_size({"conv_tier": "mid"}, 95, {**caps, "mcap_cap": 3.6}, 1.0, 1.0, 5.0)
+    assert s is None and "minimum" in why                                              # 3%-of-mcap cap below $5 -> skip
+    assert cr.tier_size({"conv_tier": "skip"}, 95, caps) is None
+    d = type("D", (), {"smart": type("S", (), {"sol_usd": 66.0})(), "cfg": {}})()
+    assert costs.fixed_fee_usd(d) == pytest.approx(0.066)
+    assert costs.table(d)["round_trip_fixed_pct_of_size"]["$5"] == pytest.approx(2.64)

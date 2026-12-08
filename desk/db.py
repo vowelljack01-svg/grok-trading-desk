@@ -81,6 +81,8 @@ FEATURE_COLS = {  # per-trade learning features (added by migration on existing 
     "narrative": "TEXT", "ml_pred": "{real}",
     # learned conviction (desk/convrun.py): P(runner) at entry, tier, runner target for top-tier holds
     "p_runner": "{real}", "conv_tier": "TEXT", "runner_tp_pct": "{real}",
+    # flat per-transaction Solana cost (desk/costs.py), charged on the buy and on every sell
+    "fixed_fee_usd": "{real}",
 }
 
 TRADE_COLS = ["id", "mint", "symbol", "stage", "pair", "url", "status", "opened_at", "closed_at", "entry_ref", "fill_price", "qty",

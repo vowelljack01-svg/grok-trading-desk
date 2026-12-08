@@ -29,7 +29,7 @@ class Book:
     # ---------------------------------------------------------------- valuation
     def liq_value(self, t, mid=None):
         mid = mid if mid is not None else (t.get("last_mark") or t["entry_ref"])
-        return t["qty"] * mid * (1 - t["slippage_pct"] / 100) * (1 - t["fee_pct"] / 100)
+        return t["qty"] * mid * (1 - t["slippage_pct"] / 100) * (1 - t["fee_pct"] / 100) - (t.get("fixed_fee_usd") or 0.0)
 
     def exposure(self):
         return sum(t["size_usd"] for t in self.open.values())
@@ -126,7 +126,7 @@ class Book:
         with self.lock:
             q = t["qty"] * frac
             proceeds = q * exit_fill
-            fee = proceeds * t["fee_pct"] / 100
+            fee = proceeds * t["fee_pct"] / 100 + (t.get("fixed_fee_usd") or 0.0)   # + flat Solana tx cost
             self.cash += proceeds - fee
             t["qty"] -= q
             t["realized_usd"] = (t.get("realized_usd") or 0.0) + proceeds - fee
@@ -139,7 +139,7 @@ class Book:
     def _close(self, t, exit_fill, reason):
         with self.lock:
             proceeds = t["qty"] * exit_fill
-            exit_fee = proceeds * t["fee_pct"] / 100
+            exit_fee = proceeds * t["fee_pct"] / 100 + (t.get("fixed_fee_usd") or 0.0)   # + flat Solana tx cost
             self.cash += proceeds - exit_fee
             t.update(status="closed", closed_at=clock.iso(), exit_price=exit_fill, exit_fee=exit_fee,
                      fees_usd=t["entry_fee"] + exit_fee + (t.get("partial_fees") or 0.0), exit_reason=reason,

@@ -68,7 +68,7 @@ def test_rt_live_exit_when_flag_on(desk):
     sm.set(MINT, 0.0087)
     desk.r5.tick()
     assert t["id"] not in desk.book.open and "[real-time price]" in t["exit_reason"]
-    assert -18 < t["pnl_pct"] < -12
+    assert -20 < t["pnl_pct"] < -12   # incl. fixed tx fees on both sides
 
 
 def test_rt_ignores_stale_or_mismatched_prices(desk):

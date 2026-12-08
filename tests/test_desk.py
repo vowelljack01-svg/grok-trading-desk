@@ -66,7 +66,8 @@ def test_full_pipeline_sizes_at_per_coin_cap(desk):
     assert t["ticket"]["risk_at_stop_usd"] <= 10
     assert t["fill_price"] == pytest.approx(0.01 * 1.02)
     assert t["stop"] == pytest.approx(0.01 * 0.88)
-    assert desk.book.cash == pytest.approx(100 - 40 - 0.2)
+    assert desk.book.cash == pytest.approx(100 - 40 - 0.2 - t["fixed_fee_usd"])   # + flat Solana tx cost (desk/costs.py)
+    assert t["fixed_fee_usd"] == pytest.approx(0.15)
     assert desk.alerts.events[-1][0] == "trade_open"
     agents = [r["agent"] for r in desk.db.query("SELECT agent FROM signals ORDER BY id")]
     assert agents == ["SCOUT", "ANALYST", "SKEPTIC", "RISK", "EXECUTOR"]

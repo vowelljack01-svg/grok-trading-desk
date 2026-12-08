@@ -444,7 +444,8 @@ class Desk:
         out = {}
         for k, fn in (("regime", lambda: self.regime.summary()), ("edge", lambda: self.edge.summary()),
                       ("shadow_lab", lambda: self.lab.summary()), ("round5", lambda: self.r5.summary()),
-                      ("conviction", lambda: self.convrun.summary())):
+                      ("conviction", lambda: self.convrun.summary()),
+                      ("costs", lambda: __import__("desk.costs", fromlist=["table"]).table(self))):
             try:
                 out[k] = fn()
             except Exception as e:

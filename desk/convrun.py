@@ -16,9 +16,10 @@ min_auc and the top decile's actual runner rate is >= 2x the average; otherwise 
 
 PLAN BY TIER (cutoffs = quantiles of the model's own training predictions; tuned on the older half of the history):
   top    (>= 80th pct): HOLD - sell a third at +15% (covers costs), let the rest run to +75%; -15% stop; 120 min; the
-                         5-minute no-follow-through / volume-fade / sell-spike scalper exits are off. Size x top_size_mult
-                         (1.0 until >= 20 live top-tier trades average > +2%, then the learner raises it, bounded at 1.5).
-  middle (70-80th pct): the current scalp plan (+10% sell-all where the playbook has it).
+                         5-minute no-follow-through / volume-fade / sell-spike scalper exits are off. Size $10 x top_size_mult
+                         (1.0 until >= 20 live top-tier trades average > +2%, then +0.25 per learner run up to 2.0 = $20),
+                         capped at 18% of equity; the rolling-edge brake does not shrink it.
+  middle (70-80th pct): the current scalp plan (+10% sell-all where the playbook has it) at a flat $5 (the minimum).
   bottom (< 70th pct):  skip.
 Replay (held-out last 40% of scans, brain candidates, one entry per coin per 45 min, targets filled AT the target, gapped
 stops at the observed price, 5% round-trip costs): current scalp n=165, -9.17%/trade (-$0.46 at $5) -> conviction plan
@@ -35,7 +36,10 @@ log = logging.getLogger("desk.convrun")
 
 DEFAULTS = {"enabled": True, "live": True, "run_pct": 30.0, "stop_pct": 12.0, "horizon_min": 60, "gap_min": 3,
             "window_h": 24, "max_rows": 10000, "min_rows": 1500, "l2": 10.0, "skip_q": 0.70, "top_q": 0.80,
-            "min_auc": 0.65, "refit_age_h": 2.0, "top_size_mult_max": 1.5,
+            "min_auc": 0.65, "refit_age_h": 2.0, "top_size_mult_max": 2.0,
+            # tier sizing (owner, Dec 7): scalp/middle tier a flat $5 (the minimum), top tier $10 x top_size_mult (1.0 -> 2.0 as
+            # live top-tier trades prove out = $10 -> $20), never above top_max_pct_equity of equity or any hard RISK cap
+            "scalp_usd": 5.0, "top_usd": 10.0, "top_max_pct_equity": 18.0,
             "plan": {"stop_pct": 15.0, "partial_tp_pct": 15.0, "partial_frac": 0.33, "runner_tp_pct": 75.0,
                      "time_stop_minutes": 120, "activation_pct": 500.0, "trail_pct": 25.0}}
 
@@ -394,6 +398,30 @@ class ConvRun:
             return max(1.0, min(float(self.state.get("top_size_mult", 1.0)), self.cfg["top_size_mult_max"]))
         return 1.0
 
+    def tier_size(self, d, equity, caps, regime_mult=1.0, edge_mult=1.0, min_usd=5.0):
+        """(size, note, binding) from the conviction tier, (None, reason, None) to skip, or None when no live tier applies.
+        Scalp tier: scalp_usd x regime x edge, floored at the minimum. Top tier: top_usd x top_size_mult x regime (the rolling-edge
+        brake does not shrink top-tier holds), capped at top_max_pct_equity of equity. Hard caps (market cap, liquidity, cash,
+        exposure) always apply; if they force a trade below the minimum it is skipped."""
+        tier = (d or {}).get("conv_tier")
+        if not self.live or tier not in ("top", "mid"):
+            return None
+        hard = {k: v for k, v in (caps or {}).items() if k not in ("per_trade_target", "per_coin_cap") and v is not None}
+        if tier == "top":
+            cap_eq = equity * self.cfg["top_max_pct_equity"] / 100
+            hard["top_equity_cap"] = cap_eq
+            target = self.cfg["top_usd"] * self.size_mult(d) * float(regime_mult or 1.0)
+        else:
+            if "per_coin_cap" in (caps or {}):
+                hard["per_coin_cap"] = caps["per_coin_cap"]
+            target = self.cfg["scalp_usd"] * float(regime_mult or 1.0) * float(edge_mult or 1.0)
+        bind = min(hard, key=hard.get) if hard else None
+        lim = hard[bind] if bind else target
+        if lim < min_usd:
+            return None, f"size ${lim:.2f} below the ${min_usd:g} minimum ({bind} binding) - skipped", None
+        size = round(max(min_usd, min(target, lim)), 2)
+        return size, f"{tier} tier ${size:.2f} (target ${target:.2f})", (bind if size >= lim - 0.01 else f"conviction_{tier}")
+
     def plan_for(self, d, base_plan):
         """Exit plan for the shadow lab / replay (exits.replay keys)."""
         if (d or {}).get("conv_tier") == "top":
@@ -467,6 +495,11 @@ class ConvRun:
                "model": {k: m.get(k) for k in ("version", "trained_at", "rows", "heldout_auc")} if m else None,
                "thresholds": {"skip_below": round(m["skip_thr"], 4), "top_from": round(m["top_thr"], 4)} if m else None,
                "top_plan": self.cfg["plan"], "top_size_mult": self.state.get("top_size_mult", 1.0),
+               "sizing": {"skip": 0, "mid_usd": self.cfg["scalp_usd"],
+                          "top_usd": round(self.cfg["top_usd"] * self.size_mult({"conv_tier": "top"}), 2),
+                          "top_max_usd": round(self.cfg["top_usd"] * self.cfg["top_size_mult_max"], 2),
+                          "top_max_pct_equity": self.cfg["top_max_pct_equity"],
+                          "rule": "caps always apply (3% of mcap, liquidity, cash, exposure); skip if they force < minimum"},
                "last_refit": {k: rep.get(k) for k in ("ts", "rows", "heldout_n", "heldout_auc", "heldout_runner_rate",
                                                       "top_decile_runner_rate", "adopted", "why", "seconds")},
                "heldout_calibration": rep.get("calibration"), "refits": self.state.get("reports"), "busy": self._busy}

@@ -298,7 +298,7 @@ class R5:
     def _pct_at(t, px):
         fill = px * (1 - (t.get("slippage_pct") or 0) / 100)
         proceeds = (t.get("qty") or 0) * fill
-        fee = proceeds * (t.get("fee_pct") or 0) / 100
+        fee = proceeds * (t.get("fee_pct") or 0) / 100 + (t.get("fixed_fee_usd") or 0)
         size = t.get("size_usd") or 0
         pnl = (t.get("realized_usd") or 0) + proceeds - fee - size - (t.get("entry_fee") or 0)
         return round(pnl / size * 100, 2) if size else None

@@ -105,7 +105,7 @@
     "max_total_exposure_pct": 100,
     "daily_loss_limit_pct": 30,
     "daily_loss_lock_enabled": false,
-    "min_trade_usd": 2,
+    "min_trade_usd": 5,
     "loss_streak": {
       "pause_enabled": false,
       "pause_after": 3,

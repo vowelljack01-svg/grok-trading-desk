@@ -6,10 +6,12 @@ Per playbook once that playbook has `per_playbook_min_n` closed trades in the wi
 It only resizes inside RISK's existing caps; it never pauses trading (owner: no loss-streak pause).
 Replay (R3+R4, 168 trades, N=30, k=0.25): -$31.53 -> -$20.23 (-$0.188 -> -$0.120/trade). That gain is the smaller average size
 (0.63x) during a losing stretch -- a flat 0.63x would have done about the same (-$20.02) -- so it is a risk brake that scales
-back up automatically once the rolling edge turns positive, not a timing edge (yet)."""
+back up automatically once the rolling edge turns positive, not a timing edge (yet).
+Dec 7 (owner): floor raised 0.5x -> 0.8x (it sat pinned at 0.5x), and with the learned conviction tiers live it no longer
+shrinks top-tier holds at all; middle-tier trades are floored at the $5 minimum anyway (desk/convrun.py tier_size)."""
 import statistics
 
-DEFAULTS = {"enabled": True, "window": 30, "k": 0.25, "lo": 0.5, "hi": 1.5, "min_n": 10, "per_playbook": True,
+DEFAULTS = {"enabled": True, "window": 30, "k": 0.25, "lo": 0.8, "hi": 1.5, "min_n": 10, "per_playbook": True,
             "per_playbook_min_n": 20, "var_floor": 0.01, "cache_s": 30}
 
 

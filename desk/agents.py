@@ -9,7 +9,7 @@
 """
 import datetime, re
 from dataclasses import dataclass, field
-from . import clock, exits, strategy
+from . import clock, costs, exits, strategy
 
 _RISK_SEAL = object()  # only RiskAgent holds this; Executor refuses tickets without it
 
@@ -293,9 +293,9 @@ class Risk(_Agent):
         binding = min(caps, key=caps.get)
         size = round(caps[binding], 2)          # start at the largest allowed and only ever shrink
         if size < r["min_trade_usd"]:
-            if tuner_info.get("tuner_mult", 1) < 1 and binding == "per_trade_target" and min(
+            if binding == "per_trade_target" and min(
                     v for k, v in caps.items() if k != "per_trade_target") >= r["min_trade_usd"]:
-                size = r["min_trade_usd"]          # a tuner shrink never drops a trade below the minimum size
+                size = r["min_trade_usd"]          # a soft size target (stage / tuner shrink) never drops a trade below the minimum
             else:
                 return reject([f"size ${size:.2f} below minimum ({binding} binding)"])
         fails = strategy.filters(tok, self.cfg, size_usd=size)
@@ -334,8 +334,6 @@ class Risk(_Agent):
                 (r5.entry_block(decision) if r5 is not None else None)   # r5: only flags switched on at a round start
             if blk:
                 return reject([blk])
-            if cr is not None:   # top conviction tier: learned size multiplier (1.0 until live top-tier trades prove it)
-                rmult = rmult * cr.size_mult(decision)
             tuner_info = {**tuner_info, "regime_heat": heat, "regime_mult": rmult, "edge_mult": emult, "edge": einfo}
         if decision:
             # multi-factor entry brain: enter / enter small / wait for pullback or confirmation / skip / explore
@@ -375,6 +373,15 @@ class Risk(_Agent):
                     if others < r["min_trade_usd"]:
                         return reject([f"size ${size:.2f} below minimum"])
                     size = r["min_trade_usd"]    # brain shrink never drops below the minimum trade size
+            tsz = cr.tier_size(decision, self.book.equity(), caps, tuner_info.get("regime_mult", 1.0),
+                               tuner_info.get("edge_mult", 1.0), r["min_trade_usd"]) if cr is not None else None
+            if tsz is not None:   # learned conviction tier sets the size: scalp ~$5, proven top-tier holds $10-20 (caps still apply)
+                if tsz[0] is None:
+                    return reject([tsz[1]])
+                size = tsz[0]
+                binding = tsz[2] or binding
+                decision = {**decision, "tier_size": tsz[1]}
+                tuner_info = {**tuner_info, "brain": decision}
         tid = f"{re.sub('[^A-Za-z0-9]', '', c.symbol)[:8] or 'X'}-{c.mint[:4]}-{clock.now():%Y%m%d%H%M%S}"
         t = Ticket(tid, a, sk, tok, size, stop, {k: round(v, 2) for k, v in caps.items()}, binding,
                    round(size * loss_frac, 2), st["slippage_pct"], st["fee_pct"],
@@ -430,6 +437,7 @@ class Executor(_Agent):
             return self.log(c.mint, c.symbol, "NOT_FILLED", ["would breach max exposure"], ref=t.trade_id)
         px = tok["price_usd"]
         fill = px * (1 + t.slippage_pct / 100)
+        ffee = costs.fixed_fee_usd(self.desk, self.cfg)   # flat Solana tx cost (network + priority + tip) per swap
         s = self.cfg["strategy"]
         tuner_ = getattr(self.desk, "tuner", None)
         variant = tuner_.exit_variant(tok["stage"]) if tuner_ is not None else "baseline"
@@ -446,7 +454,7 @@ class Executor(_Agent):
         trade = {"id": t.trade_id, "mint": c.mint, "symbol": c.symbol, "stage": tok["stage"], "pair": tok["pair"], "url": tok["url"],
                  "status": "open", "opened_at": clock.iso(), "entry_ref": px, "fill_price": fill, "qty": t.size_usd / fill,
                  "size_usd": t.size_usd, "slippage_pct": t.slippage_pct, "fee_pct": t.fee_pct,
-                 "entry_fee": t.size_usd * t.fee_pct / 100, "stop": px * (1 - vp["stop_pct"] / 100), "activation_price": px * (1 + vp["activation_pct"] / 100),
+                 "entry_fee": t.size_usd * t.fee_pct / 100 + ffee, "fixed_fee_usd": ffee, "stop": px * (1 - vp["stop_pct"] / 100), "activation_price": px * (1 + vp["activation_pct"] / 100),
                  "trail_pct": vp["trail_pct"],
                  "trail_armed": False, "trail_stop": None, "high_water": px, "low_water": px,
                  "last_mark": px, "last_mark_at": clock.iso(), "last_liq": tok.get("liq_usd"),
