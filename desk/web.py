@@ -43,7 +43,7 @@ const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&g
 async function load(){try{const d=await (await fetch("/api/summary",{cache:"no-store"})).json();
 const st=$("st");st.textContent=d.status;st.style.background=d.status=="SCANNING"?"#14532d":d.status=="LOCKED"?"#7f1d1d":"#713f12";
 $("lock").textContent=d.lock_reason?("Locked: "+d.lock_reason):"";$("upd").textContent=d.updated_local;
-(()=>{const h=d.headline;if(h&&!h.error){$("bal").innerHTML=`${esc(h.label)}: ${usd(h.balance)} <span class="${sg(h.pnl_usd)}" style="font-size:.6em">(${h.pnl_usd>=0?"+":"-"}$${Math.abs(h.pnl_usd).toFixed(2)} on $${Math.round(h.start_balance)} start)</span>`;$("headline").innerHTML=`${esc(h.progress)} trades · resets to $0 next round`;}else{$("bal").textContent=usd(d.balance);$("headline").innerHTML=``}})();
+(()=>{const h=d.headline;if(h&&!h.error){$("bal").innerHTML=`${esc(h.label)}: ${usd(h.balance)} <span class="${sg(h.pnl_usd)}" style="font-size:.6em">(${h.pnl_usd>=0?"+":"-"}$${Math.abs(h.pnl_usd).toFixed(2)} on $${Math.round(h.start_balance)} start)</span>`;$("headline").innerHTML=`${esc(h.progress)} trades · resets to $0 next round`+(h.all_time_pnl_usd==null?"":` · <b>all rounds: <span class="${sg(h.all_time_pnl_usd)}">${h.all_time_pnl_usd>=0?"+":"-"}$${Math.abs(h.all_time_pnl_usd).toFixed(2)}</span></b>`);}else{$("bal").textContent=usd(d.balance);$("headline").innerHTML=``}})();
 const b=d.daily_loss_budget||{};const pct=Math.min(100,b.used_pct_of_budget||0);
 $("bud").textContent=`${usd(b.used_usd||0)} of ${usd(b.limit_usd||0)} (${b.limit_pct}%)`;
 const bar=$("bar");bar.style.width=pct+"%";bar.style.background=pct>=100?"#ef4444":pct>=60?"#eab308":"#22c55e";

@@ -1,0 +1,45 @@
+"""One compact log line per closed trade (paper only), so trades can be studied from the Railway logs alone.
+
+Each line starts with TRADE_CLOSED followed by JSON. On the first boot after this was added, every closed trade already
+in the DB is written once (TRADE_HISTORY lines), guarded by a meta flag so redeploys don't repeat it."""
+import json, logging
+
+log = logging.getLogger("desk.trades")
+
+FIELDS = ("id", "symbol", "mint", "stage", "strategy", "playbook", "round", "opened_at", "closed_at", "size_usd",
+          "pnl_usd", "pnl_pct", "fees_usd", "entry_ref", "fill_price", "exit_price", "exit_reason", "mfe_pct", "mae_pct",
+          "liq_at_entry", "mcap_at_entry", "p_runner", "conv_tier", "trade_style", "tuner_explore")
+DUMP_FLAG = "tradelog_history_dumped_v1"
+
+
+def compact(t):
+    out = {}
+    for k in FIELDS:
+        v = t.get(k)
+        if v is None:
+            continue
+        if isinstance(v, float):
+            v = round(v, 6 if k in ("entry_ref", "fill_price", "exit_price") else 3)
+        out[k] = v
+    return out
+
+
+def closed(t):
+    try:
+        log.info("TRADE_CLOSED %s", json.dumps(compact(t), separators=(",", ":"), default=str))
+    except Exception as e:
+        log.warning("trade log failed: %s", e)
+
+
+def dump_history_once(db):
+    try:
+        if db.get_meta(DUMP_FLAG):
+            return 0
+        rows = [dict(r) for r in db.query("SELECT * FROM trades WHERE status='closed' ORDER BY closed_at")]
+        for r in rows:
+            log.info("TRADE_HISTORY %s", json.dumps(compact(r), separators=(",", ":"), default=str))
+        db.set_meta(DUMP_FLAG, {"n": len(rows)})
+        return len(rows)
+    except Exception as e:
+        log.warning("trade history dump failed: %s", e)
+        return 0

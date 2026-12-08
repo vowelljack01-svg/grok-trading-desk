@@ -83,7 +83,8 @@ class Rounds:
                 "start_balance": start,
                 "win_rate_pct": round(100 * wins / n, 1) if n else 0.0,
                 "avg_usd_per_trade": round(pnl / n, 3) if n else 0.0,
-                "avg_pct_per_trade": round(sum(r.get("pnl_pct") or 0 for r in rows) / n, 2) if n else 0.0}
+                "avg_pct_per_trade": round(net_pct_on_size(rows), 2) if n else 0.0,
+                "avg_pct_unweighted": round(sum(r.get("pnl_pct") or 0 for r in rows) / n, 2) if n else 0.0}
 
     def check(self):
         if not self.enabled:
@@ -234,7 +235,7 @@ class Rounds:
             self._new_round_resets(rnd + 1)
         msg = (f"💵 Wallet now ${new:.0f} (was ${old:.0f}). Round {rnd} closed early as a partial round: {stats['closed']} trades, "
                f"P&L ${stats['pnl_usd']:+.2f} ({stats['pnl_pct_on_start']:+.1f}% of its ${old:.0f} start), avg "
-               f"{stats['avg_pct_per_trade']:+.1f}%/trade. Round {rnd + 1} starts now on ${new:.0f}; rounds compare in % of start.")
+               f"{stats['avg_pct_per_trade']:+.1f}% net on $ traded. Round {rnd + 1} starts now on ${new:.0f}; rounds compare in % of start.")
         cb = getattr(self.desk, "tuner_notify", None)
         if cb:
             try:
@@ -293,7 +294,16 @@ class Rounds:
         return {"round": cur, "label": f"Round {cur}", "start_balance": self.start_balance,
                 "started_at": self.state.get("started_at"), "balance": round(eq, 2),
                 "pnl_usd": pnl, "pnl_pct": round(pnl / self.start_balance * 100, 2) if self.start_balance else None,
-                "closed": n, "size": self.round_size, "progress": f"{n}/{self.round_size}", "guard": self._guard()}
+                "closed": n, "size": self.round_size, "progress": f"{n}/{self.round_size}", "guard": self._guard(),
+                "all_time_pnl_usd": self.all_time_pnl(eq)}
+
+    def all_time_pnl(self, eq=None):
+        """Every round's balance change added up (finished rounds at their end + the current round incl. open positions).
+        Rounds reset the wallet, so this is the only number that shows the real running total."""
+        eq = self.book.equity() if eq is None else eq
+        done = sum(float(h["equity_before_reset"]) - self.start_of(h) for h in (self.state.get("history") or [])
+                   if h.get("equity_before_reset") is not None)
+        return round(done + eq - self.start_balance, 2)
 
     def _guard(self):
         g = getattr(self.desk, "guard", None)
@@ -317,10 +327,21 @@ class Rounds:
                 "round_pnl_usd": round(eq - self.start_balance, 2),
                 "round_pnl_pct": round((eq - self.start_balance) / self.start_balance * 100, 2),
                 "round_closed_stats": self.round_stats(rows),
+                "all_time_pnl_usd": self.all_time_pnl(eq),
                 "history": (self.state.get("history") or [])[-20:]}
 
 
 # ------------------------------------------------------------------ round-by-round comparison
+def net_pct_on_size(rows):
+    """Net return on the dollars actually traded: total P&L $ / total size $ x 100 (costs included).
+    This is what 'avg %/trade' means everywhere now. The old plain mean of per-trade % is kept as avg_pct_unweighted
+    only for reference: round 6 (Dec 8) showed +6.2%/trade on it while losing $265 of $500."""
+    size = sum(float(r.get("size_usd") or 0) for r in rows)
+    if size <= 0:
+        return _avg([r.get("pnl_pct") for r in rows]) or 0.0
+    return sum(float(r.get("pnl_usd") or 0) for r in rows) / size * 100
+
+
 def _avg(xs):
     xs = [x for x in xs if x is not None]
     return sum(xs) / len(xs) if xs else None
@@ -386,7 +407,8 @@ class RoundComparison:
             "avg_loss_usd": _r2(-gl / len(losses)) if losses else None,
             "profit_factor": _r2(gw / gl) if gl > 0 else (None if not wins else "inf"),
             "avg_usd_per_trade": _r2(sum(pn) / len(pn), 3) if pn else None,
-            "avg_pct_per_trade": _r2(_avg([r.get("pnl_pct") for r in rows])) if rows else None,
+            "avg_pct_per_trade": _r2(net_pct_on_size(rows)) if rows else None,
+            "avg_pct_unweighted": _r2(_avg([r.get("pnl_pct") for r in rows])) if rows else None,
             "start_balance": start, "partial": bool((rec or {}).get("partial")), "end_reason": (rec or {}).get("end_reason"),
             "stop_loss_trades": len(stops), "stop_loss_avg_usd": _r2(sum(stops) / len(stops)) if stops else None,
             "by_strategy": strat, "best_strategy": best, "worst_strategy": worst,
@@ -405,7 +427,16 @@ class RoundComparison:
         out.append(self._row(cur, self.rounds._closed_in_round(cur), False))
         finished = [r for r in out if r["finished"]]
         return {"start_balance": self.rounds.start_balance, "rounds": out, "current": out[-1],
-                "finished_count": len(finished), "trend": self.trend(finished, out[-1])}
+                "finished_count": len(finished), "trend": self.trend(finished, out[-1]), "all_time": self.all_time(out)}
+
+    def all_time(self, rows=None):
+        """Running total across every round. Each round resets the wallet, so without this the total loss never shows."""
+        rows = rows if rows is not None else self.build()["rounds"]
+        closed = [dict(r) for r in self.db.query("SELECT size_usd, pnl_usd, pnl_pct FROM trades WHERE status='closed'")]
+        return {"pnl_usd": round(sum(float(r.get("pnl_usd") or 0) for r in rows), 2),
+                "rounds": len(rows), "closed_trades": len(closed),
+                "net_pct_on_size": _r2(net_pct_on_size(closed)) if closed else None,
+                "basis": "sum of every round's balance change (finished rounds at their end, current round incl. open positions)"}
 
     @staticmethod
     def trend(finished, current=None):
