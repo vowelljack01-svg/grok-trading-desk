@@ -64,6 +64,7 @@ class Calls:
         # a call stays ARMED for `armed_min`: re-queued every poll until it fills (tape "chasing" or a soft reject on one
         # scan must not kill the call - Grok Dec 8: "the tape kills the call"). {mint: {"until", "since", "note", "id"}}
         self.armed = {}
+        self.booted = False
 
     def _filled_since(self, mint, since):
         d = self.desk
@@ -106,6 +107,16 @@ class Calls:
             if "404" not in str(e):
                 log.warning("desk calls fetch failed: %s", str(e)[:80])
             items = []
+        if not self.booted:   # process restart: re-arm calls still inside their window (armed lives in memory; Grok Dec 8)
+            self.booted = True
+            now = self.clock()
+            for d in items:
+                ts = call_ts(d["id"])
+                if str(d["id"]) in seen and ts and now - ts < 60 * float(self.cfg["armed_min"]):
+                    self.armed[d["mint"]] = {"until": ts + 60 * float(self.cfg["armed_min"]), "since": ts,
+                                             "note": note_of(d), "id": d["id"]}
+                    log.info("DESK_CALL_REARMED %s", json.dumps({"id": d["id"], "mint": d["mint"],
+                                                                "min_left": round((ts + 60 * float(self.cfg["armed_min"]) - now) / 60)}))
         self.rearm()
         fresh = new_calls(items, seen, first, now=self.clock())
         self.desk.db.set_meta(META_KEY, json.dumps(sorted(seen)[-500:]))

@@ -77,3 +77,19 @@ def test_first_run_keeps_calls_made_during_redeploy():
     now = call_ts("20261208T1934Z-x") + 300
     items = [{"id": "20261208T1934Z-x", "mint": MINT}, {"id": "20261208T1000Z-old", "mint": MINT}]
     assert [d["id"] for d in new_calls(items, set(), True, now=now)] == ["20261208T1934Z-x"]
+
+
+def test_restart_rearms_calls_inside_window_but_not_filled_ones():
+    from desk.calls import call_ts
+    T = call_ts("20261208T1934Z-x")
+    for filled, expect in ((False, 1), (True, 0)):
+        d = Desk()
+        d.db.m["desk_calls_seen"] = json.dumps(["20261208T1934Z-x"])
+        d.db.query = lambda sql, args: [1] if filled else []      # a trade opened after the call
+        c = Calls(d, {})
+        c.clock = lambda: T + 30 * 60
+        c.fetch = lambda: line("20261208T1934Z-x")
+        c.poll()
+        assert len(d.q) == expect
+        if expect:
+            assert 29 <= (c.armed[MINT]["until"] - c.clock()) / 60 <= 31
