@@ -32,7 +32,12 @@ DEFAULTS = {"enabled": True, "mode": "enforce", "fresh_s": 20, "max_below_pct": 
             "playbook_min": {},          # config.json: {"graduated_trend": {"buy_sol": 5.0}}
             "shadow_min_buy_sol": 5.0,   # recorded on every buy (would_thin_all) to grade a global floor on Dec 9
             # rules that block in enforce mode; the rest are recorded only (would_block) so they can be judged in $
-            "enforce_rules": ["no_live", "mismatch", "stale", "falling", "sellers", "buyers", "thin"]}
+            # fragile (Dec 8 2:30 PM CT, Jeje): the few wallets that just made the pop hold enough to push price through our
+            # -12% stop by themselves. Jeje: $10.4k pool, 3 wallets bought ~2.4 SOL each in 40 s, we bought the exact top,
+            # one 4 SOL sell = -12% stop in 40 s. A pop on a deep pool or a crowd still trades; this one waits for the
+            # pullback / higher-low entry instead of buying the top.
+            "fragile_top_n": 3, "fragile_pool_pct": 6.0,
+            "enforce_rules": ["no_live", "mismatch", "stale", "falling", "sellers", "buyers", "thin", "fragile"]}
 
 
 def cfg_of(cfg):
@@ -54,7 +59,7 @@ def read(desk, mint, now=None):
         if not st or not st.get("px"):
             return {"why": "coin not seen on-chain"}
         last, px, flow = st.get("last") or 0, st["px"], list(st.get("flow") or ())
-    return {"px_usd": px * sol_usd, "age_s": round(now - last, 1), "flow": flow, "now": now}
+    return {"px_usd": px * sol_usd, "age_s": round(now - last, 1), "flow": flow, "now": now, "sol_usd": sol_usd}
 
 
 def check(desk, tok, cfg=None, now=None):
@@ -93,6 +98,9 @@ def check(desk, tok, cfg=None, now=None):
         top_ = sorted(tb.items(), key=lambda kv: -kv[1])[:10]
         info["top_buyers"] = [w for w, _ in top_]
         info["top_buyers_sol"] = [round(v, 4) for _, v in top_]
+        liq_ = float(tok.get("liq_usd") or 0)
+        topn_usd = sum(v for _, v in top_[:int(c["fragile_top_n"])]) * float(r.get("sol_usd") or 0)
+        info["top_pool_pct"] = round(topn_usd / liq_ * 100, 2) if liq_ > 0 else None
         # entry selection features (Dec 8, never-green study): one whale making the pop vs a crowd; crowd arriving or not
         fl = list(r["flow"])
         now_ = r["now"]
@@ -127,6 +135,11 @@ def check(desk, tok, cfg=None, now=None):
         elif len(buyers) < c["min_buyers"]:
             rule = "buyers"
             why = f"only {len(buyers)} buyer(s) in {c['flow_s']}s"
+        elif info["top_pool_pct"] is not None and tok.get("stage") != "bonding_curve" \
+                and info["top_pool_pct"] >= float(c["fragile_pool_pct"]):
+            rule = "fragile"
+            why = (f"fragile pop: top {int(c['fragile_top_n'])} fresh buyers hold {info['top_pool_pct']:.1f}% of the "
+                   f"${liq_:,.0f} pool, enough to dump it through our stop; wait for the pullback")
         else:
             sm = (c.get("stage_min") or {}).get(tok.get("stage")) or {}
             pm = (c.get("playbook_min") or {}).get(tok.get("playbook")) or {}
