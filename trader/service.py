@@ -27,24 +27,38 @@ def build_engine(store=None, notify=None):
                   notify=notify, hl=hl)
 
 
-USDC = {"sol": "EPjFWdd5AufqSSqWnUbPDYAPiAn9LuGPJx1Gc2gVrtgk", "base": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
-        "bsc": "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d", "eth": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
-        "arb": "0xaf88d065e77c8cC2239aaf3e2f6EA5e7DD7Bc531"}
+# self-check targets per chain: stablecoin first, then a big native token (one success = venue works)
+CHECK = {"sol": ["EPjFWdd5AufqSSqWnUbPDYAPiAn9LuGPJx1Gc2gVrtgk", "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN",
+                 "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"],
+         "base": ["0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"],
+         "bsc": ["0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d"],
+         "eth": ["0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"],
+         "arb": ["0xaf88d065e77c8cC2239aaf3e2f6EA5e7DD7Bc531", "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",
+                 "0x912CE59144191C1204E64559FE8253a0e49E6548"]}
 
 
 def self_check(eng):
     """One line per venue at startup: can we price and quote? (the Claude sandbox can't reach these APIs)."""
     res = {}
     for c, v in eng.venues.items():
-        step = "price"
-        try:
-            eng.refresh_prices([f"{c}:{USDC[c]}"])
-            nusd = eng.native_usd.get(c)
-            step = "quote"
-            q = v.quote(v.native, USDC[c], int(10 / nusd * 10 ** v.native_decimals), native_usd=nusd) if nusd else None
-            res[c] = f"ok native=${nusd:.2f} $10->{q['out'] / 10 ** (6 if c != 'bsc' else 18):.2f} USDC impact {q['impact_pct']:.2f}% gas ${q['gas_usd']:.3f}" if q else "no native price"
-        except Exception as e:
-            res[c] = f"FAIL at {step}: {str(e)[:80]}"
+        fails = []
+        for tok in CHECK.get(c, []):
+            step = "price"
+            try:
+                eng.refresh_prices([f"{c}:{tok}"])
+                nusd = eng.native_usd.get(c)
+                mark = eng.px.get(f"{c}:{tok}")
+                if not nusd or not mark:
+                    raise RuntimeError("no price")
+                step = "quote"
+                q = v.quote(v.native, tok, int(10 / nusd * 10 ** v.native_decimals), native_usd=nusd)
+                res[c] = (f"ok native=${nusd:.2f} $10 -> {tok[:6]} impact {q['impact_pct']:.2f}% gas ${q['gas_usd']:.3f} "
+                          f"via {q['route']}" + (f" (failed first: {'; '.join(fails)})" if fails else ""))
+                break
+            except Exception as e:
+                fails.append(f"{tok[:6]} at {step}: {str(e)[:90]}")
+        else:
+            res[c] = "FAIL " + "; ".join(fails)
     if eng.perps is not None:
         try:
             m = eng.perps.hl.all_markets()

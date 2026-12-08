@@ -33,8 +33,11 @@ class Jupiter:
         p = {"inputMint": token_in, "outputMint": token_out, "amount": int(amount_raw), "slippageBps": 300}
         try:
             q = self._call("/swap/v2/order", p)
-        except NetError:
-            q = self._call("/swap/v1/quote", p)
+        except NetError as e2:
+            try:
+                q = self._call("/swap/v1/quote", p)
+            except NetError as e1:
+                raise NetError(f"v2: {e2} | v1: {e1}") from None
         if not isinstance(q, dict) or not q.get("outAmount"):
             msg = (q or {}).get("error") or (q or {}).get("errorMessage") if isinstance(q, dict) else None
             raise NetError(f"no route ({msg or 'empty'})")
