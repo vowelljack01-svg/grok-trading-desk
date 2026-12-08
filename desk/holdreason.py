@@ -52,7 +52,7 @@ def evidence(t, tok, flow, c, now=None):
     return ev
 
 
-def stream_features(t, flow, now=None, window_s=60, sol_usd=None, since=None):
+def stream_features(t, flow, now=None, window_s=60, sol_usd=None, since=None, watch=None, liq_sol=None):
     """Wallet-level picture of the dip from the live stream (the part the old data never had)."""
     if not flow:
         return None
@@ -87,13 +87,18 @@ def stream_features(t, flow, now=None, window_s=60, sol_usd=None, since=None):
              "early_buyers": len(early), "early_sold": len(early_sold),
              "dip_buyers_after": len({x[3] for x in after if x[1]}) if since else None,
              "dip_buy_sol_after": round(sum(x[2] for x in after if x[1]), 3) if since else None}
+    if watch:
+        sold = {w: v for w, v in watch.items() if v[0]}
+        extra.update(top_sold_full=len(sold), top_sold_sol=round(sum(v[1] for v in sold.values()), 3))
+    if liq_sol:
+        extra["max_sell_pct_pool"] = round(ms / liq_sol * 100, 2)
     return {**extra, "buy_sol": round(sum(x[2] for x in buys), 3), "sell_sol": round(sum(x[2] for x in sells), 3),
             "buyers": len({x[3] for x in buys}), "sellers": len({x[3] for x in sells}),
             "max_sell": round(max([x[2] for x in sells] or [0.0]), 3), "max_buy": round(max([x[2] for x in buys] or [0.0]), 3),
             "top_buyers_known": len(top), "top_buyers_sold": len(top_sold), "n": len(w)}
 
 
-def decide(t, tok, mid, flow, cfg, now=None, sol_usd=None):
+def decide(t, tok, mid, flow, cfg, now=None, sol_usd=None, watch=None, liq_sol=None):
     """Called when the fixed stop-loss would fire. Returns (hold: bool, note: str). Records the evidence on the trade."""
     c = cfg_of(cfg)
     if not c["enabled"]:
@@ -117,10 +122,10 @@ def decide(t, tok, mid, flow, cfg, now=None, sol_usd=None):
         h["vetoed"] = "dump"   # shadow: graded at day end (Grok: small heavy dips are a coin flip, 48/49)
     if not h.get("first_hit_pct"):
         h.update(first_hit_pct=round(pct, 2), first_hit_at=now or time.time(), first_score=score,
-                 first_evidence={k: v for k, v in ev.items()}, first_stream=stream_features(t, flow, now, sol_usd=sol_usd),
+                 first_evidence={k: v for k, v in ev.items()}, first_stream=stream_features(t, flow, now, sol_usd=sol_usd, watch=watch, liq_sol=liq_sol),
                  first_vm=round(tok["vol_5m"] / tok["mcap"], 4) if tok.get("vol_5m") is not None and tok.get("mcap") else None,
                  first_mcap=tok.get("mcap"))
-    h["last_stream"] = stream_features(t, flow, now, sol_usd=sol_usd, since=h.get("first_hit_at"))
+    h["last_stream"] = stream_features(t, flow, now, sol_usd=sol_usd, since=h.get("first_hit_at"), watch=watch, liq_sol=liq_sol)
     h.update(last_score=score, last_pct=round(pct, 2), marks=h.get("marks", 0) + 1, mode=c["mode"],
              would_hold=bool(h.get("would_hold")) or hold, low_pct=min(h.get("low_pct", 0.0), round(pct, 2)))
     have = [k for k, v in ev.items() if v]

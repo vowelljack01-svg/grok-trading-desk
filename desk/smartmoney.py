@@ -128,6 +128,10 @@ class Ledger:
             st["liq_sol"] = ev["liq_sol"]
         st["last"] = ts
         st["flow"].append((ts, ev["buy"], ev["sol"], w))
+        wt = st.get("watch")
+        if wt and not ev["buy"] and w in wt:   # key holders (our entry's top buyers) selling: counted for the whole trade
+            wt[w][0] += 1
+            wt[w][1] += ev["sol"]
         k = (w, m)
         p = self.pos.get(k)
         if ev["buy"]:
