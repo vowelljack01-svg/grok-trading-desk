@@ -295,6 +295,21 @@ class Desk:
                     continue
                 was_armed = t.get("trail_armed")
                 reason, px = strategy.check_exit(t, mid, minutes_open, self.cfg, low=low)
+                if reason and reason.startswith("stop loss") and (t.get("strategy") or "pump") == "pump":
+                    # REASON TO HOLD (desk/holdreason.py): a dip with the evidence intact is held instead of sold
+                    from . import holdreason
+                    flow = None
+                    try:
+                        _, fl = self.r5.live_price(t)
+                        flow = fl if isinstance(fl, list) else None
+                    except Exception:
+                        flow = None
+                    hold, note = holdreason.decide(t, tok, mid, flow, self.cfg)
+                    if hold:
+                        reason = None
+                        log.info("HOLD %s at %+.1f%%: %s", t.get("symbol"), (mid / (t.get("fill_price") or t["entry_ref"]) - 1) * 100, note)
+                    elif (t.get("hold_reason") or {}).get("held"):
+                        reason = f"hold broke ({note})" + (" - gapped" if "gapped" in reason else "")
                 if not reason:
                     reason, px = self._playbook_actions(t, tok, mid, minutes_open)
                 t.update(last_mark=mid, last_mark_at=clock.iso(), last_liq=liq)
