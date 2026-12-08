@@ -122,3 +122,22 @@ def test_top_sold_frac_trim_vs_exit():
     holdreason.decide(t, GOOD, 0.87, [(now - 5, True, 1.0, "x")], {}, now=now, watch=watch)
     st = t["hold_reason"]["first_stream"]
     assert st["top_sold_frac"] == round(11.0 / 30.0, 3) and st["top_exited"] == 1
+
+
+def test_crowd_ratio_logged():
+    t = dict(T)
+    now = time.time()
+    crowd = [now - 100, now - 200, now - 700, now - 800, now - 900, now - 1000]
+    holdreason.decide(t, GOOD, 0.87, [(now - 5, True, 1.0, "x")], {}, now=now, crowd=crowd)
+    st = t["hold_reason"]["first_stream"]
+    assert st["new_buyers_10m"] == 2 and st["new_buyers_prev_10m"] == 4 and st["crowd_ratio"] == 0.5
+
+
+def test_ledger_tracks_new_buyers_on_watched_mint():
+    from desk.smartmoney import Ledger, DEFAULTS
+    led = Ledger(dict(DEFAULTS))
+    st = led.mint("M", 1.0)
+    st["watch"] = {}
+    for i, w in enumerate(["a", "b", "a", "c"]):
+        led.on_trade({"mint": "M", "user": w, "buy": True, "sol": 0.1, "tok": 1, "ts": 10.0 + i, "px": 1e-6})
+    assert list(st["crowd"]["new"]) == [10.0, 11.0, 13.0]

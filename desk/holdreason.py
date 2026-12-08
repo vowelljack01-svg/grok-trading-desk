@@ -52,7 +52,7 @@ def evidence(t, tok, flow, c, now=None):
     return ev
 
 
-def stream_features(t, flow, now=None, window_s=60, sol_usd=None, since=None, watch=None, liq_sol=None):
+def stream_features(t, flow, now=None, window_s=60, sol_usd=None, since=None, watch=None, liq_sol=None, crowd=None):
     """Wallet-level picture of the dip from the live stream (the part the old data never had)."""
     if not flow:
         return None
@@ -93,6 +93,10 @@ def stream_features(t, flow, now=None, window_s=60, sol_usd=None, since=None, wa
         extra.update(top_sold_full=len(sold), top_sold_sol=round(sum(v[1] for v in sold.values()), 3),
                      top_sold_frac=round(sum(v[1] for v in watch.values()) / bought, 3) if bought else None,
                      top_exited=sum(1 for v in watch.values() if len(v) > 2 and v[2] and v[1] >= 0.8 * v[2]))
+    if crowd is not None:   # new (never-seen) buyers per 10 min vs the 10 min before: is the crowd still arriving?
+        a = sum(1 for x in crowd if now - 600 <= x <= now)
+        b = sum(1 for x in crowd if now - 1200 <= x < now - 600)
+        extra.update(new_buyers_10m=a, new_buyers_prev_10m=b, crowd_ratio=round(a / b, 2) if b else None)
     if liq_sol:
         extra["max_sell_pct_pool"] = round(ms / liq_sol * 100, 2)
     return {**extra, "buy_sol": round(sum(x[2] for x in buys), 3), "sell_sol": round(sum(x[2] for x in sells), 3),
@@ -101,7 +105,7 @@ def stream_features(t, flow, now=None, window_s=60, sol_usd=None, since=None, wa
             "top_buyers_known": len(top), "top_buyers_sold": len(top_sold), "n": len(w)}
 
 
-def decide(t, tok, mid, flow, cfg, now=None, sol_usd=None, watch=None, liq_sol=None):
+def decide(t, tok, mid, flow, cfg, now=None, sol_usd=None, watch=None, liq_sol=None, crowd=None):
     """Called when the fixed stop-loss would fire. Returns (hold: bool, note: str). Records the evidence on the trade."""
     c = cfg_of(cfg)
     if not c["enabled"]:
@@ -125,10 +129,10 @@ def decide(t, tok, mid, flow, cfg, now=None, sol_usd=None, watch=None, liq_sol=N
         h["vetoed"] = "dump"   # shadow: graded at day end (Grok: small heavy dips are a coin flip, 48/49)
     if not h.get("first_hit_pct"):
         h.update(first_hit_pct=round(pct, 2), first_hit_at=now or time.time(), first_score=score,
-                 first_evidence={k: v for k, v in ev.items()}, first_stream=stream_features(t, flow, now, sol_usd=sol_usd, watch=watch, liq_sol=liq_sol),
+                 first_evidence={k: v for k, v in ev.items()}, first_stream=stream_features(t, flow, now, sol_usd=sol_usd, watch=watch, liq_sol=liq_sol, crowd=crowd),
                  first_vm=round(tok["vol_5m"] / tok["mcap"], 4) if tok.get("vol_5m") is not None and tok.get("mcap") else None,
                  first_mcap=tok.get("mcap"))
-    h["last_stream"] = stream_features(t, flow, now, sol_usd=sol_usd, since=h.get("first_hit_at"), watch=watch, liq_sol=liq_sol)
+    h["last_stream"] = stream_features(t, flow, now, sol_usd=sol_usd, since=h.get("first_hit_at"), watch=watch, liq_sol=liq_sol, crowd=crowd)
     h.update(last_score=score, last_pct=round(pct, 2), marks=h.get("marks", 0) + 1, mode=c["mode"],
              would_hold=bool(h.get("would_hold")) or hold, low_pct=min(h.get("low_pct", 0.0), round(pct, 2)))
     have = [k for k, v in ev.items() if v]

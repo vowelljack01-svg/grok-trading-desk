@@ -552,6 +552,8 @@ class Executor(_Agent):
                     if st_ is not None:
                         sols = tape_info.get("top_buyers_sol") or [0.0] * len(tape_info["top_buyers"])
                         st_["watch"] = {w: [0, 0.0, float(b)] for w, b in zip(tape_info["top_buyers"], sols)}
+                        cr_ = st_.setdefault("crowd", {"seen": set(), "new": __import__("collections").deque(maxlen=5000)})
+                        cr_["seen"].update(x[3] for x in st_.get("flow") or () if x[1])   # buyers already in at entry
             except Exception:
                 pass
         if dec and dec["plan"].get("profit_locks") and not trade.get("profit_locks"):

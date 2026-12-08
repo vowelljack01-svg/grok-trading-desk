@@ -129,6 +129,11 @@ class Ledger:
         st["last"] = ts
         st["flow"].append((ts, ev["buy"], ev["sol"], w))
         wt = st.get("watch")
+        if wt is not None and ev["buy"]:   # crowd arriving (Grok, Dec 8 X study: runners keep drawing NEW buyers, rugs stop)
+            cr = st.setdefault("crowd", {"seen": set(), "new": collections.deque(maxlen=5000)})
+            if w not in cr["seen"]:
+                cr["seen"].add(w)
+                cr["new"].append(ts)
         if wt and w in wt:   # key holders (our entry's top buyers): sells counted for the whole trade, later buys add to the bag
             if ev["buy"]:
                 if len(wt[w]) > 2:
