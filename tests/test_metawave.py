@@ -88,3 +88,10 @@ def test_meta_comeback_buy_is_bigger_and_held_as_core(desk):
     t = _buy(desk, note="[meta comeback] test", size_mult=3.0, style="meta_comeback")
     assert t["trade_style"] == "core_hold" and t["size_usd"] > eq * 0.05 * 2
     assert "meta comeback" in str(t.get("entry_reason") or "")
+
+
+def test_generic_words_are_not_themes():
+    from desk.metawave import words
+    assert "buy" not in words({"symbol": "NOTHING", "name": "Buy nothing"})
+    assert "money" not in words({"symbol": "MIM", "name": "Make it money"})
+    assert "401k" in words({"symbol": "401K9", "name": "401k"})
