@@ -26,7 +26,7 @@ from . import clock, strategy
 log = logging.getLogger("desk.r5")
 
 DEFAULTS = {"enabled": True, "rt_interval_s": 1.0, "rt_fresh_s": 15, "rt_max_dev": 0.5, "rt_max_up_anchored": 2.0, "flow_window_s": 20,
-            "flow_ratio": 3.0, "rt_anchor_n": 15, "rt_anchor_fresh_s": 2.0, "flow_min_sol": 0.5, "flow_dd_pct": 6.0, "early_flow_dd_pct": 3.0, "rt_min_n": 8, "rt_min_gain_pct": 2.0,
+            "flow_ratio": 3.0, "rt_anchor_n": 15, "rt_anchor_fresh_s": 2.0, "flow_min_sol": 0.5, "flow_dd_pct": 6.0, "flow_grace_min": 3.0, "rug_pool_ratio": 1.0, "early_flow_dd_pct": 3.0, "rt_min_n": 8, "rt_min_gain_pct": 2.0,
             "ml_alpha": 300.0, "ml_min_trades": 100, "ml_skip_q": 0.25, "chase_cap_pct": 40.0,
             "sw_min_age_min": 60, "sw_dd_lo": -40.0, "sw_dd_hi": -15.0, "sw_min_bsp": 0.2, "sw_min_vol5": 2000,
             "sw_min_hist": 10, "sw_max_per_scan": 1, "sw_lab_room": 60,
@@ -553,6 +553,18 @@ class R5:
                         t["sf_pool_ratio"] = max(t.get("sf_pool_ratio") or 0.0, round(sold / (liq / 1000), 3))
                 except Exception:
                     pass
+            if rule == "rt_flow" and mins < self.cfg["flow_grace_min"] and (t.get("sf_pool_ratio") or 0) < self.cfg["rug_pool_ratio"] \
+                    and (not t.get("stop") or px > t["stop"]):
+                # SHAKEOUT GRACE (Dec 8 2 PM CT, Jack: "why do you keep jumping in and out so fast"). In the first 3 min a
+                # 20 s burst of 0.5+ SOL selling at -6% closed the trade: 13 sell-flow exits today, 11 traded 12-73% above
+                # our exit within 30 min (GRINDOOR +73, HOE +73/+69, NOTHING +66); the 2 that died (JACKPOTCAT, STC) had
+                # sold-SOL per $1k pool >= 1.2. So early on only a rug-size dump (sf_pool_ratio >= 1.0) or the real stop
+                # closes; normal shakeouts are held. Graded at day end by flow_grace trades vs POST_EXIT.
+                t["flow_grace"] = (t.get("flow_grace") or 0) + 1
+                if t["flow_grace"] == 1:
+                    log.info("GRACE %s: held through early sell flow (%s, pool ratio %.2f)", t.get("symbol"), reason,
+                             t.get("sf_pool_ratio") or 0)
+                continue
             if rule == "rt_flow" and self.cfg.get("flow_conviction", True) and hasattr(self.desk, "hold_check"):
                 # CONVICTION before a sell-flow exit (Dec 8 12:30 PM CT, Jack: "where is the conviction?"). Sell flow
                 # used to close in seconds with no hold check: NOTHING 4 s -21%, then the dip recovered and we rebought

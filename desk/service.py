@@ -523,7 +523,11 @@ class Desk:
             return t["dev_exit"], mid
         if t.get("trade_style") == "core_hold" and not t.get("trail_armed"):   # core breaks on evidence, not on noise
             liq = tok.get("liq_usd")
-            if liq and t.get("liq_at_entry") and liq < t["liq_at_entry"] * 0.9:
+            # USD pool value falls with price alone (constant product: ~sqrt(price)), so the old "pool < 90% of entry"
+            # was a hidden -19% price stop (HOE 12:37 CT closed in 34 s, then ran +39%). Only liquidity pulled beyond what
+            # the price move explains breaks the core.
+            exp_ = t["liq_at_entry"] * (max(mid, 1e-18) / t["entry_ref"]) ** 0.5 if t.get("liq_at_entry") and t.get("entry_ref") else None
+            if liq and exp_ and liq < exp_ * 0.9:
                 return f"core broke: pool shrinking (${liq:,.0f} vs ${t['liq_at_entry']:,.0f} at entry)", mid
             try:
                 st_ = self.smart.led.mints.get(t["mint"]) if self.smart is not None else None
