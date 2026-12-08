@@ -113,3 +113,10 @@ def test_summary_has_consistency_block(desk):
     desk.scan_cycle()
     c = desk.summary()["consistency"]
     assert {"regime", "edge", "shadow_lab"} <= set(c)
+
+
+def test_learner_tunes_regime_bands(desk):
+    trades = [{"pnl_pct": -20.0, "regime_heat": 20.0} for _ in range(25)] + [{"pnl_pct": 0.0, "regime_heat": 45.0} for _ in range(40)]
+    out = desk.learner.check_regime(trades)
+    assert out and desk.regime.cfg["mult_cold"] == 0.8
+    assert (desk.db.get_meta("regime_overrides") or {}).get("mult_cold") == 0.8

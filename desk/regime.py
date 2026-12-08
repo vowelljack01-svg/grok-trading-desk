@@ -8,6 +8,11 @@ source, and turn it into a size multiplier:
   migrations   pump.fun graduations in the last hour                 (PumpPortal feed already connected; skipped if down)
   sol_1h/24h   SOL/USD trend from Kraken's public OHLC (1 call / 5 min, no key; skipped if unreachable)
 heat = 0..100 weighted mean of the available components. Size: x mult_cold below `cold`, x mult_hot above `hot`, x1 in between.
+Calibration (Dec 7, 480 stored scans / 368 trades, heat recomputed from snapshots + Kraken SOL): heat ran 6..69 (median 44);
+trade results by heat tercile were flat (-$0.35 / -$0.46 / -$0.35 per trade; round 4 hotter half was worse), so the bands start
+nearly neutral (x0.9 / x1.1) and the learner (check_regime) moves mult_cold / mult_hot by 0.1 steps (0.6..1.4) only when 60+
+trades with a recorded heat show the cold or hot side clearly beating/lagging the rest. The dead-market pause never fired on
+that history (needs >= 20 coins scanned AND heat < 12).
 New entries pause ONLY in clearly dead or crashing conditions (heat < `dead`, or SOL -4% in 1h / -12% in 24h).
 Each scan's heat is stored in `regime_obs`; each trade carries regime_heat / regime_mult; the learner can tune the bands."""
 import collections, json, logging, os, statistics, threading, time, urllib.request
@@ -18,7 +23,7 @@ log = logging.getLogger("desk.regime")
 
 DEFAULTS = {"enabled": True, "pump_chg_1h": 20.0, "pump_share_full": 0.30, "vol_window": 80, "sol_refresh_s": 300,
             "weights": {"pump": 0.35, "green": 0.2, "vol": 0.2, "mig": 0.1, "sol": 0.15},
-            "mig_full_per_h": 30.0, "cold": 35.0, "hot": 65.0, "dead": 12.0, "mult_cold": 0.75, "mult_hot": 1.25,
+            "mig_full_per_h": 30.0, "cold": 35.0, "hot": 55.0, "dead": 12.0, "mult_cold": 0.9, "mult_hot": 1.1,
             "crash_sol_1h_pct": -4.0, "crash_sol_24h_pct": -12.0, "min_coins": 20, "store_every": 1}
 
 KRAKEN = "https://api.kraken.com/0/public/OHLC?pair=SOLUSD&interval=60"

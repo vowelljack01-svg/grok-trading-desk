@@ -91,6 +91,7 @@ class Learner:
                 out += self.refit_conviction(trades)
                 out += self.check_styles()
                 out += self.check_shadow_lab()
+                out += self.check_regime(trades)
             except Exception:
                 log.exception("learner run failed")
             st["last_run_at"] = clock.iso()
@@ -150,6 +151,38 @@ class Learner:
                                         f"kept {p['kind']} {p['key']}: next {len(after)} trades {m:+.1f}%/trade vs "
                                         f"{p['baseline_mean']:+.1f}% before", {"key": p["key"]}, notify=False))
         st["pending"] = keep
+        return out
+
+    def check_regime(self, trades):
+        """Tune market-heat size multipliers from trades that carry the heat at entry (bounded 0.1 steps, 0.6..1.4)."""
+        rg = getattr(self.desk, "regime", None)
+        if rg is None:
+            return []
+        rows = [t for t in trades if t.get("regime_heat") is not None][-200:]
+        if len(rows) < 60:
+            return []
+        c = rg.cfg
+        cold = [t["pnl_pct"] for t in rows if t["regime_heat"] < c["cold"]]
+        hot = [t["pnl_pct"] for t in rows if t["regime_heat"] > c["hot"]]
+        mid = [t["pnl_pct"] for t in rows if c["cold"] <= t["regime_heat"] <= c["hot"]]
+        if len(mid) < 20:
+            return []
+        ov, out, m = {}, [], mean(mid)
+        for key, side in (("mult_cold", cold), ("mult_hot", hot)):
+            if len(side) < 20:
+                continue
+            gap = mean(side) - m
+            if abs(gap) < 3.0:
+                continue
+            new = round(min(1.4, max(0.6, c[key] + (0.1 if gap > 0 else -0.1))), 2)
+            if new != c[key]:
+                ov[key] = new
+                out.append(self._decide("regime", "adopt", f"market heat: {key} {c[key]} -> {new} ({len(side)} trades "
+                                        f"{mean(side):+.1f}%/trade vs {m:+.1f}% in normal heat)", {"key": key}))
+        if ov:
+            c.update(ov)
+            cur = self.desk.db.get_meta("regime_overrides") or {}
+            self.desk.db.set_meta("regime_overrides", {**cur, **ov})
         return out
 
     def check_shadow_lab(self):
