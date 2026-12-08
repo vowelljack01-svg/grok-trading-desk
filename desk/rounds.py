@@ -321,8 +321,15 @@ class Rounds:
         """Every round's balance change added up (finished rounds at their end + the current round incl. open positions).
         Rounds reset the wallet, so this is the only number that shows the real running total."""
         eq = self.book.equity() if eq is None else eq
+        since = None
+        try:
+            from .ops import scoreboard_since
+            since = scoreboard_since(self.desk)
+        except Exception:
+            pass
         done = sum(float(h["equity_before_reset"]) - self.start_of(h) for h in (self.state.get("history") or [])
-                   if h.get("equity_before_reset") is not None)
+                   if h.get("equity_before_reset") is not None
+                   and not (since and (h.get("ended_at") or "") <= since))   # scoreboard reset: count from then on
         return round(done + eq - self.start_balance, 2)
 
     def _guard(self):

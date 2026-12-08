@@ -557,6 +557,7 @@ def main():
     tradelog.dump_history_once(desk.db)
     from . import ops   # one-time operator actions (guarded by a meta flag)
     ops.close_old_once(desk)
+    ops.reset_scoreboard_once(desk)
     from .progress import install_summary_hook, install_version_tag  # progress scorecard + per-trade config version
     install_version_tag(desk)
     install_summary_hook(desk)

@@ -22,6 +22,11 @@ def build(desk, window=20, days=14):
     cfg = desk.cfg
     z = ZoneInfo(cfg.get("timezone", "America/Chicago"))
     rows = desk.db.trades("status='closed'", order="closed_at ASC", limit=20000)
+    from .ops import scoreboard_since
+    since = scoreboard_since(desk)
+    if since:   # scoreboard reset (Jack, Dec 8): the dashboard counts from the reset on
+        cut = clock.parse(since)
+        rows = [t for t in rows if clock.parse(t["closed_at"]) >= cut]
     for t in rows:
         t["_lt"] = clock.parse(t["closed_at"]).astimezone(z)
     today = clock.now().astimezone(z).date()
