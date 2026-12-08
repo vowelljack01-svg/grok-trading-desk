@@ -24,8 +24,11 @@ log = logging.getLogger("desk.tape")
 DEFAULTS = {"enabled": True, "mode": "enforce", "fresh_s": 20, "max_below_pct": 6.0, "max_above_pct": 15.0,
             "flow_s": 30, "min_flow_sol": 0.5, "max_sell_ratio": 1.5, "min_buyers": 2, "fill_at_worse": False, "max_dev_pct": 50.0,
             "require_live": True,
+            # per-stage minimum buying in the flow window (Grok, Dec 8 9:19 AM CT: curve coins with < 3 SOL bought in 30 s
+            # n28 0 wins, < 6 buyers n23 0 wins, >= 30 SOL n7 57% wins). Busy curve coins still trade; thin ones wait a scan.
+            "stage_min": {"bonding_curve": {"buy_sol": 10.0, "buyers": 6}},
             # rules that block in enforce mode; the rest are recorded only (would_block) so they can be judged in $
-            "enforce_rules": ["no_live", "mismatch", "stale", "falling", "sellers", "buyers"]}
+            "enforce_rules": ["no_live", "mismatch", "stale", "falling", "sellers", "buyers", "thin"]}
 
 
 def cfg_of(cfg):
@@ -97,6 +100,11 @@ def check(desk, tok, cfg=None, now=None):
         elif len(buyers) < c["min_buyers"]:
             rule = "buyers"
             why = f"only {len(buyers)} buyer(s) in {c['flow_s']}s"
+        else:
+            sm = (c.get("stage_min") or {}).get(tok.get("stage")) or {}
+            if b < float(sm.get("buy_sol") or 0) or len(buyers) < int(sm.get("buyers") or 0):
+                rule = "thin"
+                why = f"thin {tok.get('stage')}: {b:.1f} SOL bought by {len(buyers)} buyers in {c['flow_s']}s"
     info["would_block"] = why
     info["rule"] = rule
     block = bool(why) and c["mode"] == "enforce" and rule in (c.get("enforce_rules") or ())

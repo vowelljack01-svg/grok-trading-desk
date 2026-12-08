@@ -113,3 +113,34 @@ def test_chasing_pays_live_price_but_keeps_quote_ref():
     assert abs(tape.pay_px(tok(price=0.01), info) - 0.012) < 1e-12
     ok, _, info = run(0.0001025)      # +2.5%: not chasing, pays the quote
     assert tape.pay_px(tok(price=0.01), info) == 0.01
+
+
+def test_thin_curve_coin_waits_busy_one_buys():
+    sm = FakeSmart()
+    now = time.time()
+    d = D(sm)
+    t = {**tok(price=0.01), "stage": "bonding_curve"}
+    sm.put(MINT, 0.0001, GOOD, 1.0, now)                       # 1 SOL bought by 2 wallets: thin for a curve coin
+    ok, why, info = tape.check(d, t, now=now)
+    assert not ok and info["rule"] == "thin"
+    busy = [(2 + i, True, 1.5, f"w{i}") for i in range(7)] + [(3, False, 2.0, "s")]   # 10.5 SOL by 7 buyers
+    sm.put(MINT, 0.0001, busy, 1.0, now)
+    ok, why, info = tape.check(d, t, now=now)
+    assert ok and info["rule"] is None
+    sm.put(MINT, 0.0001, GOOD, 1.0, now)                       # graduated coins keep the normal rules
+    ok, _, info = tape.check(d, {**t, "stage": "graduated"}, now=now)
+    assert ok
+
+
+def test_levels_from_fill(desk, monkeypatch):
+    desk.cfg["tape"] = {"enabled": True, "mode": "enforce"}
+    desk.cfg["strategy"]["levels_from_fill"] = True
+    monkeypatch.setattr(tape, "read", lambda d, m, now=None: {"px_usd": 0.0101, "age_s": 1.0, "now": time.time(),
+                                                               "flow": [(time.time() - 3, True, 0.6, "a"),
+                                                                        (time.time() - 4, True, 0.5, "b"),
+                                                                        (time.time() - 5, True, 0.5, "c")]})
+    r = desk.scan_cycle()
+    assert r["opened"]
+    t = r["opened"][0]
+    assert t["entry_ref"] == t["fill_price"] > 0.01 and t["entry_tape"]["quote_px"] == 0.01
+    assert t["stop"] < t["fill_price"] and abs(t["stop"] / t["fill_price"] - t["stop"] / t["entry_ref"]) < 1e-12
