@@ -425,8 +425,9 @@ class R5:
                 continue
             self.cov["live"] += 1
             mins = clock.minutes_since(t["opened_at"])
-            if self.flags.get("rt_exits") and px > (t.get("high_water") or t["entry_ref"]):
-                # live highs move the REAL position (Dec 8 10:20 AM CT): before, the trail / profit locks only saw the
+            if px > (t.get("high_water") or t["entry_ref"]):
+                # live highs move the REAL position (Dec 8 10:20 AM CT, un-gated 11:15 AM CT: it sat behind the rt_exits
+                # flag, which is off, so it never ran live): before, the trail / profit locks only saw the
                 # 25-30 s DexScreener marks, so a spike and dump between two marks never raised the stop
                 # (ONEGIF MFE +112% -> +38%, EOM +49% -> +15%, MIM +21% -> -0.3%).
                 with book.lock:
@@ -443,7 +444,12 @@ class R5:
             for rule, reason in (("rt_exits", self._price_rule(t, px, mins)), ("rt_flow", self._flow_rule(t, flow, px, now))):
                 if not reason:
                     continue
-                if self.flags.get(rule):
+                # a profit lock / trail hit while the trade is green closes at the live price whatever the flag: the
+                # lock was raised by live highs, so waiting 25-30 s for the next mark gives the gain back. Stop-loss
+                # closes stay behind rt_exits and its evidence.
+                lock_hit = rule == "rt_exits" and px > (t.get("fill_price") or t["entry_ref"]) and \
+                    (reason.startswith("profit lock") or reason.startswith("trailing stop"))
+                if self.flags.get(rule) or lock_hit:
                     with book.lock:
                         if t["id"] in book.open:
                             strategy.update_marks(t, px)
