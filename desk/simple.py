@@ -50,3 +50,37 @@ def build(desk, window=20, days=14):
         trend = {"last": a, "prev": b, "delta": round(a - b, 2), "verdict": "up" if a > b + 1 else ("down" if a < b - 1 else "flat")}
     return {"today": {"label": today.strftime("%a %b %d"), **_stats(tod)}, "trend": trend, "window": window,
             "days": day_list, "hours": hour_list, "rolling": roll[-200:]}
+
+
+def _bar(v, scale, width=8):
+    if v is None:
+        return ""
+    n = max(1, min(width, round(abs(v) / scale * width))) if scale else 1
+    return ("🟩" if v >= 0 else "🟥") * n
+
+
+def card(desk, open_rows=None, title=None):
+    """Telegram card (Jack, Dec 8 9:15 AM CT: "still busy, word jumble, number jumble"): money since the reset, the trend,
+    an hour-by-hour bar chart, open trades. Nothing else."""
+    s = build(desk)
+    T, tr = s["today"], s["trend"]
+    try:
+        total = desk.rounds.all_time_pnl()
+    except Exception:
+        total = T["pnl_usd"]
+    icon = "✅" if (total or 0) > 0 else ("🔻" if (total or 0) < 0 else "➖")
+    lines = [title or f"⏱ <b>{clock.local_str(clock.iso(), desk.cfg, '%I:%M %p').lstrip('0')}</b>",
+             f"{icon} Since reset: <b>{'+' if (total or 0) >= 0 else '-'}${abs(total or 0):.2f}</b>"
+             + (f" · {T['trades']} trades · {T['win_rate']}% won" if T["trades"] else " · no trades yet")]
+    if tr:
+        arrow = {"up": "📈 improving", "down": "📉 slipping", "flat": "➡️ steady"}[tr["verdict"]]
+        lines.append(f"{arrow}: last {s['window']} trades {tr['last']:+.1f}% each (before {tr['prev']:+.1f}%)")
+    hrs = s["hours"][-8:]
+    if hrs:
+        sc = max(abs(h["net_pct"] or 0) for h in hrs) or 1
+        lines.append("<b>Hour by hour</b> (net % per trade)")
+        lines += [f"<code>{h['label']:>5}</code> {_bar(h['net_pct'], sc)} {h['net_pct']:+.1f}%" for h in hrs if h["net_pct"] is not None]
+    if open_rows:
+        lines.append(f"<b>Open ({len(open_rows)})</b>: " + " · ".join(
+            f"{o['symbol']} {o['pnl_pct']:+.0f}%" for o in open_rows[:8]))
+    return "\n".join(lines)

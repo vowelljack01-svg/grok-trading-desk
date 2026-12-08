@@ -164,7 +164,9 @@ class TelegramFeed:
         self.desk = desk
         self.chat_id = str(chat_id)
         self.api = api or TelegramAPI(token)
-        self.digest_s = float(digest_s or os.environ.get("TELEGRAM_DIGEST_SECONDS", 60))
+        # simple feed (Dec 8): one short card an hour by default (config telegram.digest_seconds wins over the env)
+        self.digest_s = float(digest_s or ((desk.cfg.get("telegram") or {}).get("digest_seconds"))
+                              or os.environ.get("TELEGRAM_DIGEST_SECONDS", 3600))
         self.out = queue.PriorityQueue()
         self._seq = itertools.count()
         self.started = False
@@ -387,6 +389,9 @@ class TelegramFeed:
         return "\n".join(lines)
 
     def buy_text(self, t):
+        return (f"🟢 BUY {coin_link(t.get('symbol'), t.get('url'), t.get('mint'))} · {usd(t.get('size_usd'))}")
+
+    def buy_text_full(self, t):
         sig = _loads(t.get("signal"), {}) or {}
         why = t.get("entry_reason") or sig.get("text") or ""
         entry = t.get("fill_price") or t.get("entry_ref")
@@ -418,6 +423,16 @@ class TelegramFeed:
         return "\n".join(lines)
 
     def sell_text(self, t):
+        pnl = t.get("pnl_usd") or 0
+        try:
+            total = self.desk.rounds.all_time_pnl()
+            tot = f" · since reset {money(total, True)}"
+        except Exception:
+            tot = ""
+        return (f"{'✅' if pnl > 0 else '🔻'} SELL {coin_link(t.get('symbol'), t.get('url'), t.get('mint'))} "
+                f"<b>{pct(t.get('pnl_pct'))}</b> ({money(pnl, True)}){tot}")
+
+    def sell_text_full(self, t):
         hold = None
         if t.get("opened_at") and t.get("closed_at"):
             try:
@@ -475,6 +490,11 @@ class TelegramFeed:
         return list(latest.values()), len(cycles), sigs
 
     def digest_text(self):
+        from . import simple
+        s = self.desk.summary()
+        return simple.card(self.desk, s.get("open"))
+
+    def digest_text_full(self):
         s = self.desk.summary()
         _, eq_line = self._equity_line()
         snaps, n_cycles, sigs = self._scan_window(self.digest_s + 5)
@@ -676,6 +696,11 @@ class TelegramFeed:
                 "/help – this list")
 
     def cmd_status(self):
+        from . import simple
+        s = self.desk.summary()
+        return simple.card(self.desk, s.get("open"), title=f"📊 <b>Status</b> · {self._local()}") + "\nHealth: " + self.health_line(s)
+
+    def cmd_status_full(self):
         s = self.desk.summary()
         _, eq = self._equity_line()
         lines = [f"📊 <b>Status</b> · PAPER · {self._local()}", eq,
