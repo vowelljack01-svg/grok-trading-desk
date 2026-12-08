@@ -90,6 +90,8 @@ FEATURE_COLS = {  # per-trade learning features (added by migration on existing 
     "vol_exit": "TEXT",
     # tape check (Dec 8): live on-chain price/flow verdict at the buy (desk/tape.py)
     "entry_tape": "TEXT",
+    # reason to hold (Dec 8, desk/holdreason.py): evidence at the stop, held or not, first-hit pnl
+    "hold_reason": "TEXT",
 }
 
 TRADE_COLS = ["id", "mint", "symbol", "stage", "pair", "url", "status", "opened_at", "closed_at", "entry_ref", "fill_price", "qty",
@@ -220,7 +222,7 @@ class DB:
             if row.get(bcol) is not None:
                 row[bcol] = int(bool(row[bcol]))
         for jcol in ("decision_reasons", "entry_candles", "entry_flow", "conviction_top", "conviction_features", "outcome_factors",
-                     "profit_locks", "vol_exit", "entry_tape"):
+                     "profit_locks", "vol_exit", "entry_tape", "hold_reason"):
             if isinstance(row.get(jcol), (list, dict)):
                 row[jcol] = json.dumps(row[jcol], default=str)
         if row.get("went_green") is not None:
@@ -241,7 +243,7 @@ class DB:
         for t in out:
             t["trail_armed"] = bool(t.get("trail_armed"))
             for c in ("signal", "ticket", "rugcheck_flags", "decision_reasons", "entry_candles", "entry_flow",
-                      "conviction_top", "conviction_features", "outcome_factors", "profit_locks", "vol_exit"):
+                      "conviction_top", "conviction_features", "outcome_factors", "profit_locks", "vol_exit", "hold_reason"):
                 if isinstance(t.get(c), str):
                     try:
                         t[c] = json.loads(t[c])

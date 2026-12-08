@@ -1,0 +1,84 @@
+"""REASON TO HOLD (Dec 8, Jack: "The biggest hole I see is conviction ... if you would have just held shitcoin you'd be up
+big. Put together a reason to hold and build upon that").
+
+A fixed -12% stop sells every dip, the good ones too (Shitcoin: 9 stops on a coin that went $38k -> $300k). A blanket
+-25% stop tested worse (Grok replay, 86 runner entries: -14.6% vs -11.4%/trade), so the hold is not a wider number: it is
+EVIDENCE, checked on every mark while the trade sits under its stop:
+
+  buyers   5m buys >= sells (DexScreener)                   - the crowd is still buying the dip
+  volume   5m volume >= 60% of the 5m volume at entry       - interest has not dried up
+  pool     liquidity >= 90% of the pool at entry           - nobody is pulling the pool
+  flow     live stream, last 30 s: sold SOL <= 1.5x bought  - no dump happening right now
+  runner   1h change at entry >= +80% (proven mover)        - the coin has shown it can run
+
+Score = reasons present. Hold (skip the fixed stop) when score >= min_score (4 of 5) and price is above the hard floor
+(-25% from fill). The hold breaks, and the trade sells, the first mark the score drops below min_score or the floor is hit.
+Evidence exits (live sell flow, sell-pressure spike, volume faded, smart money selling, pool collapse) are untouched: they
+are the reasons NOT to hold. Every hold is logged on the trade (hold_reason JSON) and graded: pnl at the first stop hit
+vs the final exit = what holding earned or cost. Weights/thresholds are the first version; Claude + Grok refit them."""
+import logging
+import time
+
+log = logging.getLogger("desk.hold")
+
+DEFAULTS = {"enabled": True, "mode": "live", "min_score": 4, "floor_pct": 25.0, "vol_keep": 0.6, "liq_keep": 0.9,
+            "flow_window_s": 30, "flow_max_sell_ratio": 1.5, "runner_chg_1h": 80.0}
+
+
+def cfg_of(cfg):
+    return {**DEFAULTS, **((cfg or {}).get("hold_reason") or {})}
+
+
+def evidence(t, tok, flow, c, now=None):
+    """Reasons present right now -> {name: bool or None (unknown)}."""
+    now = now or time.time()
+    b, s = tok.get("buys_5m"), tok.get("sells_5m")
+    v5, v0 = tok.get("vol_5m"), t.get("entry_vol_5m")
+    liq, l0 = tok.get("liq_usd"), t.get("liq_at_entry")
+    ev = {"buyers": (b >= s) if b is not None and s is not None else None,
+          "volume": (v5 >= v0 * c["vol_keep"]) if v5 is not None and v0 else None,
+          "pool": (liq >= l0 * c["liq_keep"]) if liq and l0 else None,
+          "flow": None,
+          "runner": (float(t.get("entry_chg_1h") or 0) >= c["runner_chg_1h"])}
+    if flow is not None:
+        cut = now - c["flow_window_s"]
+        bs = sum(x[2] for x in flow if x[0] >= cut and x[1])
+        ss = sum(x[2] for x in flow if x[0] >= cut and not x[1])
+        ev["flow"] = ss <= c["flow_max_sell_ratio"] * max(bs, 0.05) if (bs or ss) else True
+    return ev
+
+
+def decide(t, tok, mid, flow, cfg, now=None):
+    """Called when the fixed stop-loss would fire. Returns (hold: bool, note: str). Records the evidence on the trade."""
+    c = cfg_of(cfg)
+    if not c["enabled"]:
+        return False, ""
+    base = t.get("fill_price") or t["entry_ref"]
+    ev = evidence(t, tok, flow, c, now)
+    score = sum(1 for v in ev.values() if v)
+    pct = (mid / base - 1) * 100
+    floor_hit = pct <= -c["floor_pct"]
+    hold = score >= c["min_score"] and not floor_hit
+    h = t.get("hold_reason") or {}
+    if not isinstance(h, dict):
+        h = {}
+    if not h.get("first_hit_pct"):
+        h.update(first_hit_pct=round(pct, 2), first_hit_at=time.time(), first_score=score,
+                 first_evidence={k: v for k, v in ev.items()})
+    h.update(last_score=score, last_pct=round(pct, 2), marks=h.get("marks", 0) + 1, mode=c["mode"],
+             would_hold=bool(h.get("would_hold")) or hold, low_pct=min(h.get("low_pct", 0.0), round(pct, 2)))
+    have = [k for k, v in ev.items() if v]
+    miss = [k for k, v in ev.items() if not v]
+    note = f"score {score}/5 (have {','.join(have) or '-'}; missing {','.join(miss) or '-'})"
+    if floor_hit:
+        note += f", floor -{c['floor_pct']:.0f}% hit"
+    if c["mode"] != "live":
+        h["shadow"] = True
+        t["hold_reason"] = h
+        return False, note
+    if hold:
+        h["held"] = True
+    elif h.get("held"):
+        h["broke"] = note
+    t["hold_reason"] = h
+    return hold, note

@@ -1,0 +1,53 @@
+import time
+from desk import holdreason
+
+T = {"entry_ref": 1.0, "fill_price": 1.0, "entry_vol_5m": 30000.0, "liq_at_entry": 30000.0, "entry_chg_1h": 160.0}
+GOOD = {"buys_5m": 500, "sells_5m": 400, "vol_5m": 25000.0, "liq_usd": 31000.0}
+
+
+def test_dip_with_evidence_is_held():
+    t = dict(T)
+    now = time.time()
+    flow = [(now - 5, True, 3.0, "a"), (now - 6, False, 2.0, "b")]
+    hold, note = holdreason.decide(t, GOOD, 0.87, flow, {}, now=now)
+    assert hold and t["hold_reason"]["held"] and t["hold_reason"]["first_hit_pct"] == -13.0 and "5/5" in note
+
+
+def test_dump_breaks_the_hold():
+    t = dict(T)
+    now = time.time()
+    holdreason.decide(t, GOOD, 0.87, [(now - 5, True, 3.0, "a")], {}, now=now)
+    dump = [(now - 2, False, 20.0, "s"), (now - 3, True, 1.0, "b")]
+    hold, note = holdreason.decide(t, {**GOOD, "sells_5m": 900}, 0.85, dump, {}, now=now)
+    assert not hold and t["hold_reason"]["broke"] and "flow" in note
+
+
+def test_floor_always_sells():
+    t = dict(T)
+    hold, note = holdreason.decide(t, GOOD, 0.74, None, {}, now=time.time())
+    assert not hold and "floor" in note
+
+
+def test_weak_coin_sells_at_stop():
+    t = {**T, "entry_chg_1h": 20.0}
+    hold, _ = holdreason.decide(t, {**GOOD, "buys_5m": 100, "vol_5m": 5000.0}, 0.87, None, {}, now=time.time())
+    assert not hold
+
+
+def test_shadow_mode_records_but_sells():
+    t = dict(T)
+    hold, _ = holdreason.decide(t, GOOD, 0.87, None, {"hold_reason": {"mode": "shadow"}}, now=time.time())
+    assert not hold and t["hold_reason"]["would_hold"] and t["hold_reason"]["shadow"]
+
+
+def test_mark_cycle_holds_runner_dip_then_floor_sells(desk):
+    from conftest import tok, MINT
+    from test_desk import open_trade
+    t = open_trade(desk)
+    t["entry_chg_1h"] = 160.0
+    desk.md.toks[MINT] = tok(t["fill_price"] * 0.86)           # -14%: under the -12% stop, evidence intact
+    assert not desk.mark_cycle() and t["id"] in desk.book.open
+    assert desk.book.open[t["id"]]["hold_reason"]["held"]
+    desk.md.toks[MINT] = tok(t["fill_price"] * 0.72)           # -28%: floor
+    c = desk.mark_cycle()[0]
+    assert c["exit_reason"].startswith("hold broke") and "floor" in c["exit_reason"] and c["hold_reason"]["first_hit_pct"] < -12
