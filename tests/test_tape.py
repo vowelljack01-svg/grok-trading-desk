@@ -160,15 +160,18 @@ def test_graduated_trend_needs_buying_and_shadow_floor():
 
 
 def test_fragile_pop_waits_deep_pool_or_crowd_buys():
-    """Jeje (Dec 8 2:30 PM CT): 3 wallets ~2.4 SOL each on a $10.4k pool; one sell put us through the -12% stop in 40 s."""
+    """Fragile pop rule (record-only by default since Grok's recheck); enforced here to test the math at live SOL ~$60."""
     crew = [(5, True, 2.46, "a"), (10, True, 2.43, "b"), (20, True, 2.36, "c"), (25, True, 0.3, "d"), (28, False, 0.2, "e")]
-    sm = FakeSmart(sol_usd=135.0)
+    sm = FakeSmart(sol_usd=60.0)
     now = time.time()
-    sm.put(MINT, 0.01 / 135.0, crew, 1.0, now)
+    sm.put(MINT, 0.01 / 60.0, crew, 1.0, now)
     d = D(sm)
+    d.cfg["tape"]["enforce_rules"] = ["fragile"]
     ok, why, info = tape.check(d, tok(price=0.01, liq=10400.0), now=now)
-    assert not ok and info["rule"] == "fragile" and info["top_pool_pct"] > 9
+    assert ok and info["rule"] is None and 4.0 < info["top_pool_pct"] < 4.5 and info["would_fragile_tight"]   # Jeje: 4.2%
+    ok, why, info = tape.check(d, tok(price=0.01, liq=6000.0), now=now)
+    assert not ok and info["rule"] == "fragile" and info["top_pool_pct"] > 7
     ok, why, info = tape.check(d, tok(price=0.01, liq=70000.0), now=now)   # same buyers, deep pool: fine
-    assert ok and info["top_pool_pct"] < 2 and info["would_fragile_tight"] is False
+    assert ok and info["top_pool_pct"] < 1 and info["would_fragile_tight"] is False
     ok, why, info = tape.check(d, tok(price=0.01, liq=10400.0, stage="bonding_curve"), now=now)
     assert info["rule"] != "fragile"   # curve coins have their own 'thin' floor

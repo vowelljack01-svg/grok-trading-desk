@@ -41,7 +41,9 @@ DEFAULTS = {"enabled": True, "mode": "enforce", "fresh_s": 20, "max_below_pct": 
             # liq_usd ((1/sqrt(1-s)-1)/2), not 6%. Shadow line recorded on every buy (would_fragile_tight); grade Dec 9
             # in net $ (buys at 3.2-6% vs < 3.2%) before tightening the enforced line.
             "fragile_shadow_pct": 3.2,
-            "enforce_rules": ["no_live", "mismatch", "stale", "falling", "sellers", "buyers", "thin", "fragile"]}
+            # Grok 2:38 PM CT recheck at the live sol_usd (~$60): Jeje was 4.2% (under 6%), and today's >=3.1% pops were
+            # the BETTER bucket (n5 -$0.36/trade vs n13 -$0.97). So 'fragile' is record-only until a Dec 9 grade.
+            "enforce_rules": ["no_live", "mismatch", "stale", "falling", "sellers", "buyers", "thin"]}
 
 
 def cfg_of(cfg):
