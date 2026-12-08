@@ -54,3 +54,20 @@ def test_macro_summary_majors_and_hip3():
     btc = rows[0]
     assert btc["chg_24h"] == 5.26 and btc["chg_since"] == 1.01 and btc["fund_apr"] == 8.8
     assert rows[1]["chg_24h"] is None and rows[1]["fund_apr"] == -17.5
+
+
+def test_hl_opens_refused_when_trading_off():
+    from trader.engine import Engine
+
+    class NoPrices:
+        def prices(self, *a, **k): return {}
+
+    class HL:
+        taker_fee = 0.00045
+        meta = {}
+        def dex_of(self, c): return ""
+        def markets(self, d=""): return {}
+
+    eng = Engine({}, NoPrices(), start_usd=500, hl=HL())
+    r = eng.submit({"side": "buy", "chain": "hl", "token": "BTC", "size_usd": 10, "lev": 3})
+    assert not r["ok"] and "not tradable live" in r["error"]

@@ -243,7 +243,7 @@ class MultiChain:
     hp_check = staticmethod(honeypot)
 
     def copy_setup(self, api=None):
-        if getattr(self, "_copy_done", False):
+        if getattr(self, "_copy_done", False) or not self.cfg.get("copy_on", False):   # HL copy off (US geo-block, Jack Dec 8)
             return
         if api is None:
             from trader import api

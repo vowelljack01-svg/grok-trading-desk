@@ -26,7 +26,7 @@ def pkey(chain, token):
 
 
 class Engine:
-    def __init__(self, venues, prices, store=None, start_usd=500.0, max_impact_pct=25.0, clock=time.time, notify=None, hl=None):
+    def __init__(self, venues, prices, store=None, start_usd=500.0, max_impact_pct=25.0, clock=time.time, notify=None, hl=None, hl_trading=False):
         self.venues = venues              # {"sol": Jupiter(), "base": Kyber("base"), ...}
         self.feed = prices                # DexPrices
         self.store = store                # anything with get_meta/set_meta (desk.db) or None
@@ -42,6 +42,7 @@ class Engine:
         self.state = self._load() or {"cash_usd": float(start_usd), "start_usd": float(start_usd), "positions": {},
                                       "orders": {}, "closed": [], "seq": 0, "fills": 0, "since": self.clock()}
         self.perps = None
+        self.hl_trading = hl_trading   # False in prod: HL is data-only (US geo-block); see submit()
         if hl is not None:
             from .perps import Perps
             self.perps = Perps(self, hl)
@@ -208,6 +209,10 @@ class Engine:
         err = o.validate()
         if err:
             return {"ok": False, "error": err}
+        if o.chain == "hl" and o.adds() and not self.hl_trading:
+            # Jack, Dec 8 2:18 PM CT: "don't paper trade things unless we can 100 percent do them once live". Hyperliquid is
+            # geo-blocked for US users, so HL perps/stocks/copy are market DATA only (macro talk); closes still go through.
+            return {"ok": False, "error": "hyperliquid trading off: not tradable live from the US (analysis only)"}
         if (o.chain == "hl" and self.perps is None) or (o.chain != "hl" and o.chain not in self.venues):
             return {"ok": False, "error": f"{o.chain} venue not switched on"}
         k = pkey(o.chain, o.token)

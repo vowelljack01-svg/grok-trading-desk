@@ -52,7 +52,7 @@ class NoPrices:
 @pytest.fixture
 def env():
     hl, clk = FakeHL(), Clock()
-    eng = Engine({}, NoPrices(), store=Store(), start_usd=500, clock=clk, hl=hl)
+    eng = Engine({}, NoPrices(), store=Store(), start_usd=500, clock=clk, hl=hl, hl_trading=True)
     return eng, hl, clk
 
 
