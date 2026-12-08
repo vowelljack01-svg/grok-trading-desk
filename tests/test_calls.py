@@ -132,3 +132,13 @@ def test_disarmed_or_withdrawn_calls_stay_dead_after_restart():
     c3.fetch = lambda: line("20261208T1934Z-y") + "\n" + line("20261208T1936Z-w", withdraw="20261208T1934Z-y")
     c3.poll()
     assert not c3.armed and len(d3.q) == 1
+
+
+def test_call_and_withdraw_in_same_fetch_never_bought():
+    d = Desk()
+    d.db.m["desk_calls_seen"] = "[]"
+    c = Calls(d, {})
+    c.clock = lambda: 2e9
+    c.fetch = lambda: line("A") + "\n" + line("W", withdraw="A")
+    c.poll()
+    assert d.q == [] and not c.armed
