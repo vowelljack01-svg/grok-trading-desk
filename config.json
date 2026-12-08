@@ -246,7 +246,9 @@
     "_note": "Dec 8 (Claude): last look at the live on-chain tape before a buy (desk/tape.py). Starts in shadow to measure coverage and price agreement, then enforce.",
     "enabled": true,
     "mode": "enforce",
-    "enforce_rules": ["no_live", "stale", "falling", "sellers", "buyers"],
+    "enforce_rules": ["no_live", "mismatch", "stale", "falling", "sellers", "buyers"],
+    "fill_at_worse": false,
+    "_note_dec8_fill": "Dec 8 8:45 AM CT (Claude): filling at the live price while marks/stops run on the DexScreener quote stopped trades out within 1-2 s (BISONS 14:28:01->14:28:02) and two mismatched live prices filled 4-5x too high (-96%, -99%). Fills back on the quote (same source as the marks); a live price >50% off the quote blocks the buy.",
     "_note_dec8_enforce": "Dec 8 8:20 AM CT (Claude): 17 shadow-checked trades 8:00-8:15 AM CT. Flagged falling/sellers/0 buyers: 6 trades -$6.93; stale/not on-chain: 5 trades -$3.17; chasing: 4 trades -$0.78 (2 of 3 winners); tape OK: 2 trades -$1.34. Enforce all but chasing (chasing stays recorded). A blocked coin is not banned: the scout re-checks it next scan and buys once the tape is live with buyers in control. Buys now fill at the higher of quote and live price."
   },
   "convrun": {
