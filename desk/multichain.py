@@ -20,7 +20,13 @@ CHAIN_MAP = {"base": "base", "bsc": "bsc", "ethereum": "eth", "arbitrum": "arb"}
 PAPER = {"enabled": True, "size_usd": 10.0, "min_liq": 15000, "min_vol_1h": 20000, "buy_ratio": 1.3, "min_chg_1h": 15.0,
          "max_chg_1h": 500.0, "min_age_h": 0.25, "max_mcap": 5_000_000, "max_open": 5,
          "exits": {"tp": [[30, 0.5]], "sl_pct": 15, "trail_pct": 20, "trail_arm_pct": 20, "max_minutes": 240}}
-DEFAULTS = {"enabled": True, "interval_s": 600, "follow_h": 3.0, "max_follow": 400, "top_n": 5, "paper": PAPER,
+# Hyperliquid wallets copied on paper (Grok, Dec 8 19:00Z, from the HL leaderboard: long public records, not HFT/makers).
+# $10 margin each, 5x max; graded on fill vs theirs and PnL under source "copy".
+COPY_WALLETS = [["0x6859da14835424957a1e6b397d8026b1d9ff7e1e", "hl_6859 20/32 green months"],
+                ["0x7a6d5fc57f6906f337c48fe2763c3a501304f79c", "hl_7a6d calm book 17/25"],
+                ["0xfeec88b13fc0be31695069f02bac18538a154e9c", "hl_feec BTC 13/17"]]
+HP_CHAIN = {"eth": 1, "bsc": 56, "base": 8453, "arb": 42161}
+DEFAULTS = {"enabled": True, "copy_wallets": COPY_WALLETS, "copy_usd": 10.0, "copy_max_lev": 5.0, "max_tax_pct": 10.0, "interval_s": 600, "follow_h": 3.0, "max_follow": 400, "top_n": 5, "paper": PAPER,
             "feeds": ["token-profiles/latest/v1", "token-boosts/latest/v1", "token-boosts/top/v1"]}
 META_KEY = "multichain_follow"
 
@@ -92,6 +98,24 @@ def update_follow(follow, rows, now, cfg):
     return done
 
 
+def honeypot(chain, token, timeout=10):
+    """honeypot.is (free, no key; Grok, Dec 8): (ok, info). A token that can't be sold, or whose sell simulation fails,
+    fills on paper but never exits in reality, so it is skipped."""
+    import urllib.request
+    cid = HP_CHAIN.get(chain)
+    if not cid:
+        return True, {"note": "no honeypot check for this chain"}
+    url = f"https://api.honeypot.is/v2/IsHoneypot?address={token}&chainID={cid}"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (desk)"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        d = json.loads(r.read().decode("utf-8", "replace"))
+    hp = (d.get("honeypotResult") or {}).get("isHoneypot")
+    sim = d.get("simulationResult") or {}
+    info = {"honeypot": hp, "sim_ok": bool(d.get("simulationSuccess", bool(sim))), "buy_tax": sim.get("buyTax"),
+            "sell_tax": sim.get("sellTax")}
+    return (not hp and info["sim_ok"]), info
+
+
 def paper_pick(r, cfg):
     """None if the row passes the mc_runner rule, else the reason it doesn't."""
     if r.get("chain") not in CHAIN_MAP:
@@ -156,6 +180,10 @@ class MultiChain:
         except Exception:
             pass
         try:
+            self.copy_setup()
+        except Exception:
+            log.exception("multichain copy setup failed")
+        try:
             self.paper_trade(rows)
         except Exception:
             log.exception("multichain paper trade failed")
@@ -163,6 +191,20 @@ class MultiChain:
             self.desk.db.set_meta(META_KEY, self.follow)
         except Exception:
             pass
+
+    hp_check = staticmethod(honeypot)
+
+    def copy_setup(self, api=None):
+        if getattr(self, "_copy_done", False):
+            return
+        if api is None:
+            from trader import api
+        for addr, label in self.cfg.get("copy_wallets") or []:
+            r = api.watch(addr, label, self.cfg["copy_usd"], self.cfg["copy_max_lev"])
+            log.info("MULTICHAIN_COPY %s %s", label, json.dumps(r, default=str))
+            if not (r or {}).get("ok"):
+                return
+        self._copy_done = True
 
     def paper_trade(self, rows, api=None):
         pc = {**PAPER, **(self.cfg.get("paper") or {})}
@@ -193,6 +235,15 @@ class MultiChain:
             if cc:
                 log.info("MULTICHAIN_SKIP %s %s: %s", r["chain"], r.get("symbol"), cc)
                 continue
+            try:
+                ok, hpi = self.hp_check(chain, r["token"])
+            except Exception as e:
+                ok, hpi = False, {"error": str(e)[:80]}
+            tax = (hpi.get("buy_tax") or 0) + (hpi.get("sell_tax") or 0)
+            if not ok or tax > self.cfg["max_tax_pct"]:
+                log.info("MULTICHAIN_SKIP %s %s: honeypot/tax %s", r["chain"], r.get("symbol"), json.dumps(hpi, default=str))
+                continue
+            r = {**r, "honeypot": hpi}
             res = api.submit({"side": "buy", "chain": chain, "token": r["token"], "size_usd": pc["size_usd"], "kind": "market",
                               "exits": pc["exits"], "symbol": (r.get("symbol") or "").strip(), "source": "brain:mc_runner",
                               "tag": "mc_runner"})
