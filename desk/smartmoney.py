@@ -258,6 +258,7 @@ class SmartMoney:
         self.led = Ledger(self.cfg)
         self.lock = threading.RLock()
         self.pool_mint, self.liq_usd, self.sol_usd, self._px = {}, {}, None, {}
+        self._sol_est = collections.deque(maxlen=301)
         self.signals = collections.deque(maxlen=5000)     # (ts, wallet, mint, buy, sol, score, liq_usd)
         self.pending = []
         self.connected, self.error, self.last_msg, self.msgs = False, None, None, 0
@@ -374,8 +375,10 @@ class SmartMoney:
                     tp = self.desk_price(m)
                     if tp and ev.get("px"):
                         est = tp / ev["px"]
-                        if 20 < est < 2000:
-                            self.sol_usd = est if self.sol_usd is None else 0.98 * self.sol_usd + 0.02 * est
+                        if 20 < est < 2000:   # robust SOL/USD: median of recent pool-vs-DexScreener estimates
+                            self._sol_est.append(est)
+                            if len(self._sol_est) >= 5:
+                                self.sol_usd = sorted(self._sol_est)[len(self._sol_est) // 2]
                 sc = self.led.on_trade(ev)
                 if sc is not None:
                     self._signal(ev, sc, now)
