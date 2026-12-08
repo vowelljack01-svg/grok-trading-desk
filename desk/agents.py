@@ -609,6 +609,7 @@ class Executor(_Agent):
         rounds = getattr(self.desk, "rounds", None)
         if rounds is not None:
             trade["round"] = rounds.current()
+        trade["stop0"] = trade.get("stop")   # the real stop, kept when profit locks raise trade["stop"] (early lock guard)
         self.book._open(trade)
         rec = getattr(self.desk, "paths", None)
         if rec is not None:
