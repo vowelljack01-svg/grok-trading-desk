@@ -249,7 +249,8 @@ class MultiChain:
             r = {**r, "honeypot": hpi}
             res = api.submit({"side": "buy", "chain": chain, "token": r["token"], "size_usd": pc["size_usd"], "kind": "market",
                               "exits": pc["exits"], "symbol": (r.get("symbol") or "").strip(), "source": "brain:mc_runner",
-                              # tax and check status ride on the tag: day-end grade subtracts buy+sell tax from paper PnL
+                              # the engine books the tax in the fills (fewer tokens, smaller proceeds); tag keeps it for grading
+                              "buy_tax_pct": float(hpi.get("buy_tax") or 0), "sell_tax_pct": float(hpi.get("sell_tax") or 0),
                               "tag": f"mc_runner;tax={tax:g};hp={'unchecked' if hpi.get('unchecked') else 'ok'}"})
             log.info("MULTICHAIN_BUY %s", json.dumps({"row": r, "result": res}, default=str))
             if res and res.get("ok"):

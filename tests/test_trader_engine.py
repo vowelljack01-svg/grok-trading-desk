@@ -222,3 +222,24 @@ def test_real_clients_parse_responses():
         return [{"baseToken": {"address": EVM.upper().replace("0X", "0x"), "symbol": "AAA"}, "priceUsd": "1.5", "liquidity": {"usd": 10}},
                 {"baseToken": {"address": EVM, "symbol": "AAA"}, "priceUsd": "2.0", "liquidity": {"usd": 900}, "volume": {"h24": 5}}]
     assert DexPrices(getter=dget).prices("base", [EVM])[EVM]["usd"] == 2.0
+
+
+def test_token_tax_is_booked_multiplicatively(env):
+    eng, fp, clk, store, v = env
+    for x in v.values():
+        x.impact, x.gas = 0.0, 0.0
+    # no tax: net == gross
+    assert buy(eng, 100, chain="base", token=EVM, buy_tax_pct=0, sell_tax_pct=0)["ok"]
+    fp.p[("base", EVM)] = 2.6
+    s = eng.submit(dict(side="sell", chain="base", token=EVM))
+    assert s["closed"]["pct"] == pytest.approx(30.0, abs=0.01)
+    # 5% + 5% on a +30% exit -> 0.95 * 1.30 * 0.95 - 1 = +17.3%
+    fp.p[("base", EVM)] = 2.0
+    assert buy(eng, 100, chain="base", token=EVM, buy_tax_pct=5, sell_tax_pct=5)["ok"]
+    p = eng.state["positions"][pkey("base", EVM)]
+    assert p["avg_usd"] == pytest.approx(2.0)          # exits still trigger on the market price
+    fp.p[("base", EVM)] = 2.6
+    eng.submit(dict(side="sell", chain="base", token=EVM, pct=50))   # tax hits each leg
+    s = eng.submit(dict(side="sell", chain="base", token=EVM))
+    assert s["closed"]["pct"] == pytest.approx(17.325, abs=0.02)
+    assert s["closed"]["sell_tax_pct"] == 5 and s["closed"]["buy_tax_pct"] == 5
