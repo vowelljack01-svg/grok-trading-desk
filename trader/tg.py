@@ -7,12 +7,14 @@
 /elong <coin> <margin usd> [lev=5 tp=3 sl=2 trail=1.5]    Hyperliquid perps (BTC, HYPE, xyz:TSLA ...)
 /eshort <coin> <margin usd> [lev=5 ...]
 /eclose <coin> [pct]
+/ewatch <0x wallet> [copy=20 lev=10 name=whale]   track a Hyperliquid wallet (copy=$ margin per position mirrors it)
+/eunwatch <0x wallet>     /ewallets
 """
 import html
 
 from . import api, live
 
-CMDS = ("/live", "/engine", "/ebuy", "/esell", "/elong", "/eshort", "/eclose")
+CMDS = ("/live", "/engine", "/ebuy", "/esell", "/elong", "/eshort", "/eclose", "/ewatch", "/eunwatch", "/ewallets")
 
 
 def _kv(parts):
@@ -97,6 +99,24 @@ def handle(cmd, arg, store):
         r = api.submit({"side": "sell", "chain": "hl", "token": _coin(a[0]), "reduce": True, "pct": pct, "source": "manual"})
         if r.get("ok"):
             return f"Paper close {html.escape(r['token'])} @ {r['fill_usd']:.6g}, P&amp;L ${r['pnl_usd']:+.2f}"
+    elif cmd == "/ewatch":
+        if not a:
+            return "Usage: /ewatch &lt;0x wallet&gt; [copy=20 lev=10 name=whale]"
+        kv = _kv(a[1:])
+        name = next((p.split("=", 1)[1] for p in a[1:] if p.lower().startswith("name=")), "")
+        r = api.watch(a[0], name, kv.get("copy", 0), kv.get("lev", 10))
+        if r.get("ok"):
+            return (f"Watching {html.escape(r['wallet'][:8])}… "
+                    + (f"and copying on paper with ${r['copy_usd']:.0f} per position" if r["copy_usd"] else "(alerts only)"))
+    elif cmd == "/eunwatch":
+        return "Stopped watching." if a and api.unwatch(a[0]) else "Not watching that wallet."
+    elif cmd == "/ewallets":
+        eng = api.engine()
+        ws = (eng.copier.wallets if eng is not None and eng.copier is not None else {})
+        if not ws:
+            return "No wallets watched. /ewatch &lt;0x wallet&gt;"
+        return "\n".join(f"• {html.escape(w['label'])}: {len(w.get('pos') or {})} open, {w['events']} moves, "
+                         f"{'copy $%.0f' % w['copy_usd'] if w.get('copy_usd') else 'alerts'}" for w in ws.values())
     else:
         return None
     if not r.get("ok"):

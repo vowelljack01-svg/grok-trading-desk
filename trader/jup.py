@@ -24,7 +24,7 @@ class Jupiter:
 
     def _call(self, path, params):
         self.lim.wait()
-        h = {"Accept": "application/json", "User-Agent": "paper-trader/1"}
+        h = {"Accept": "application/json", "User-Agent": "grok-trading-desk-paper/2.0"}
         if self.key:
             h["x-api-key"] = self.key
         return self._get(f"{BASE}{path}?{urllib.parse.urlencode(params)}", h)
