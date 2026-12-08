@@ -154,7 +154,10 @@ class Regime:
         s = self.state
         if not self.cfg["enabled"]:
             return 1.0, None, None
-        return s["mult"], s["paused"], s["heat"]
+        paused = s["paused"]
+        if paused and not self.cfg.get("pause_entries", False):   # paper: never stop entries; shrink instead
+            return min(s["mult"], self.cfg["mult_cold"]), None, s["heat"]
+        return s["mult"], paused, s["heat"]
 
     def summary(self):
         s = dict(self.state)

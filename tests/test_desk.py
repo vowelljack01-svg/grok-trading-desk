@@ -196,6 +196,7 @@ def test_time_stop_only_unarmed(desk):
 # ---------------------------------------------------------------- daily lock + recovery
 def test_daily_lock_until_next_chicago_day(desk):
     desk.cfg["risk"]["daily_loss_lock_enabled"] = True
+    desk.cfg["risk"]["allow_entry_pauses"] = True     # lock path kept for a future live mode only
     open_trade(desk)
     desk.md.toks[MINT] = tok(0.0001)          # -99% gap: lose ~$40 > $30 limit
     desk.mark_cycle()
@@ -260,6 +261,7 @@ def test_disabled_lock_ignores_old_lock_record(desk):
     desk.db.set_meta("lock", {"day": clock.local_day(desk.cfg), "reason": "old lock", "at": clock.iso()})
     assert not desk.book.lock_state()[0]
     desk.cfg["risk"]["daily_loss_lock_enabled"] = True
+    desk.cfg["risk"]["allow_entry_pauses"] = True     # lock path kept for a future live mode only
     assert desk.book.lock_state()[0]
 
 

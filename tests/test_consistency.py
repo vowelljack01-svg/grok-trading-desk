@@ -34,8 +34,8 @@ def test_regime_pause_blocks_new_entries(desk):
     desk.regime.fetch = lambda: (-6.0, 0.0)
     desk.regime.sol["at"] = 0
     desk.regime.update(desk.md.toks)
-    r = desk.scan_cycle()
-    assert r["opened"] == []
+    assert "SOL crashing" in (desk.regime.state.get("paused") or "")   # still recorded
+    assert desk.regime.entry()[1] is None                              # paper (owner, Dec 8): entries are never paused
 
 
 def test_edge_mult_bounded_fractional_kelly():

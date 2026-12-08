@@ -81,3 +81,10 @@ def desk(cfg, tmp_path):
 
 def advance(minutes):
     clock.set_now(clock.now() + datetime.timedelta(minutes=minutes))
+
+
+@pytest.fixture(autouse=True)
+def _no_builtin_rollover(monkeypatch):
+    """The one-off built-in round-6 -> round-7 rollover is exercised only by its own test."""
+    from desk import rounds
+    monkeypatch.setattr(rounds, "BUILTIN_ROLLOVERS", {})

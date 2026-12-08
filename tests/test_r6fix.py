@@ -134,7 +134,7 @@ def test_shadow_lab_charges_fixed_fees(desk):
 
 def test_round_guard_state_machine():
     from desk import roundguard as RG
-    c = dict(RG.DEFAULTS)
+    c = {**RG.DEFAULTS, "paper_allow_pause": True}   # the pause path is kept for a future live mode only
     st = {}
     assert RG.step(st, c, 500, 480, 50, now=0)["mode"] == "normal"          # -4%
     assert RG.step(st, c, 500, 445, 50, now=10)["mode"] == "defensive"      # -11%
@@ -162,13 +162,13 @@ def test_round_guard_blocks_and_sizes(desk):
     assert g.check({"p_runner": 0.5}, 50) == (None, False)
     desk.book.cash = start * 0.88                                            # round down 12%
     blk, force = g.check({"p_runner": 0.42}, 50)
-    assert "defensive" in blk and force
+    assert blk is None and force        # paper: defensive only shrinks to the $5 minimum
     assert g.check({"p_runner": 0.5}, 50) == (None, True)
     desk.book.cash = start * 0.80
     blk, _ = g.check({"p_runner": 0.9}, 50)
-    assert blk.startswith("round guard: paused")
-    assert "paused" in desk.rounds.headline()["guard"]["text"]
-    assert desk.consistency_summary()["round_guard"]["mode"] == "paused"
+    assert blk is None                     # paper: -20% never pauses; defensive = minimum size, keep trading
+    assert "defensive" in desk.rounds.headline()["guard"]["text"]
+    assert desk.consistency_summary()["round_guard"]["mode"] == "defensive"
 
 
 def test_round_guard_view_reflects_drawdown_before_any_entry(desk):
@@ -177,5 +177,52 @@ def test_round_guard_view_reflects_drawdown_before_any_entry(desk):
     g = desk.guard = RoundGuard(desk, desk.cfg)
     desk.book.cash = desk.rounds.start_balance * 0.5
     v = desk.rounds.headline()["guard"]
-    assert v["mode"] == "paused" and v["dd_pct"] == pytest.approx(50.0) and "round down 50.0%" in v["text"]
-    assert g.state == {}                    # view is read-only; the pause clock starts at the next entry check
+    assert v["mode"] == "defensive" and v["dd_pct"] == pytest.approx(50.0) and "round down 50.0%" in v["text"]
+    assert g.state == {}                    # view is read-only
+
+
+def test_paper_never_pauses(desk, monkeypatch):
+    from desk.roundguard import RoundGuard, DEFAULTS, step
+    st = {}
+    assert step(st, dict(DEFAULTS), 500, 200, 5, now=0)["mode"] == "defensive"      # -60%: defensive, not paused
+    desk.cfg["risk"]["round_guard"] = dict(DEFAULTS)
+    g = desk.guard = RoundGuard(desk, desk.cfg)
+    desk.book.cash = desk.rounds.start_balance * 0.4
+    assert g.check({"p_runner": None}, 5)[0] is None                                 # revival / unscored setups keep trading
+    monkeypatch.setenv("DESK_PAUSED", "1")
+    assert desk.book.lock_state() == (False, None)                                   # operator pause ignored in paper
+    desk.regime.fetch = lambda: (-6.0, 0.0)
+    desk.regime.sol["at"] = 0
+    desk.regime.update(desk.md.toks)
+    assert desk.regime.entry()[1] is None                                            # SOL crash: no entry pause
+
+
+def test_round_rollover_request_ends_partial_and_starts_next(desk):
+    from desk.roundguard import RoundGuard, DEFAULTS
+    desk.cfg["risk"]["round_guard"] = dict(DEFAULTS)
+    desk.guard = RoundGuard(desk, desk.cfg)
+    r = desk.rounds
+    before = r.current()
+    desk.convrun.state["top_rung"] = 3
+    desk.guard.state = {"round": before, "peak": 500, "mode": "defensive"}
+    desk.db.set_meta("round_rollover_request", {"to_balance": 500, "why": "owner: end early"})
+    r.target_balance = 500.0
+    rec = r.check()
+    assert rec["round"] == before and rec["partial"] is True
+    assert r.current() == before + 1 and r.start_balance == 500
+    assert abs(desk.book.equity() - 500) < 0.01
+    assert desk.guard.view()["mode"] == "normal" and desk.convrun.rung() == 0
+    assert desk.db.get_meta("round_rollover_request")["done"] is True
+    assert r.check() is None                                                         # one-off: never twice
+
+
+def test_builtin_rollover_runs_once(desk, monkeypatch):
+    from desk import rounds
+    monkeypatch.setattr(rounds, "BUILTIN_ROLLOVERS", {6: {"from_round": 6, "to_balance": 500.0, "why": "owner"}})
+    r = desk.rounds
+    r.state.update(current=6, start_balance=500.0)
+    r.target_balance = 500.0
+    rec = r.check()
+    assert rec["round"] == 6 and rec["partial"] is True and r.current() == 7 and r.start_balance == 500
+    assert desk.db.get_meta("round_rollover_request")["done"] is True
+    assert r.check() is None

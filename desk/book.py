@@ -53,7 +53,7 @@ class Book:
 
     def lock_state(self):
         """(locked, reason). Daily-loss lock holds until the next America/Chicago day."""
-        if os.environ.get("DESK_PAUSED", "").lower() in ("1", "true", "yes"):
+        if os.environ.get("DESK_PAUSED", "").lower() in ("1", "true", "yes") and self.pauses_allowed():
             return True, "paused by operator (DESK_PAUSED)"
         lk = self.db.get_meta("lock")
         if self.loss_lock_enabled() and lk and lk.get("day") == clock.local_day(self.cfg):
@@ -62,7 +62,12 @@ class Book:
 
     def loss_lock_enabled(self):
         """Owner change: in paper mode the daily loss limit does NOT lock the desk unless explicitly enabled."""
-        return bool(self.cfg["risk"].get("daily_loss_lock_enabled", False))
+        return bool(self.cfg["risk"].get("daily_loss_lock_enabled", False)) and self.pauses_allowed()
+
+    def pauses_allowed(self):
+        """Owner, Dec 8: in paper mode the desk never stops trading. Entry halts (operator pause, daily-loss lock,
+        loss-streak pause) only exist for a future live mode behind risk.allow_entry_pauses (default false)."""
+        return bool(self.cfg["risk"].get("allow_entry_pauses", False))
 
     def daily_loss_budget(self):
         """Today's P&L vs the daily loss budget (for the dashboard, whether or not the lock is enabled)."""
@@ -110,8 +115,9 @@ class Book:
                 last = last or t["closed_at"]
             else:
                 break
-        paused = bool(ls.get("pause_enabled")) and n >= ls["pause_after"] and last and clock.minutes_since(last) < ls["cooldown_minutes"]
-        return {"streak": n, "paused": bool(paused), "enabled": bool(ls.get("pause_enabled"))}
+        paused = (bool(ls.get("pause_enabled")) and self.pauses_allowed() and n >= ls["pause_after"] and last
+                  and clock.minutes_since(last) < ls["cooldown_minutes"])
+        return {"streak": n, "paused": bool(paused), "enabled": bool(ls.get("pause_enabled")) and self.pauses_allowed()}
 
     # ---------------------------------------------------------------- mutations (executor only)
     def _open(self, t):

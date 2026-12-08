@@ -24,6 +24,12 @@ from . import clock
 log = logging.getLogger("desk.rounds")
 
 
+# One-off rollovers shipped with the code (owner, Dec 8 6:33 AM CT): end round 6 early as a partial round and start
+# round 7 at $500. Runs once: switch_capital records it as done in meta round_rollover_request.
+BUILTIN_ROLLOVERS = {6: {"from_round": 6, "to_balance": 500.0,
+                         "why": "owner: end round 6 early (guard paused it at -53%); round 7 starts at $500"}}
+
+
 class Rounds:
     def __init__(self, desk, cfg):
         self.desk, self.db, self.book = desk, desk.db, desk.book
@@ -84,6 +90,12 @@ class Rounds:
             return None
         with self.book.lock:
             self._tag_untagged()
+            req = self.db.get_meta("round_rollover_request")   # one-off: close the round early as partial, start the next
+            built = BUILTIN_ROLLOVERS.get(self.current())
+            if built and not req:
+                req = dict(built)
+            if req and not req.get("done") and req.get("from_round", self.current()) == self.current():
+                return self.switch_capital(request=req)
             if abs(self.target_balance - self.start_balance) > 0.01:
                 return self.switch_capital()
             rows = self._closed_in_round(self.current())
@@ -165,6 +177,7 @@ class Rounds:
                     r5.on_round_start(rnd + 1)
                 except Exception as e:
                     log.warning("r5 round-start hook failed: %s", e)
+            self._new_round_resets(rnd + 1)
             try:
                 self.desk.audit.append("TUNER", "ROUND_END", None, rec)
             except Exception as e:
@@ -179,10 +192,17 @@ class Rounds:
         log.info(msg.replace("\n", " | "))
         return rec
 
-    def switch_capital(self):
-        """Close the current round early as a partial round and start the next one at target_balance (history kept)."""
+    def switch_capital(self, request=None):
+        """Close the current round early as a partial round and start the next one at target_balance (history kept).
+        request: a one-off rollover (meta round_rollover_request {"to_balance": 500, "why": ...}); same mechanics."""
         with self.book.lock:
-            rnd, old, new = self.current(), self.start_balance, self.target_balance
+            if request:
+                req = self.db.get_meta("round_rollover_request") or {}
+                if req.get("done"):
+                    return None
+                self.db.set_meta("round_rollover_request", {**request, "done": True, "done_at": clock.iso()})
+            rnd, old = self.current(), self.start_balance
+            new = float((request or {}).get("to_balance") or self.target_balance)
             rows = self._closed_in_round(rnd)
             stats = self.round_stats(rows, old)
             eq_before = self.book.equity()
@@ -196,7 +216,8 @@ class Rounds:
                 self.db.set_meta("day", d)
             self.db.set_meta("starting_balance", new)
             self.book.starting_balance = new
-            why = f"wallet switch ${old:.0f} -> ${new:.0f} (owner); round closed early at {len(rows)} trades"
+            why = (f"owner: round ended early at {len(rows)} trades (partial); next round starts at ${new:.0f}" if request
+                   else f"wallet switch ${old:.0f} -> ${new:.0f} (owner); round closed early at {len(rows)} trades")
             rec = {"round": rnd, "started_at": self.state.get("started_at"), "ended_at": clock.iso(), **stats,
                    "equity_before_reset": round(eq_before, 2), "reset_to": new, "partial": True, "end_reason": why,
                    "carried_open": carried, "tuner_changes": [], "tuner_version": None}
@@ -210,6 +231,7 @@ class Rounds:
                 self.desk.audit.append("RISK", "CAPITAL_SWITCH", None, rec)
             except Exception as e:
                 log.warning("capital switch audit failed: %s", e)
+            self._new_round_resets(rnd + 1)
         msg = (f"💵 Wallet now ${new:.0f} (was ${old:.0f}). Round {rnd} closed early as a partial round: {stats['closed']} trades, "
                f"P&L ${stats['pnl_usd']:+.2f} ({stats['pnl_pct_on_start']:+.1f}% of its ${old:.0f} start), avg "
                f"{stats['avg_pct_per_trade']:+.1f}%/trade. Round {rnd + 1} starts now on ${new:.0f}; rounds compare in % of start.")
@@ -221,6 +243,26 @@ class Rounds:
                 log.warning("capital switch notify failed: %s", e)
         log.info(msg)
         return rec
+
+    def _new_round_resets(self, rnd):
+        """Every round start: the round guard (peak, profit floor, pause) and the top-tier proof ladder start fresh."""
+        g = getattr(self.desk, "guard", None)
+        if g is not None:
+            try:
+                g.reset(rnd, self.start_balance)
+            except Exception as e:
+                log.warning("round guard reset failed: %s", e)
+        cr = getattr(self.desk, "convrun", None)
+        if cr is not None:
+            try:
+                cr.state["top_rung"], cr.state["rung_since"] = 0, clock.iso()
+                cr._save()
+            except Exception as e:
+                log.warning("size ladder reset failed: %s", e)
+        try:
+            self.desk.audit.append("RISK", "ROUND_START_RESETS", None, {"round": rnd, "start_balance": self.start_balance})
+        except Exception:
+            pass
 
     def summary_text(self, rec):
         st = self.start_of(rec)

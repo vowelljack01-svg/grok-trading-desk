@@ -20,11 +20,19 @@ log = logging.getLogger("desk.roundguard")
 
 DEFAULTS = {"enabled": True, "soft_dd_pct": 10.0, "hard_dd_pct": 15.0, "recover_dd_pct": 5.0, "cooldown_min": 60,
             "resume_min_heat": 35.0, "repause_step_pct": 5.0, "defensive_min_p": 0.45, "lock_arm_pct": 3.0, "lock_frac": 0.5,
-            "max_risk_pct": 2.5, "realistic_stop_pct": 25.0}
+            "max_risk_pct": 2.5, "realistic_stop_pct": 25.0,
+            # owner, Dec 8: "in paper mode the desk must NEVER stop trading". With paper_allow_pause false (default) the
+            # hard-drawdown state is defensive (minimum size, strictest setup filter) instead of paused; the pause + cooldown
+            # + heat-resume path is kept for a future live mode only (risk.round_guard.paper_allow_pause = true).
+            "paper_allow_pause": False}
 
 
 def cfg_of(cfg):
     return {**DEFAULTS, **(((cfg or {}).get("risk") or {}).get("round_guard") or {})}
+
+
+def allow_pause(c):
+    return bool(c.get("paper_allow_pause", False))
 
 
 def step(st, c, start, eq, heat=None, now=None):
@@ -40,11 +48,16 @@ def step(st, c, start, eq, heat=None, now=None):
     at_floor = floor is not None and eq <= floor
     mode = st["mode"]
     if mode == "paused":
-        if now >= (st.get("pause_until") or 0) and (heat is None or heat >= c["resume_min_heat"]):
+        if not allow_pause(c):
+            mode = "defensive"
+        elif now >= (st.get("pause_until") or 0) and (heat is None or heat >= c["resume_min_heat"]):
             mode = "defensive"
     nxt = max(c["hard_dd_pct"], (st.get("last_pause_dd") or 0) + c["repause_step_pct"]) if st.get("last_pause_dd") else c["hard_dd_pct"]
     if mode != "paused" and dd >= nxt:
-        mode, st["pause_until"], st["last_pause_dd"] = "paused", now + c["cooldown_min"] * 60, dd
+        if allow_pause(c):
+            mode, st["pause_until"], st["last_pause_dd"] = "paused", now + c["cooldown_min"] * 60, dd
+        else:
+            mode = "defensive"
     elif mode == "normal" and (dd >= c["soft_dd_pct"] or at_floor):
         mode = "defensive"
     elif mode == "defensive" and dd <= c["recover_dd_pct"] and not at_floor:
@@ -63,6 +76,11 @@ class RoundGuard:
         self.desk, self.db = desk, desk.db
         self.cfg = cfg_of(cfg)
         self.state = self.db.get_meta("round_guard") or {}
+
+    def reset(self, rnd, start):
+        """New round: fresh peak, no floor, normal mode."""
+        self.state = {"round": rnd, "peak": start, "mode": "normal"}
+        self.db.set_meta("round_guard", self.state)
 
     def _round(self):
         r = getattr(self.desk, "rounds", None)
@@ -102,9 +120,10 @@ class RoundGuard:
                     f"{left:.0f} min cooldown left" + (" then waits for market heat" if left <= 0 else "")), False
         if st["mode"] == "defensive":
             p = (decision or {}).get("p_runner")
-            if p is None or p < self.cfg["defensive_min_p"]:
+            if allow_pause(self.cfg) and p is not None and p < self.cfg["defensive_min_p"]:
+                # setup filters are not pauses; setups without a conviction score still trade, at the minimum size
                 return (f"round guard: defensive - only P(runner) >= {self.cfg['defensive_min_p']:.0%} setups "
-                        f"(this one {0 if p is None else p:.1%})"), True
+                        f"(this one {p:.1%})"), True
             return None, True
         return None, False
 
@@ -118,14 +137,19 @@ class RoundGuard:
         st = self.view()
         c = self.cfg
         eq = self.desk.book.equity()
-        return {**st, "thresholds": c, "risk_cap_usd": round(risk_cap_usd(c, eq), 2),
+        if st.get("mode") == "paused" and not allow_pause(c):
+            st["mode"] = "defensive"
+        return {**st, "thresholds": c, "pauses_enabled": allow_pause(c), "risk_cap_usd": round(risk_cap_usd(c, eq), 2),
                 "pause_left_min": round(max(0, (st.get("pause_until") or 0) - time.time()) / 60, 1) if st.get("mode") == "paused" else 0,
                 "text": self.text(st)}
 
     def text(self, st=None):
         st = st if st is not None else self.view()
         mode = st.get("mode", "normal")
-        bits = {"normal": "🟢 normal", "defensive": "🟡 defensive ($5 min, best setups only)", "paused": "🔴 paused"}.get(mode, mode)
+        if mode == "paused" and not allow_pause(self.cfg):
+            mode = "defensive"
+        bits = {"normal": "🟢 normal", "defensive": ("🟡 defensive ($5 min, best setups only)" if allow_pause(self.cfg)
+                                                    else "🟡 defensive ($5 min, keeps trading)"), "paused": "🔴 paused"}.get(mode, mode)
         s = f"{bits} · round down {st.get('dd_pct', 0):.1f}%"
         if mode == "paused":
             s += f" · cooldown {max(0, (st.get('pause_until') or 0) - time.time()) / 60:.0f}m"
