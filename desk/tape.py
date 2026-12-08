@@ -12,7 +12,9 @@ tape before clicking buy. This does the same with the free pump.fun / PumpSwap s
   4. buyers in control - over the last `flow_s` seconds, SOL sold <= `max_sell_ratio` x SOL bought (when at least
                    `min_flow_sol` SOL traded), and at least `min_buyers` different wallets bought
 
-The buy then fills at the HIGHER of the DexScreener and live prices (never a price better than the market showed).
+Marks and stops run on the quote, so a buy records the quote as its entry reference. When the live price is far above
+the quote ("chasing"), the paper fill is charged at the live price (pay_px) while stops stay on the quote, so a stale quote
+never hands a paper trade a head start the chain did not offer (Grok, Dec 8).
 mode "enforce" blocks on the rules in `enforce_rules` (others are recorded only); "shadow" records the verdict on the trade but never blocks. Every verdict is stored on the trade
 (entry_tape) and every block is logged as TAPE_BLOCK, so the rule can be judged in dollars later."""
 import json, logging, threading, time
@@ -113,4 +115,15 @@ def fill_ref(tok, info, cfg=None):
     live = info.get("live_px")
     if c["fill_at_worse"] and live and ref and info.get("mode") == "enforce":
         return max(ref, live)
+    return ref
+
+
+def pay_px(tok, info, cfg=None):
+    """Price the paper buy actually pays: the live price when the quote is stale-low by more than max_above_pct
+    (and within max_dev_pct, i.e. not a mismatch), else the quote. Entry reference / stops stay on the quote."""
+    c = cfg_of(cfg)
+    ref = float(tok.get("price_usd") or 0)
+    live = info.get("live_px")
+    if live and ref and info.get("rule") == "chasing" and live > ref:
+        return live
     return ref
