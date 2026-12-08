@@ -345,6 +345,10 @@ def test_early_lock_guard_holds_red_trade_until_real_stop(desk):
     reason, px = strategy.check_exit(dict(t), 0.0085, 1.0, desk.cfg)   # through the real stop: a stop loss
     assert reason.startswith("stop loss") and px == 0.0085
     assert strategy.check_exit(dict(t), 0.0098, 5.0, desk.cfg)[0].startswith("profit lock")   # after the guard window
+    # #96: a give-back to just over the fill inside the window also holds (BITCAT/GME +17% -> sold ~breakeven in 10-35 s)
+    assert strategy.check_exit(dict(t), 0.0102, 1.0, desk.cfg) == (None, None)
+    r, _ = strategy.check_exit(dict(t), 0.0102, 1.0, {**desk.cfg, "strategy": {**desk.cfg["strategy"], "lock_grace_keep_pct": 0}})
+    assert r.startswith("profit lock")
 
 
 def test_rt_flow_respects_reason_to_hold(desk):
