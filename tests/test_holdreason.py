@@ -57,3 +57,13 @@ def test_small_coin_heavy_dip_volume_never_held():
     t = dict(T)
     hold, note = holdreason.decide(t, {**GOOD, "mcap": 120000.0, "vol_5m": 6000.0}, 0.87, None, {}, now=time.time())
     assert not hold and "dump" in note
+
+
+def test_stream_features_track_top_buyers_selling():
+    from desk import clock
+    t = {**T, "opened_at": clock.iso(), "entry_tape": {"top_buyers": ["whale", "b2"]}}
+    now = time.time() + 5
+    flow = [(now - 3, False, 9.0, "whale"), (now - 4, True, 1.0, "new1"), (now - 5, True, 0.5, "new2")]
+    holdreason.decide(t, GOOD, 0.87, flow, {}, now=now)
+    st = t["hold_reason"]["first_stream"]
+    assert st["top_buyers_sold"] == 1 and st["max_sell"] == 9.0 and st["buyers"] == 2 and st["sellers"] == 1
