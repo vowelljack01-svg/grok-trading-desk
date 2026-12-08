@@ -7,7 +7,7 @@ The bot polls it every `poll_s` and queues each new call through the normal manu
 Risk -> Executor), so every safety gate (honeypot/fake pool/tape/copycat) still applies. The signal text starts with
 "desk call:" so the day-end grade scores our calls on their own line. Only Solana mints (the desk book) for now.
 """
-import json, logging, re, threading, urllib.request
+import datetime, json, logging, re, threading, time, urllib.request
 
 log = logging.getLogger("desk.calls")
 
@@ -31,12 +31,24 @@ def parse(text):
     return out
 
 
-def new_calls(items, seen, first_run):
-    """Calls not seen yet. On the very first run only mark the backlog as seen (never buy old calls after a deploy)."""
+def call_ts(cid):
+    """Epoch seconds from an id like 20261208T1934Z-smooth (None if it has no stamp)."""
+    m = re.match(r"^(\d{8}T\d{4})Z", str(cid))
+    if not m:
+        return None
+    return datetime.datetime.strptime(m.group(1), "%Y%m%dT%H%M").replace(tzinfo=datetime.timezone.utc).timestamp()
+
+
+def new_calls(items, seen, first_run, now=None, fresh_s=900):
+    """Calls not seen yet. On the very first run the backlog is only marked seen, except calls stamped in the last
+    `fresh_s` (a call made while the bot was redeploying must not be swallowed - Grok Dec 8)."""
+    now = now or time.time()
     fresh = [d for d in items if str(d["id"]) not in seen]
     for d in fresh:
         seen.add(str(d["id"]))
-    return [] if first_run else fresh
+    if first_run:
+        return [d for d in fresh if (call_ts(d["id"]) or 0) >= now - fresh_s]
+    return fresh
 
 
 def note_of(d):
@@ -46,8 +58,38 @@ def note_of(d):
 class Calls:
     def __init__(self, desk, cfg=None):
         self.desk = desk
-        self.cfg = {"enabled": True, "url": URL, "poll_s": 120, **(cfg or {})}
+        self.cfg = {"enabled": True, "url": URL, "poll_s": 120, "armed_min": 60, **(cfg or {})}
         self.fetch = self._fetch
+        self.clock = time.time
+        # a call stays ARMED for `armed_min`: re-queued every poll until it fills (tape "chasing" or a soft reject on one
+        # scan must not kill the call - Grok Dec 8: "the tape kills the call"). {mint: {"until", "since", "note", "id"}}
+        self.armed = {}
+
+    def _filled_since(self, mint, since):
+        d = self.desk
+        try:
+            if any(t.get("mint") == mint for t in d.book.open.values()):
+                return True
+        except Exception:
+            pass
+        try:
+            iso = datetime.datetime.fromtimestamp(since, datetime.timezone.utc).isoformat(timespec="seconds")
+            return bool(d.db.query("SELECT 1 FROM trades WHERE mint=? AND opened_at>=? LIMIT 1", (mint, iso)))
+        except Exception:
+            return False
+
+    def rearm(self):
+        now = self.clock()
+        for mint, a in list(self.armed.items()):
+            if self._filled_since(mint, a["since"]):
+                self.armed.pop(mint)
+                log.info("DESK_CALL_FILLED %s", json.dumps({"id": a["id"], "mint": mint}))
+            elif now >= a["until"]:
+                self.armed.pop(mint)
+                log.info("DESK_CALL_EXPIRED %s", json.dumps({"id": a["id"], "mint": mint, "note": a["note"]}))
+            else:
+                self.desk.queue_manual_buy(mint, note=a["note"])
+                log.info("DESK_CALL_RETRY %s", json.dumps({"id": a["id"], "mint": mint, "min_left": round((a["until"] - now) / 60)}))
 
     def _fetch(self):
         req = urllib.request.Request(self.cfg["url"], headers={"User-Agent": "desk-calls", "Cache-Control": "no-cache"})
@@ -64,10 +106,14 @@ class Calls:
             if "404" not in str(e):
                 log.warning("desk calls fetch failed: %s", str(e)[:80])
             items = []
-        fresh = new_calls(items, seen, first)
+        self.rearm()
+        fresh = new_calls(items, seen, first, now=self.clock())
         self.desk.db.set_meta(META_KEY, json.dumps(sorted(seen)[-500:]))
+        now = self.clock()
         for d in fresh:
             n = self.desk.queue_manual_buy(d["mint"], note=note_of(d))
+            self.armed[d["mint"]] = {"until": now + 60 * float(self.cfg["armed_min"]), "since": now, "note": note_of(d),
+                                     "id": d["id"]}
             log.info("DESK_CALL queued %s", json.dumps({**d, "queue": n}))
         return fresh
 

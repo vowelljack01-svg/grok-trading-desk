@@ -20,6 +20,7 @@ class DB:
 class Desk:
     def __init__(self):
         self.db, self.q = DB(), []
+        self.book = type("B", (), {"open": {}})()
 
     def queue_manual_buy(self, mint, note=None):
         self.q.append((mint, note))
@@ -38,6 +39,7 @@ def test_parse_skips_bad_lines_and_evm():
 def test_first_run_marks_backlog_then_buys_new_calls():
     d = Desk()
     c = Calls(d, {})
+    c.clock = lambda: 2e9
     c.fetch = lambda: line("old")
     assert c.poll() == [] and d.q == []                 # after a deploy: backlog is never bought
     c.fetch = lambda: line("old") + "\n" + line("new")
@@ -45,3 +47,33 @@ def test_first_run_marks_backlog_then_buys_new_calls():
     assert [x["id"] for x in got] == ["new"]
     assert d.q == [(MINT, "SMOOTH conv 6/10 - leader, pool holding")]
     assert c.poll() == []                                # no double buy
+
+
+def test_call_stays_armed_until_filled_then_expires():
+    d = Desk()
+    c = Calls(d, {})
+    t = [2e9]
+    c.clock = lambda: t[0]
+    d.db.m["desk_calls_seen"] = "[]"
+    c.fetch = lambda: line("a")
+    c.poll()                                              # queued once
+    t[0] += 120
+    c.poll()                                              # tape blocked last scan -> retried
+    assert [m for m, _ in d.q] == [MINT, MINT]
+    d.book.open = {"x": {"mint": MINT}}                   # filled
+    t[0] += 120
+    c.poll()
+    assert len(d.q) == 2 and not c.armed
+    d.book.open = {}
+    c.fetch = lambda: line("a") + "\n" + line("b", mint="So11111111111111111111111111111111111111112")
+    c.poll()
+    t[0] += 61 * 60
+    c.poll()
+    assert not c.armed                                    # expired after 60 min
+
+
+def test_first_run_keeps_calls_made_during_redeploy():
+    from desk.calls import call_ts, new_calls
+    now = call_ts("20261208T1934Z-x") + 300
+    items = [{"id": "20261208T1934Z-x", "mint": MINT}, {"id": "20261208T1000Z-old", "mint": MINT}]
+    assert [d["id"] for d in new_calls(items, set(), True, now=now)] == ["20261208T1934Z-x"]
