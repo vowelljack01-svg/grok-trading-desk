@@ -368,7 +368,9 @@ class TelegramFeed:
         if r.get("enabled") and r.get("current_round") is not None:
             return s, (f"🎯 Round {r['current_round']}: <b>{usd(r.get('round_equity_now', s['balance']))}</b> "
                        f"({money(r.get('round_pnl_usd', 0), True)}, {pct(r.get('round_pnl_pct', 0))}) on ${float(r.get('start_balance') or 100):.0f} · "
-                       f"{r.get('closed_in_round', 0)}/{r.get('round_size', 100)} trades")
+                       f"{r.get('closed_in_round', 0)}/{r.get('round_size', 100)} trades"
+                       + (f"\n🛡️ {((s.get('headline') or {}).get('guard') or {}).get('text')}"
+                          if ((s.get('headline') or {}).get('guard') or {}).get('text') else ""))
         return s, f"Balance <b>{usd(s['balance'])}</b>"
 
     def startup_text(self):

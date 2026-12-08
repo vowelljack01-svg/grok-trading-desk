@@ -459,7 +459,10 @@ def scorecard_text(p, title="📈 <b>Progress scorecard</b>"):
     bal = h.get("balance")
     lines = [f"🎯 <b>{esc_label(label)}: {_usd(bal) if bal is not None else '?'}</b> (<b>{_usd(pnl, True)}</b>"
              + (f", {pnl_pct:+.1f}%" if pnl_pct is not None else "") + f" on ${float(h.get('start_balance') or 100):.0f} start) · {prog} trades",
-             f"{title} · PAPER · settings <code>{p['config_version']}</code>", ""]
+             f"{title} · PAPER · settings <code>{p['config_version']}</code>"]
+    if (h.get("guard") or {}).get("text"):
+        lines.append(f"🛡️ Round guard: {h['guard']['text']}")
+    lines.append("")
     if m.get("trades"):
         lines.append(f"Closed in this round: win {_p(m['win_rate'])} · avg {_usd(m['expectancy_usd'], True)}/trade · "
                      f"avg win {_usd(m['avg_win_usd'], True)} vs avg loss {_usd(m['avg_loss_usd'], True)} · "

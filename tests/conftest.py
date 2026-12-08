@@ -56,6 +56,7 @@ def cfg():
     """Strict profile (the original tuned settings) - used by the rule tests."""
     c = config.load(path=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "configs", "strict.json"), env={})
     c["costs"] = {**(c.get("costs") or {}), "impact_enabled": False}   # rule tests assert exact fills; impact has its own test
+    c["risk"]["round_guard"] = {"enabled": False}   # round guard has its own tests (test_r6fix); rule tests assert sizes
     return c
 
 
@@ -65,6 +66,7 @@ def learning_cfg():
     c = config.load(env={})
     c["costs"] = {**(c.get("costs") or {}), "impact_enabled": False}
     c["starting_balance_usd"] = 100
+    c["risk"]["round_guard"] = {"enabled": False}
     return c
 
 

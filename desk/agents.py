@@ -392,6 +392,20 @@ class Risk(_Agent):
             size, binding = gsize, "governor"
         if gnote:
             tuner_info = {**tuner_info, "size_note": gnote}
+        # round guard: hard drawdown brake / cooldown / profit floor, and risk sized off the realistic (gapped) stop
+        guard = getattr(self.desk, "guard", None)
+        if guard is not None and guard.cfg["enabled"]:
+            from . import roundguard
+            blk, force_min = guard.check(decision, tuner_info.get("regime_heat"))
+            if blk:
+                return reject([blk])
+            rcap = roundguard.risk_cap_usd(guard.cfg, self.book.equity())
+            if force_min and size > r["min_trade_usd"]:
+                size, binding = r["min_trade_usd"], "round_guard"
+            elif size > rcap:
+                size, binding = round(max(r["min_trade_usd"], rcap), 2), "risk_at_gapped_stop"
+            tuner_info = {**tuner_info, "size_note": (tuner_info.get("size_note") or "") +
+                          f"; guard {guard.state.get('mode')} (round down {guard.state.get('dd_pct', 0):.1f}%), risk cap ${rcap:.2f}"}
         # price impact against pool depth (bigger sizes on a $500 wallet walk the curve): added to the stage's flat slippage,
         # per side; the executor fills and every exit marks with this slippage
         imp = costs.impact_pct(tok, size, self.desk, self.cfg)

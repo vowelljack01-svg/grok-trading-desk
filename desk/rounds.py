@@ -251,7 +251,17 @@ class Rounds:
         return {"round": cur, "label": f"Round {cur}", "start_balance": self.start_balance,
                 "started_at": self.state.get("started_at"), "balance": round(eq, 2),
                 "pnl_usd": pnl, "pnl_pct": round(pnl / self.start_balance * 100, 2) if self.start_balance else None,
-                "closed": n, "size": self.round_size, "progress": f"{n}/{self.round_size}"}
+                "closed": n, "size": self.round_size, "progress": f"{n}/{self.round_size}", "guard": self._guard()}
+
+    def _guard(self):
+        g = getattr(self.desk, "guard", None)
+        if g is None:
+            return None
+        try:
+            st = g.state or {}
+            return {"mode": st.get("mode", "normal"), "dd_pct": st.get("dd_pct"), "floor": st.get("floor"), "text": g.text()}
+        except Exception as e:
+            return {"error": str(e)[:80]}
 
     def summary(self):
         cur = self.current()

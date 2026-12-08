@@ -130,3 +130,42 @@ def test_shadow_lab_charges_fixed_fees(desk):
     row = [dict(r) for r in desk.db.query("SELECT sim_pct FROM shadow_lab WHERE oid='x1' AND variant='current'")][0]
     slip = desk.cfg["filters"]["graduated"]["slippage_pct"]
     assert row["sim_pct"] < -(2 * slip) - 1.0          # flat price: stage costs + impact + 2 fixed tx fees
+
+
+def test_round_guard_state_machine():
+    from desk import roundguard as RG
+    c = dict(RG.DEFAULTS)
+    st = {}
+    assert RG.step(st, c, 500, 480, 50, now=0)["mode"] == "normal"          # -4%
+    assert RG.step(st, c, 500, 445, 50, now=10)["mode"] == "defensive"      # -11%
+    s = RG.step(st, c, 500, 420, 50, now=20)                                 # -16%: pause 60 min
+    assert s["mode"] == "paused" and s["pause_until"] == 20 + 3600
+    assert RG.step(st, c, 500, 420, 50, now=1000)["mode"] == "paused"       # cooldown
+    assert RG.step(st, c, 500, 420, 20, now=4000)["mode"] == "paused"       # cooldown over but the market is cold
+    assert RG.step(st, c, 500, 420, 50, now=4100)["mode"] == "defensive"    # heat back: resume at minimum size
+    assert RG.step(st, c, 500, 410, 50, now=4200)["mode"] == "defensive"    # -18%: no re-pause until -21%
+    assert RG.step(st, c, 500, 390, 50, now=4300)["mode"] == "paused"
+    st = {}
+    RG.step(st, c, 500, 560, 50, now=0)                                      # +12% peak -> floor $530
+    s = RG.step(st, c, 500, 540, 50, now=1)
+    assert s["floor"] == 530 and s["mode"] == "normal"
+    assert RG.step(st, c, 500, 529, 50, now=2)["mode"] == "defensive"       # hit the profit floor
+    assert RG.step(st, c, 500, 561, 50, now=3)["mode"] == "normal"          # new peak above the floor
+    assert RG.risk_cap_usd(c, 500) == pytest.approx(50.0) and RG.risk_cap_usd(c, 1000) == pytest.approx(100.0)
+
+
+def test_round_guard_blocks_and_sizes(desk):
+    from desk.roundguard import RoundGuard, DEFAULTS
+    desk.cfg["risk"]["round_guard"] = dict(DEFAULTS)
+    g = desk.guard = RoundGuard(desk, desk.cfg)
+    start = desk.rounds.start_balance
+    assert g.check({"p_runner": 0.5}, 50) == (None, False)
+    desk.book.cash = start * 0.88                                            # round down 12%
+    blk, force = g.check({"p_runner": 0.42}, 50)
+    assert "defensive" in blk and force
+    assert g.check({"p_runner": 0.5}, 50) == (None, True)
+    desk.book.cash = start * 0.80
+    blk, _ = g.check({"p_runner": 0.9}, 50)
+    assert blk.startswith("round guard: paused")
+    assert "paused" in desk.rounds.headline()["guard"]["text"]
+    assert desk.consistency_summary()["round_guard"]["mode"] == "paused"

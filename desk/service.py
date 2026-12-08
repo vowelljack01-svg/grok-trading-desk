@@ -58,6 +58,8 @@ class Desk:
         self.lab = ShadowLab(self, self.cfg)
         from .r5 import R5
         self.r5 = R5(self, self.cfg)
+        from .roundguard import RoundGuard
+        self.guard = RoundGuard(self, self.cfg)   # round-level capital protection (drawdown brake, cooldown, profit floor)
         from .convrun import ConvRun
         self.convrun = ConvRun(self, self.cfg)   # learned conviction = P(runner) -> tiered plan (hold / scalp / skip)   # round-5 upgrades: shadow now, switched on at a round start on positive evidence
         self.smart = None   # smart-money tracker (public on-chain trade events only; see desk/smartmoney.py)
@@ -444,7 +446,7 @@ class Desk:
         out = {}
         for k, fn in (("regime", lambda: self.regime.summary()), ("edge", lambda: self.edge.summary()),
                       ("shadow_lab", lambda: self.lab.summary()), ("round5", lambda: self.r5.summary()),
-                      ("conviction", lambda: self.convrun.summary()),
+                      ("conviction", lambda: self.convrun.summary()), ("round_guard", lambda: self.guard.summary()),
                       ("costs", lambda: __import__("desk.costs", fromlist=["table"]).table(self))):
             try:
                 out[k] = fn()
