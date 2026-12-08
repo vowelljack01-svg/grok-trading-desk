@@ -30,7 +30,11 @@ DEFAULTS = {"enabled": True, "mode": "enforce", "fresh_s": 20, "max_below_pct": 
             # per-playbook minimum SOL bought in the flow window (Grok + Claude, Dec 8 10:05 AM CT: graduated_trend with
             # < 5 SOL bought in 30 s n14 -$10.40 0 wins; all playbooks < 5 SOL n35, 0 winners)
             "playbook_min": {},          # config.json: {"graduated_trend": {"buy_sol": 5.0}}
-            "shadow_min_buy_sol": 5.0,   # recorded on every buy (would_thin_all) to grade a global floor on Dec 9
+            "shadow_min_buy_sol": 5.0,
+            # entry floor (Dec 8 day end, Grok's grade of 103 closed trades): entries with < 1 SOL bought in the 30 s
+            # window n19, 0 wins, -$22.80 (best MFE +10%); >= 1 SOL n84, 16 wins, -$0.59/trade. Not a trade cut: the coin
+            # is re-checked next scan and buys once real buying shows up.
+            "min_buy_sol_all": 1.0,   # recorded on every buy (would_thin_all) to grade a global floor on Dec 9
             # rules that block in enforce mode; the rest are recorded only (would_block) so they can be judged in $
             # fragile (Dec 8 2:30 PM CT, Jeje): the few wallets that just made the pop hold enough to push price through our
             # -12% stop by themselves. Jeje: $10.4k pool, 3 wallets bought ~2.4 SOL each in 40 s, we bought the exact top,
@@ -151,7 +155,10 @@ def check(desk, tok, cfg=None, now=None):
         else:
             sm = (c.get("stage_min") or {}).get(tok.get("stage")) or {}
             pm = (c.get("playbook_min") or {}).get(tok.get("playbook")) or {}
-            if b < float(sm.get("buy_sol") or 0) or len(buyers) < int(sm.get("buyers") or 0):
+            if b < float(c.get("min_buy_sol_all") or 0):
+                rule = "thin"
+                why = f"thin: only {b:.2f} SOL bought in {c['flow_s']}s (needs {float(c['min_buy_sol_all']):g})"
+            elif b < float(sm.get("buy_sol") or 0) or len(buyers) < int(sm.get("buyers") or 0):
                 rule = "thin"
                 why = f"thin {tok.get('stage')}: {b:.1f} SOL bought by {len(buyers)} buyers in {c['flow_s']}s"
             elif b < float(pm.get("buy_sol") or 0):

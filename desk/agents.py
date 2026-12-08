@@ -415,6 +415,15 @@ class Risk(_Agent):
             size, binding = gsize, "governor"
         if gnote:
             tuner_info = {**tuner_info, "size_note": gnote}
+        smult = float((c.signal or {}).get("size_mult") or 1.0)
+        if smult > 1.0:   # strong meta comeback (desk/metawave.py, 401K9): real size, still under the pool and coin caps
+            d_ = sizing.depth_usd(tok, self.desk, self.cfg)
+            pcap = d_ * sizing.cfg_of(self.cfg)["max_pct_of_liq"] / 100 if d_ else size
+            new_ = round(min(size * smult, pcap, caps.get("per_coin_cap", size * smult), caps.get("cash", size * smult),
+                           caps.get("total_exposure", size * smult) * 0.98), 2)
+            if new_ > size:
+                tuner_info = {**tuner_info, "size_note": f"{tuner_info.get('size_note') or ''}; meta comeback x{smult:g} -> ${new_:.2f}"}
+                size, binding = new_, "meta_comeback"
         # round guard: hard drawdown brake / cooldown / profit floor, and risk sized off the realistic (gapped) stop
         guard = getattr(self.desk, "guard", None)
         if guard is not None and guard.cfg["enabled"]:
@@ -580,6 +589,8 @@ class Executor(_Agent):
                          partial_tp_pct=rh["partial_tp_pct"], partial_frac=rh["partial_frac"],
                          profit_locks=rh["profit_locks"], trade_style="runner_hold")
         ch = core_hold_plan(self.desk, c.mint, tok, tape_info, self.cfg)
+        if not ch and (c.signal or {}).get("style") == "meta_comeback":   # hold while the reasons hold (401K9)
+            ch = {**CORE_HOLD, **((self.cfg or {}).get("core_hold") or {}), "why": (c.signal or {}).get("text", "meta comeback")[:200]}
         if ch:   # re-buy on a coin whose crowd is still arriving: hold it as a core position (Jack, Dec 8: Shitcoin, HOE)
             trade.update(stop=base * (1 - ch["stop_pct"] / 100), activation_price=base * (1 + ch["activation_pct"] / 100),
                          trail_pct=ch["trail_pct"], time_stop_minutes=ch["time_stop_minutes"], partial_tp_pct=None,
