@@ -89,3 +89,22 @@ def test_defaults_60_24_and_stale_refresh_through_revival(monkeypatch):
     assert s["drawdown_pct"] == 70.0 and s["pool_vs_peak"] == 0.67
     assert w.pulled_back() == ["m"] and stats["by_source"]["comeback"] == 1
     assert toks[0]["comeback"]["h_since_peak"] == 25.0
+
+
+def test_dead_coins_do_not_hog_refresh_slots():
+    clk = Clock()
+    w = Watch(None, {"comeback": {"refresh_per_cycle": 60}}, clock=clk)
+    w.observe({f"dead{i:02d}": tok(300_000) for i in range(60)})
+    clk.t += 10
+    w.observe({"live": tok(300_000)})                  # newest `at`: last in line
+    clk.t += 3600
+    first = w.stale()
+    assert len(first) == 60 and "live" not in first
+    for m in first:
+        w.checked(m, False)                            # no pairs
+    assert w.stale() == ["live"] or "live" in w.stale()
+    for _ in range(2):
+        clk.t += 3600
+        for m in w.stale():
+            w.checked(m, m == "live")                  # second miss -> dead coins dropped; live keeps refreshing
+    assert set(w.coins) == {"live"}
