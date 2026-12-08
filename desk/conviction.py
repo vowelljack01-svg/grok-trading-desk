@@ -140,6 +140,16 @@ class Conviction:
     HOLD_PLAN = {"partial_tp_pct": 100, "partial_frac": 1 / 3, "trail_pct": 15, "activation_pct": 30, "time_stop_minutes": 60,
                  "no_green_minutes": 5}
 
+    @classmethod
+    def hold_exits(cls, plan, level):
+        """Exit fields for a HOLD-style trade. Wins pass (Dec 7): on a scalp-take-profit playbook (plan sells everything at its
+        target) a MEDIUM-conviction hold still sells all at that target -- replay of the 31 hold trades: 16% win rate / -6.9%
+        per trade with the 2x plan vs 26% / -5.0% selling all at +10%. Only HIGH conviction keeps the runner plan."""
+        out = {k: cls.HOLD_PLAN[k] for k in ("partial_tp_pct", "partial_frac", "trail_pct", "time_stop_minutes", "no_green_minutes")}
+        if (plan.get("partial_frac") or 0) >= 0.999 and level != "high":
+            out.update(partial_tp_pct=plan["partial_tp_pct"], partial_frac=plan["partial_frac"])
+        return out
+
     # ------------------------------------------------------------------ brain table
     def record_candidate(self, tok, decision, conv):
         try:

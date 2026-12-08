@@ -34,3 +34,13 @@ def test_replay_scalp_tp_banks_everything():
 def test_curve_momentum_direct_entries_off_in_config():
     cfg = json.load(open(os.path.join(os.path.dirname(__file__), "..", "config.json")))
     assert "curve_momentum" in cfg["brain"]["disabled_playbooks"] and "fresh_launch" in cfg["brain"]["disabled_playbooks"]
+
+
+def test_medium_hold_on_scalp_playbook_takes_scalp_tp_high_keeps_runner():
+    pm = brain.PLAYBOOKS["post_migration"]
+    med = Conviction.hold_exits(pm, "medium")
+    assert med["partial_tp_pct"] == 10 and med["partial_frac"] == 1.0 and med["trail_pct"] == Conviction.HOLD_PLAN["trail_pct"]
+    high = Conviction.hold_exits(pm, "high")
+    assert high["partial_tp_pct"] == 100 and high["partial_frac"] < 1
+    gt = Conviction.hold_exits(brain.PLAYBOOKS["graduated_trend"], "medium")   # not a scalp-TP playbook: hold plan as before
+    assert gt["partial_tp_pct"] == 100

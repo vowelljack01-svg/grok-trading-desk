@@ -414,9 +414,7 @@ class Executor(_Agent):
         if cv:
             if cv.get("style") == "hold":
                 from .conviction import Conviction
-                trade.update(partial_tp_pct=Conviction.HOLD_PLAN["partial_tp_pct"], partial_frac=Conviction.HOLD_PLAN["partial_frac"],
-                             trail_pct=Conviction.HOLD_PLAN["trail_pct"], time_stop_minutes=Conviction.HOLD_PLAN["time_stop_minutes"],
-                             no_green_minutes=Conviction.HOLD_PLAN["no_green_minutes"])
+                trade.update(Conviction.hold_exits((dec or {}).get("plan") or {}, cv.get("level")))
             trade.update(conviction=cv["conviction"], conviction_level=cv["level"], conviction_top=cv["top"],
                          conviction_features=cv["features"], trade_style=cv["style"])
             cm = getattr(self.desk, "conviction", None)
