@@ -1,0 +1,176 @@
+"""Round-5 upgrades: real-time exits (shadow + live), entry model, narratives, second wave, round-start switch-on + revert."""
+import collections, math, threading, time
+
+from conftest import tok, MINT, advance
+from desk import r5 as R5mod
+from desk.shadowlab import VARIANTS
+from test_desk import open_trade
+
+
+class FakeLed:
+    def __init__(self):
+        self.mints = {}
+
+
+class FakeSmart:
+    def __init__(self, sol=100.0):
+        self.led, self.sol_usd, self.lock = FakeLed(), sol, threading.RLock()
+        self.cfg = {"exit_min_sellers": 99}
+
+    def set(self, mint, usd_px, flow=()):
+        self.led.mints[mint] = {"px": usd_px / self.sol_usd, "last": time.time(), "flow": collections.deque(flow)}
+
+    def sellers_since(self, *a):
+        return 0
+
+    def features(self, tok):
+        return {}
+
+    def on_scan(self, toks):
+        pass
+
+    def recent_mints(self):
+        return []
+
+
+def test_narratives_and_ridge():
+    assert set(R5mod.narratives("TRUMPDOG")) >= {"animal", "celebrity"}
+    assert R5mod.narratives("XQZ") == []
+    X = [{"a": float(i % 7), "b": float(i % 3)} for i in range(60)]
+    y = [2.0 * x["a"] - 1.0 * x["b"] for x in X]
+    m = R5mod.fit_ridge(X, y, 1.0)
+    assert m["w"]["a"] > 0 > m["w"]["b"]
+    assert abs(R5mod.ridge_predict(m, {"a": 6.0, "b": 0.0}) - 12.0) < 1.5
+
+
+def test_rt_stop_shadow_records_then_compares(desk):
+    t = open_trade(desk, 0.01)
+    sm = desk.smart = FakeSmart()
+    sm.set(MINT, 0.0086)                    # live price -14%: below the -12% stop while DexScreener still shows 0.01
+    desk.r5.tick()
+    assert t["id"] in desk.r5.trig["rt_exits"] and t["id"] in desk.book.open   # shadow: nothing closed
+    rt_pct = desk.r5.trig["rt_exits"][t["id"]]["rt_pct"]
+    desk.md.toks[MINT] = tok(0.0070)        # stale mark catches up 25 s later: gapped stop at -30%
+    desk.mark_cycle()
+    assert t["id"] not in desk.book.open
+    desk.r5.tick()
+    row = dict(desk.db.one("SELECT rt_pct, actual_pct, rule FROM r5_rt"))
+    assert row["rule"] == "rt_exits" and row["rt_pct"] == rt_pct and row["rt_pct"] > row["actual_pct"] + 10
+
+
+def test_rt_live_exit_when_flag_on(desk):
+    t = open_trade(desk, 0.01)
+    sm = desk.smart = FakeSmart()
+    desk.r5.set_flag("rt_exits", True)
+    sm.set(MINT, 0.0099)
+    desk.r5.tick()
+    assert t["id"] in desk.book.open
+    sm.set(MINT, 0.0087)
+    desk.r5.tick()
+    assert t["id"] not in desk.book.open and "[real-time price]" in t["exit_reason"]
+    assert -18 < t["pnl_pct"] < -12
+
+
+def test_rt_ignores_stale_or_mismatched_prices(desk):
+    t = open_trade(desk, 0.01)
+    sm = desk.smart = FakeSmart()
+    desk.r5.set_flag("rt_exits", True)
+    sm.set(MINT, 0.004)                     # -60% vs the mark: treated as a bad conversion, ignored
+    desk.r5.tick()
+    sm.set(MINT, 0.0085)
+    sm.led.mints[MINT]["last"] -= 60        # no trade for a minute: stale
+    desk.r5.tick()
+    assert t["id"] in desk.book.open and desk.r5.cov["mismatch"] == 1 and desk.r5.cov["stale"] == 1
+
+
+def test_rt_flow_rule(desk):
+    t = open_trade(desk, 0.01)
+    sm = desk.smart = FakeSmart()
+    now = time.time()
+    sm.set(MINT, 0.0093, flow=[(now - 5, False, 2.0, "w1"), (now - 3, True, 0.3, "w2")])
+    desk.r5.tick(now)
+    assert "sell flow" in desk.r5.trig["rt_flow"][t["id"]]["reason"]
+    assert t["id"] not in desk.r5.trig["rt_exits"]
+
+
+def _rt_rows(desk, gain, n=10):
+    for i in range(n):
+        desk.db.insert("r5_rt", {"ts": f"2026-12-07T18:{i:02d}:00+00:00", "trade_id": f"T{i}", "symbol": "X", "stage": "graduated",
+                                 "rule": "rt_exits", "reason": "stop loss (-12%)", "at_min": 1.0, "rt_pct": -15.0,
+                                 "actual_pct": -15.0 - gain, "actual_reason": "stop loss (-12%) - gapped"})
+
+
+def test_round_start_switches_on_positive_evidence_with_revert_watch(desk):
+    _rt_rows(desk, 8.0)
+    assert desk.r5.rt_evidence("rt_exits")["ok"] and not desk.r5.rt_evidence("rt_flow")["ok"]
+    desk.rounds.end_round()                 # round-reset event -> r5.on_round_start(next round)
+    assert desk.r5.flags["rt_exits"] and not desk.r5.flags["rt_flow"] and not desk.r5.flags["ml_gate"]
+    pend = [p for p in desk.learner.lstate()["pending"] if p["kind"] == "r5_flag"]
+    assert [p["key"] for p in pend] == ["rt_exits"]
+    assert desk.db.get_meta("r5_flags")["rt_exits"] is True
+    assert desk.r5.evaluate_round(desk.rounds.current()) is None      # once per round
+    desk.learner._restore(pend[0])          # revert watch fires -> switched back off
+    assert desk.r5.flags["rt_exits"] is False
+
+
+def test_round_start_keeps_shadow_when_evidence_weak(desk):
+    _rt_rows(desk, 0.5)
+    rec = desk.r5.evaluate_round(5)
+    assert rec["enabled"] == [] and not any(desk.r5.flags.values())
+    _rt_rows(desk, 8.0, n=3)               # too few rows for rt_flow / still weak overall -> nothing
+    assert desk.r5.evaluate_round(5) is None
+
+
+def test_entry_gates_only_when_flagged(desk):
+    d = {"ml_ok": False, "ml_pred": -12.0, "chase": True}
+    assert desk.r5.entry_block(d) is None
+    desk.r5.set_flag("chase_cap", True)
+    assert "vertical spike" in desk.r5.entry_block(d)
+    desk.r5.set_flag("chase_cap", False)
+    desk.r5.set_flag("ml_gate", True)
+    assert "entry model" in desk.r5.entry_block(d)
+
+
+def test_annotate_model_and_lab_variants(desk):
+    for i in range(110):
+        desk.db.upsert_trade({"id": f"H{i}", "mint": f"M{i}", "symbol": "DOG" if i % 2 else "XYZ", "stage": "graduated",
+                              "status": "closed", "opened_at": f"2026-12-0{1 + i // 30}T10:{i % 60:02d}:00+00:00",
+                              "entry_chg_5m": float(i % 50), "entry_vol_5m": 1000.0 + i, "entry_buys_5m": 40, "entry_sells_5m": 30,
+                              "mcap_at_entry": 100000.0, "liq_at_entry": 20000.0, "pnl_pct": 10.0 - (i % 50), "size_usd": 3.0,
+                              "trail_armed": 0})
+    d = desk.r5.annotate(tok(chg_5m=45.0, symbol="DOGE"), {"pre_gate": "enter", "action": "enter"})
+    assert d["narrative"] == "animal" and d["chase"] is True and d["ml_ok"] is False and desk.r5.model_n == 110
+    assert VARIANTS["ml_gate"]["require"](d) is False and VARIANTS["chase_cap_40"]["require"](d) is False
+    assert VARIANTS["ml_gate"]["require"]({}) is True
+
+
+def test_second_wave_shadow_observation(desk):
+    m = "SWmint" + "x" * 38
+    r5 = desk.r5
+    for i in range(12):
+        r5.hist.setdefault(m, collections.deque()).append((time.time() - 1800 + i * 60, 1.0 if i == 3 else 0.9))
+    t = tok(mint=m, price=0.75, pair_age_min=200.0, vol_5m=5000.0, buys_5m=60, sells_5m=20)
+    r5.on_scan({m: t})
+    obs = [o for o in desk.lab.active.values() if o["mint"] == m]
+    assert len(obs) == 1 and list(obs[0]["entries"]) == ["second_wave"] and obs[0]["playbook"] == "second_wave"
+    o = obs[0]
+    o["t0"] -= 46 * 60
+    desk.lab.update({m: {**t, "price_usd": 0.84}})
+    rows = [dict(r) for r in desk.db.query("SELECT variant, entered, sim_pct FROM shadow_lab")]
+    assert [r["variant"] for r in rows] == ["second_wave"] and rows[0]["sim_pct"] > 0
+    assert "second_wave" not in desk.lab.report()["promotable"]
+
+
+def test_learner_does_not_claim_r5_variants(desk):
+    rows = []
+    for i in range(40):
+        oid, ts = f"o{i:03d}", f"2026-12-07T18:{i:02d}:00+00:00"
+        rows.append({"oid": oid, "ts": ts, "variant": "current", "entered": 1, "sim_pct": -5.0, "sim_usd": -0.25})
+        rows.append({"oid": oid, "ts": ts, "variant": "chase_cap_40", "entered": 1, "sim_pct": 4.0, "sim_usd": 0.2})
+    desk.db.insert_many("shadow_lab", rows)
+    assert desk.lab.report()["promotable"] == ["chase_cap_40"]
+    out = desk.learner.check_shadow_lab()
+    assert out[0]["verdict"] == "keep" and not desk.brain.state.get("gate_overrides")
+    assert desk.r5.lab_evidence("chase_cap_40")["ok"]
+    rec = desk.r5.evaluate_round(5)
+    assert rec["enabled"] == ["chase_cap"]

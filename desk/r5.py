@@ -1,0 +1,473 @@
+"""Round-5 upgrades (paper only; data only, never sends a trade anywhere). Each upgrade runs in SHADOW first and is switched on
+only at a round start (rounds.end_round -> on_round_start) when its own evidence is positive, then sits under the learner's
+revert watch (kind "r5_flag": if the next 30 trades average >= 3 pts worse than the 30 before, it is switched back off).
+
+1. rt_exits  - real-time exits. The desk marks open positions from DexScreener, whose price only moves every ~25-30 s, so
+               stops "gap" (R3+R4: 50 stop-loss exits filled at -24.6% on a -12% stop; 42% of them within a minute of entry).
+               The smart-money stream (desk/smartmoney.py, read only here) sees pump.fun / PumpSwap trades as they happen.
+               Once a second this checks every open position's live on-chain price (SOL price x SOL/USD, sanity-checked
+               against the DexScreener mark) against the SAME stop / trail / scalp-target levels. Shadow: record the
+               first trigger and its would-be P&L, compare with the actual exit when the trade closes (table r5_rt).
+2. rt_flow   - early exit on live sell flow: down >= 6% and >= 3x more SOL sold than bought (>= 0.5 SOL) in the last 20 s,
+               before the trail arms. Same shadow comparison.
+3. ml_gate   - learned entry model: ridge regression on every closed trade's entry features (+ narrative tags) predicting
+               P&L %, refit every 30 trades; the gate skips the bottom quarter. Shadow-lab variant.
+4. chase_cap - skip vertical spikes (5m change >= 40%). Shadow-lab variant.
+5. second_wave - new playbook (graduated / older coins that already ran, pulled back 15-40% from their 1h high, fresh 5m buy
+               flow). Shadow-lab only (no live path yet).
+Narrative tags (animal / ai / celebrity / political / crypto-meta / meme-culture / tech-brand) are stored on every trade and
+decision and reported per narrative; they feed the ml_gate model, nothing gates on them directly."""
+import collections, json, logging, math, re, threading, time
+
+from . import clock, strategy
+
+log = logging.getLogger("desk.r5")
+
+DEFAULTS = {"enabled": True, "rt_interval_s": 1.0, "rt_fresh_s": 15, "rt_max_dev": 0.5, "flow_window_s": 20,
+            "flow_ratio": 3.0, "flow_min_sol": 0.5, "flow_dd_pct": 6.0, "rt_min_n": 8, "rt_min_gain_pct": 2.0,
+            "ml_alpha": 300.0, "ml_min_trades": 100, "ml_skip_q": 0.25, "chase_cap_pct": 40.0,
+            "sw_min_age_min": 60, "sw_dd_lo": -40.0, "sw_dd_hi": -15.0, "sw_min_bsp": 0.2, "sw_min_vol5": 2000,
+            "sw_min_hist": 10, "sw_max_per_scan": 1, "sw_lab_room": 60}
+FLAGS = ("rt_exits", "rt_flow", "ml_gate", "chase_cap")
+# the replay / held-out evidence behind each upgrade (research in /workspace/r5-research; shown in /api/summary)
+REPLAY = {
+    "rt_exits": "no tick history to replay; ceiling if stops filled at -16%: R3+R4 177 trades -7.1% -> -4.7%/trade "
+                "(-$33.3 -> -$23.0). Enable rule: >= 8 shadow triggers on closed trades, >= +2 pts better than the actual exit.",
+    "rt_flow": "no tick history to replay. Same enable rule as rt_exits.",
+    "ml_gate": "walk-forward (train on all earlier trades, predict next 30) on trades passing today's gates: n=107, "
+               "-4.74% -> -4.75%/trade (no gain); without the gates -8.38% -> -7.38%. Snapshot model (8,547 entries, "
+               "435 coins, time-split 60/40): top 20% -4.6% vs -6.4% base. Enable rule: shadow-lab promotion.",
+    "chase_cap": "gated trades with 5m change >= 40%: n=71, 59% gapped stops, -15.7%/trade, -$56.8; but the newer half "
+                 "barely has any (cap 40 newer half -4.95% -> -5.26%). Enable rule: shadow-lab promotion.",
+    "second_wave": "snapshot replay (+10% / -12% / 45m, 5% round-trip costs): n=146 entries on 28 coins, older half "
+                   "-5.85%, newer -5.76%/trade vs -6.4% for any scanned coin and -9.5% for the brain's candidates. "
+                   "Shadow only.",
+    "narrative": "8,547 snapshot entries: animal -7.3%, celebrity -6.5%, crypto-meta -7.0%, meme -6.7%, tech-brand -2.7% "
+                 "(7 coins), none -6.8%/trade; 377 trades: no narrative clearly better. Logged + model input only.",
+}
+
+NARR = {
+    "animal": r"dog|doge|inu|shib|cat\b|kitty|meow|frog|pepe|monkey|ape\b|bear|bull\b|fish|bird|duck|goat|pig\b|hamster|penguin|"
+              r"wif|bonk|horse|cow\b|lion|tiger|wolf|fox\b|rat\b|mouse|panda|chimp|gorilla|snake|whale|shark|bunny|rabbit|turtle|owl\b",
+    "ai": r"\bai\b|ai$|^ai|gpt|agent|bot\b|neural|robot|agi\b|llm|grok|claude|openai|cyber|quant",
+    "celebrity": r"elon|musk|trump|melania|barron|kanye|drake|taylor|swift|tate\b|ansem|mrbeast|biden|obama|vance|saylor|toly|rfk|kennedy",
+    "political": r"maga|usa|america|\bgov|president|vote|election|congress|tariff|patriot|freedom|waste|nation",
+    "crypto_meta": r"btc|bitcoin|\beth\b|\bsol\b|solana|pump|moon|lambo|hodl|degen|chad|based|wagmi|rug|jeet|bags|coin|token|strategy|reserve|treasury",
+    "meme_culture": r"lol|lmao|cope|wojak|giga|sigma|rizz|skibidi|npc|brainrot|kek|troll|chill|meme|69|420|fart|piss|poop|butt|jerk|mog\b",
+    "tech_brand": r"tesla|spacex|apple|nvidia|google|amazon|gta|nintendo|sony|starship|neuralink|xai\b",
+}
+NARR_RX = {k: re.compile(v, re.I) for k, v in NARR.items()}
+
+
+def narratives(*texts):
+    s = " ".join(str(t) for t in texts if t)
+    return [k for k, rx in NARR_RX.items() if rx.search(s)]
+
+
+def _l1p(x):
+    try:
+        return math.log1p(max(float(x or 0), 0.0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def model_x(d):
+    """Entry features from a normalised dict (see from_trade / from_tok)."""
+    b5, s5, b1, s1 = (d.get(k) or 0 for k in ("b5", "s5", "b1", "s1"))
+    mc, lq = d.get("mcap") or 0, d.get("liq") or 0
+    x = {"grad": 1.0 if d.get("stage") == "graduated" else 0.0,
+         "chg5": max(min((d.get("chg5") or 0) / 50, 3), -2), "chg1h": max(min(_l1p(d.get("chg1h")) / 6, 2), 0),
+         "bsp5": math.log((b5 + 1) / (s5 + 1)), "bsp1h": math.log((b1 + 1) / (s1 + 1)),
+         "lvol1h": _l1p(d.get("vol1h")) / 12, "lvol5": _l1p(d.get("vol5")) / 10, "age": _l1p(d.get("age")) / 7,
+         "lmcap": _l1p(mc) / 13, "liqr": min(lq / mc, 2) if mc else 0.0, "act5": _l1p(b5 + s5) / 8}
+    ns = narratives(d.get("symbol"))
+    for k in NARR:
+        x["n_" + k] = 1.0 if k in ns else 0.0
+    return x
+
+
+def from_trade(t):
+    sg = t.get("signal")
+    if isinstance(sg, str):
+        try:
+            sg = json.loads(sg)
+        except Exception:
+            try:
+                import ast
+                sg = ast.literal_eval(sg)
+            except Exception:
+                sg = {}
+    sg = sg if isinstance(sg, dict) else {}
+    return {"stage": t.get("stage"), "chg5": t.get("entry_chg_5m"), "chg1h": t.get("entry_chg_1h"), "vol1h": t.get("entry_vol_1h"),
+            "vol5": t.get("entry_vol_5m"), "age": t.get("entry_pair_age_min"), "b5": t.get("entry_buys_5m"),
+            "s5": t.get("entry_sells_5m"), "b1": sg.get("buys_1h"), "s1": sg.get("sells_1h"),
+            "mcap": t.get("mcap_at_entry") or sg.get("mcap"), "liq": t.get("liq_at_entry") or sg.get("liq"), "symbol": t.get("symbol")}
+
+
+def from_tok(tok):
+    return {"stage": tok.get("stage"), "chg5": tok.get("chg_5m"), "chg1h": tok.get("chg_1h"), "vol1h": tok.get("vol_1h"),
+            "vol5": tok.get("vol_5m"), "age": tok.get("pair_age_min"), "b5": tok.get("buys_5m"), "s5": tok.get("sells_5m"),
+            "b1": tok.get("buys_1h"), "s1": tok.get("sells_1h"), "mcap": tok.get("mcap"), "liq": tok.get("liq_usd"),
+            "symbol": tok.get("symbol")}
+
+
+def _solve(A, b):
+    """Gauss-Jordan solve (small dense system, pure python)."""
+    n = len(A)
+    M = [row[:] + [bb] for row, bb in zip(A, b)]
+    for c in range(n):
+        p = max(range(c, n), key=lambda r: abs(M[r][c]))
+        M[c], M[p] = M[p], M[c]
+        if abs(M[c][c]) < 1e-12:
+            continue
+        piv = M[c][c]
+        M[c] = [v / piv for v in M[c]]
+        for r in range(n):
+            if r != c and M[r][c]:
+                f = M[r][c]
+                M[r] = [a - f * bb for a, bb in zip(M[r], M[c])]
+    return [M[i][n] for i in range(n)]
+
+
+def fit_ridge(X, y, alpha):
+    keys = sorted(X[0])
+    n = len(X)
+    mu = {k: sum(r[k] for r in X) / n for k in keys}
+    sd = {k: (math.sqrt(sum((r[k] - mu[k]) ** 2 for r in X) / n) or 1.0) for k in keys}
+    Z = [[(r[k] - mu[k]) / sd[k] for k in keys] for r in X]
+    ym = sum(y) / n
+    A = [[sum(z[i] * z[j] for z in Z) + (alpha if i == j else 0.0) for j in range(len(keys))] for i in range(len(keys))]
+    bvec = [sum(z[i] * (yy - ym) for z, yy in zip(Z, y)) for i in range(len(keys))]
+    w = _solve(A, bvec)
+    return {"keys": keys, "mu": mu, "sd": sd, "w": dict(zip(keys, w)), "b": ym}
+
+
+def ridge_predict(m, x):
+    return m["b"] + sum(m["w"][k] * ((x.get(k, m["mu"][k]) - m["mu"][k]) / m["sd"][k]) for k in m["keys"])
+
+
+SW_PLAN = {"stop_pct": 12.0, "partial_tp_pct": 10.0, "partial_frac": 1.0, "activation_pct": 10.0, "trail_pct": 10.0,
+           "time_stop_minutes": 45}
+
+
+def register_lab_variants():
+    """Add the round-5 candidates to the shadow lab (idempotent)."""
+    from . import shadowlab
+    shadowlab.VARIANTS.setdefault("ml_gate", {"require": lambda d: d.get("ml_ok") is not False, "flag": "ml_gate"})
+    shadowlab.VARIANTS.setdefault("chase_cap_40", {"require": lambda d: not d.get("chase"), "flag": "chase_cap"})
+    shadowlab.VARIANTS.setdefault("second_wave", {"only_tagged": True})
+
+
+class R5:
+    def __init__(self, desk, cfg):
+        self.desk, self.db = desk, desk.db
+        self.cfg = {**DEFAULTS, **(cfg.get("r5") or {})}
+        self.flags = {k: False for k in FLAGS}
+        self.flags.update({k: bool(v) for k, v in (self.db.get_meta("r5_flags") or {}).items() if k in FLAGS})
+        self.state = self.db.get_meta("r5_state") or {"evaluations": []}
+        self.trig = {"rt_exits": {}, "rt_flow": {}}   # rule -> trade_id -> first trigger
+        self.cov = collections.Counter()
+        self.model, self.model_n, self.model_thr = None, 0, None
+        self.hist = {}     # mint -> deque[(ts, price)] for second_wave
+        self._eval_round = None
+        self._stop = threading.Event()
+        self.lock = threading.RLock()
+        register_lab_variants()
+
+    # ---------------------------------------------------------------- flags
+    def set_flag(self, name, on):
+        self.flags[name] = bool(on)
+        self.db.set_meta("r5_flags", self.flags)
+
+    # ---------------------------------------------------------------- entry side
+    def _ensure_model(self):
+        try:
+            rows = [t for t in self.db.trades("status='closed'", order="opened_at ASC", limit=5000)
+                    if (t.get("strategy") or "pump") == "pump" and t.get("pnl_pct") is not None]
+        except Exception:
+            return
+        if len(rows) < self.cfg["ml_min_trades"] or (self.model is not None and len(rows) - self.model_n < 30):
+            return
+        X = [model_x(from_trade(t)) for t in rows]
+        y = [max(min(float(t["pnl_pct"]), 100.0), -60.0) for t in rows]
+        m = fit_ridge(X, y, self.cfg["ml_alpha"])
+        p = sorted(ridge_predict(m, x) for x in X)
+        self.model, self.model_n = m, len(rows)
+        self.model_thr = p[int(len(p) * self.cfg["ml_skip_q"])]
+
+    def annotate(self, tok, d):
+        """Add narrative / model / chase info to a brain decision (before the shadow lab sees it)."""
+        if not d:
+            return d
+        try:
+            if time.time() - getattr(self, "_model_try", 0) > 600:
+                self._model_try = time.time()
+                self._ensure_model()
+            ns = narratives(tok.get("symbol"), tok.get("name"))
+            extra = {"narrative": ",".join(ns) or None, "chase": (tok.get("chg_5m") or 0) >= self.cfg["chase_cap_pct"]}
+            if self.model is not None:
+                pred = ridge_predict(self.model, model_x(from_tok(tok)))
+                extra.update(ml_pred=round(pred, 2), ml_ok=pred >= self.model_thr)
+            return {**d, **extra}
+        except Exception as e:
+            log.warning("r5 annotate failed: %s", e)
+            return d
+
+    def entry_block(self, d):
+        """Live gates, only for switched-on flags. Returns a reject reason or None."""
+        if self.flags.get("ml_gate") and d.get("ml_ok") is False:
+            return f"entry model: predicted {d.get('ml_pred'):+.1f}% is in the bottom quarter (r5 ml_gate)"
+        if self.flags.get("chase_cap") and d.get("chase"):
+            return f"vertical spike: 5m change >= {self.cfg['chase_cap_pct']:.0f}% (r5 chase_cap)"
+        return None
+
+    @staticmethod
+    def trade_tags(d):
+        return {"narrative": (d or {}).get("narrative"), "ml_pred": (d or {}).get("ml_pred")}
+
+    # ---------------------------------------------------------------- second wave (shadow lab only)
+    def on_scan(self, toks):
+        now = time.time()
+        lab = getattr(self.desk, "lab", None)
+        held = {t["mint"] for t in self.desk.book.open.values()}
+        sent = 0
+        for m, tok in toks.items():
+            px = tok.get("price_usd")
+            if not px:
+                continue
+            h = self.hist.setdefault(m, collections.deque(maxlen=150))
+            h.append((now, px))
+            while h and now - h[0][0] > 3600:
+                h.popleft()
+            if lab is None or sent >= self.cfg["sw_max_per_scan"] or m in held or len(lab.active) >= self.cfg["sw_lab_room"]:
+                continue
+            c = self.cfg
+            if len(h) < c["sw_min_hist"] or (tok.get("pair_age_min") or 0) < c["sw_min_age_min"] or (tok.get("vol_5m") or 0) < c["sw_min_vol5"]:
+                continue
+            dd = (px / max(p for _, p in h) - 1) * 100
+            bsp = math.log(((tok.get("buys_5m") or 0) + 1) / ((tok.get("sells_5m") or 0) + 1))
+            if c["sw_dd_lo"] <= dd <= c["sw_dd_hi"] and bsp >= c["sw_min_bsp"]:
+                d = {"pre_gate": "enter", "playbook": "second_wave", "plan": dict(SW_PLAN), "bsp": bsp,
+                     "inputs": {"stage": tok.get("stage")}, "only": ["second_wave"]}
+                try:
+                    if lab.observe(tok, d):
+                        sent += 1
+                except Exception as e:
+                    log.warning("second_wave observe failed: %s", e)
+        if len(self.hist) > 3000:
+            for m in [m for m, h in self.hist.items() if not h or now - h[-1][0] > 3600]:
+                self.hist.pop(m, None)
+
+    # ---------------------------------------------------------------- real-time exits
+    def start(self):
+        if self.cfg["enabled"]:
+            self._running = True
+            threading.Thread(target=self._run, name="r5-rt", daemon=True).start()
+        return self
+
+    def stop(self):
+        self._stop.set()
+
+    def _run(self):
+        while not self._stop.is_set():
+            try:
+                self.tick()
+                if self._eval_round is not None:
+                    rnd, self._eval_round = self._eval_round, None
+                    self.evaluate_round(rnd)
+            except Exception:
+                log.exception("r5 tick failed")
+            self._stop.wait(self.cfg["rt_interval_s"])
+
+    @staticmethod
+    def _pct_at(t, px):
+        fill = px * (1 - (t.get("slippage_pct") or 0) / 100)
+        proceeds = (t.get("qty") or 0) * fill
+        fee = proceeds * (t.get("fee_pct") or 0) / 100
+        size = t.get("size_usd") or 0
+        pnl = (t.get("realized_usd") or 0) + proceeds - fee - size - (t.get("entry_fee") or 0)
+        return round(pnl / size * 100, 2) if size else None
+
+    def _price_rule(self, t, px, minutes_open):
+        c = dict(t)     # same stop / trail logic as the mark loop, on a copy (the live position is not touched)
+        reason, _ = strategy.check_exit(c, px, minutes_open, self.desk.cfg)
+        if reason and (reason.startswith("stop loss") or reason.startswith("trailing stop")):
+            return reason.split(" - ")[0]
+        tp, frac = t.get("partial_tp_pct"), t.get("partial_frac")
+        if tp and frac and frac >= 0.999 and not t.get("partial_taken") and px >= t["entry_ref"] * (1 + tp / 100):
+            return f"scalp take-profit (+{tp:.0f}% target hit, sold all)"
+        return None
+
+    def _flow_rule(self, t, flow, px, now):
+        c = self.cfg
+        if t.get("trail_armed") or px > t["entry_ref"] * (1 - c["flow_dd_pct"] / 100):
+            return None
+        cut = now - c["flow_window_s"]
+        buy = sum(s for ts, b, s, _ in flow if ts >= cut and b)
+        sell = sum(s for ts, b, s, _ in flow if ts >= cut and not b)
+        if sell >= c["flow_min_sol"] and sell >= c["flow_ratio"] * max(buy, 0.01):
+            return f"sell flow ({sell:.1f} SOL sold vs {buy:.1f} bought in {c['flow_window_s']}s, {(px / t['entry_ref'] - 1) * 100:+.0f}%)"
+        return None
+
+    def live_price(self, t, now=None):
+        """(usd_price, flow) from the on-chain stream, or (None, why)."""
+        sm = getattr(self.desk, "smart", None)
+        if sm is None or not getattr(sm, "sol_usd", None):
+            return None, "no stream"
+        now = now or time.time()
+        lock = getattr(sm, "lock", None)
+        with (lock if lock is not None else threading.RLock()):
+            st = sm.led.mints.get(t["mint"])
+            if not st or not st.get("px"):
+                return None, "unseen"
+            if now - (st.get("last") or 0) > self.cfg["rt_fresh_s"]:
+                return None, "stale"
+            px, flow = st["px"] * sm.sol_usd, list(st.get("flow") or ())
+        ref = t.get("last_mark") or t.get("entry_ref")
+        if ref and not (1 - self.cfg["rt_max_dev"] <= px / ref <= 1 + self.cfg["rt_max_dev"]):
+            return None, "mismatch"
+        return px, flow
+
+    def tick(self, now=None):
+        now = now or time.time()
+        book = self.desk.book
+        open_ids = set()
+        for t in list(book.open.values()):
+            if (t.get("strategy") or "pump") != "pump" or not t.get("entry_ref"):
+                continue
+            open_ids.add(t["id"])
+            px, flow = self.live_price(t, now)
+            if px is None:
+                self.cov[flow] += 1
+                continue
+            self.cov["live"] += 1
+            mins = clock.minutes_since(t["opened_at"])
+            for rule, reason in (("rt_exits", self._price_rule(t, px, mins)), ("rt_flow", self._flow_rule(t, flow, px, now))):
+                if not reason:
+                    continue
+                if self.flags.get(rule):
+                    with book.lock:
+                        if t["id"] in book.open:
+                            strategy.update_marks(t, px)
+                            self.desk.executor.close(t, px, f"{reason} [real-time price]")
+                            log.info("r5 %s closed %s at real-time price: %s", rule, t.get("symbol"), reason)
+                    break
+                if t["id"] not in self.trig[rule]:
+                    self.trig[rule][t["id"]] = {"reason": reason, "at_min": round(mins, 2), "px": px,
+                                                "rt_pct": self._pct_at(t, px), "symbol": t.get("symbol"), "stage": t.get("stage")}
+        for rule, d in self.trig.items():
+            for tid in [k for k in d if k not in open_ids]:
+                tr = d.pop(tid)
+                try:
+                    row = self.db.one("SELECT pnl_pct, exit_reason, status FROM trades WHERE id=?", (tid,))
+                    row = dict(row) if row else None
+                except Exception:
+                    row = None
+                if not row or row.get("status") != "closed" or row.get("pnl_pct") is None or tr["rt_pct"] is None:
+                    continue
+                self.db.insert("r5_rt", {"ts": clock.iso(), "trade_id": tid, "symbol": tr["symbol"], "stage": tr["stage"],
+                                         "rule": rule, "reason": tr["reason"], "at_min": tr["at_min"], "rt_pct": tr["rt_pct"],
+                                         "actual_pct": row["pnl_pct"], "actual_reason": (row.get("exit_reason") or "")[:80]})
+
+    # ---------------------------------------------------------------- evidence + round-start switch-on
+    def rt_evidence(self, rule):
+        rows = [dict(r) for r in self.db.query("SELECT rt_pct, actual_pct, ts FROM r5_rt WHERE rule=? ORDER BY id ASC", (rule,))]
+        n = len(rows)
+        gains = [r["rt_pct"] - r["actual_pct"] for r in rows]
+        newer = gains[n // 2:]
+        g = sum(gains) / n if n else None
+        ok = n >= self.cfg["rt_min_n"] and g is not None and g >= self.cfg["rt_min_gain_pct"] and newer and sum(newer) / len(newer) > 0
+        return {"n": n, "avg_gain_pct": round(g, 2) if g is not None else None,
+                "newer_half_gain_pct": round(sum(newer) / len(newer), 2) if newer else None,
+                "rt_avg_pct": round(sum(r["rt_pct"] for r in rows) / n, 2) if n else None,
+                "actual_avg_pct": round(sum(r["actual_pct"] for r in rows) / n, 2) if n else None, "ok": bool(ok)}
+
+    def lab_evidence(self, variant):
+        lab = getattr(self.desk, "lab", None)
+        if lab is None:
+            return {"ok": False, "why": "no lab"}
+        rep = lab.report()
+        s = rep["variants"].get(variant) or {}
+        return {"trades": s.get("trades"), "usd_per_obs": s.get("usd_per_obs"), "avg_pct": s.get("avg_pct"),
+                "current_usd_per_obs": (rep["variants"].get("current") or {}).get("usd_per_obs"),
+                "ok": variant in rep["promotable"]}
+
+    def evidence(self):
+        return {"rt_exits": self.rt_evidence("rt_exits"), "rt_flow": self.rt_evidence("rt_flow"),
+                "ml_gate": self.lab_evidence("ml_gate"), "chase_cap": self.lab_evidence("chase_cap_40")}
+
+    def on_round_start(self, rnd):
+        """Hooked from rounds.end_round (book lock held) -> evaluated on the r5 thread right after."""
+        if getattr(self, "_running", False) and not self._stop.is_set():
+            self._eval_round = rnd
+        else:
+            self.evaluate_round(rnd)
+
+    def evaluate_round(self, rnd):
+        with self.lock:
+            if self.state.get("last_round") == rnd:
+                return None
+            ev = self.evidence()
+            learner = getattr(self.desk, "learner", None)
+            trades = learner.closed_pump() if learner is not None else []
+            base = sum(t["pnl_pct"] for t in trades[-30:]) / len(trades[-30:]) if trades else 0.0
+            enabled = []
+            for name in FLAGS:
+                if ev[name]["ok"] and not self.flags.get(name):
+                    self.set_flag(name, True)
+                    enabled.append(name)
+                    if learner is not None:
+                        learner._pending("r5_flag", name, False, True, len(trades), base)
+                        learner._decide("r5_flag", "adopt", f"round {rnd} start: switched on {name} "
+                                        f"(evidence {json.dumps(ev[name], default=str)})", {"key": name})
+            rec = {"round": rnd, "ts": clock.iso(), "enabled": enabled, "flags": dict(self.flags), "evidence": ev}
+            self.state["last_round"] = rnd
+            self.state["evaluations"] = (self.state.get("evaluations") or [])[-9:] + [rec]
+            self.db.set_meta("r5_state", self.state)
+            if learner is not None:
+                if not enabled:
+                    learner._decide("r5_flag", "keep", f"round {rnd} start: no round-5 upgrade had positive evidence yet "
+                                    f"(all stay in shadow)", {"evidence": ev}, notify=False)
+                try:
+                    self.desk.tuner._save()
+                except Exception:
+                    pass
+            try:
+                self.desk.audit.append("LEARNER", "R5_ROUND_START", None, rec)
+            except Exception:
+                pass
+            log.info("r5 round %s start: enabled %s; flags %s", rnd, enabled or "none", self.flags)
+            return rec
+
+    # ---------------------------------------------------------------- reporting
+    def narrative_stats(self):
+        rows = self.db.query("SELECT narrative, pnl_pct FROM trades WHERE status='closed' AND narrative IS NOT NULL")
+        agg = {}
+        for r in rows:
+            for k in (r["narrative"] or "").split(","):
+                a = agg.setdefault(k, [0, 0, 0.0])
+                a[0] += 1
+                a[1] += 1 if (r["pnl_pct"] or 0) > 0 else 0
+                a[2] += r["pnl_pct"] or 0
+        return {k: {"n": a[0], "win_rate": round(100 * a[1] / a[0], 1), "avg_pct": round(a[2] / a[0], 2)} for k, a in agg.items()}
+
+    def summary(self):
+        out = {"flags": dict(self.flags), "replay_evidence": REPLAY, "rt_coverage": dict(self.cov),
+               "rt_open_triggers": {k: len(v) for k, v in self.trig.items()},
+               "model": {"trained_on": self.model_n, "skip_below_pct": round(self.model_thr, 2) if self.model_thr is not None else None},
+               "last_evaluation": (self.state.get("evaluations") or [None])[-1],
+               "rule": "switched on at a round start only when its evidence is positive; learner revert watch (r5_flag)"}
+        for k, fn in (("evidence", self.evidence), ("narratives", self.narrative_stats)):
+            try:
+                out[k] = fn()
+            except Exception as e:
+                out[k] = {"error": str(e)[:120]}
+        return out
+
+    def text(self):
+        on = [k for k, v in self.flags.items() if v]
+        ev = self.evidence()
+        rt = ev["rt_exits"]
+        return (f"Round-5 upgrades: on {', '.join(on) or 'none (all shadow)'}; real-time exits {rt['n']} shadow triggers, "
+                f"avg {rt['avg_gain_pct'] if rt['avg_gain_pct'] is not None else '-'} pts vs actual; live coverage "
+                f"{self.cov.get('live', 0)} checks")

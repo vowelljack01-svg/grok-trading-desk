@@ -86,7 +86,8 @@ def test_shadow_lab_tracks_and_writes_rows(desk):
     o["t0"] -= 36 * 60
     lab.update({t["mint"]: {**t, "price_usd": t["price_usd"] * 0.80}})
     rows = [dict(r) for r in desk.db.query("SELECT variant, entered, sim_pct FROM shadow_lab")]
-    assert {r["variant"] for r in rows} == set(VARIANTS) and all(r["entered"] for r in rows)
+    plain = {k for k, v in VARIANTS.items() if not v.get("only_tagged")}   # second_wave rows only for its own observations
+    assert {r["variant"] for r in rows} == plain and all(r["entered"] for r in rows)
     by = {r["variant"]: r["sim_pct"] for r in rows}
     assert by["current"] > 0 and by["scalp_tp_15"] < by["current"]   # +12% hits the +10% target, not the +15% one
 

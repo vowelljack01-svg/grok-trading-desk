@@ -197,7 +197,11 @@ class Learner:
                 notify=False)]
         from .shadowlab import VARIANTS
         from .brain import PLAYBOOKS
-        name = rep["promotable"][0]
+        live = [k for k in rep["promotable"] if VARIANTS[k].get("gates") or VARIANTS[k].get("scalp_plan")]
+        if not live:   # round-5 flag variants (desk/r5.py) are switched on at a round start instead
+            return [self._decide("shadow_lab", "keep", f"promotable r5 variants wait for the next round start: "
+                                 f"{', '.join(rep['promotable'])}", {}, notify=False)]
+        name = live[0]
         v, b = VARIANTS[name], self.desk.brain
         base = mean([t["pnl_pct"] for t in self.closed_pump()[-self.cfg["every_n"]:]])
         n = len(self.closed_pump())
@@ -222,6 +226,11 @@ class Learner:
 
     def _restore(self, p):
         b = self.desk.brain
+        if p["kind"] == "r5_flag":   # round-5 upgrade switched on at a round start -> switch it back off
+            r5 = getattr(self.desk, "r5", None)
+            if r5 is not None:
+                r5.set_flag(p["key"], bool(p["before"]))
+            return
         if p["kind"] == "gate_override":
             b.state["gate_overrides"] = copy.deepcopy(p["before"] or {})
             b.state["version"] += 1

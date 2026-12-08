@@ -135,6 +135,12 @@ class Rounds:
             self.state["started_at"] = clock.iso()
             self.db.set_meta("rounds_state", self.state)
             self.book.record_equity(source=f"round_{rnd}_reset")
+            r5 = getattr(self.desk, "r5", None)
+            if r5 is not None:   # round-5 upgrades: switch on the ones whose evidence is positive (learner revert watch)
+                try:
+                    r5.on_round_start(rnd + 1)
+                except Exception as e:
+                    log.warning("r5 round-start hook failed: %s", e)
             try:
                 self.desk.audit.append("TUNER", "ROUND_END", None, rec)
             except Exception as e:

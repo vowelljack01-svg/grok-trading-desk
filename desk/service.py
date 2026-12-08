@@ -56,6 +56,8 @@ class Desk:
         self.regime = Regime(self, self.cfg)
         self.edge = EdgeSizer(self, self.cfg)
         self.lab = ShadowLab(self, self.cfg)
+        from .r5 import R5
+        self.r5 = R5(self, self.cfg)   # round-5 upgrades: shadow now, switched on at a round start on positive evidence
         self.smart = None   # smart-money tracker (public on-chain trade events only; see desk/smartmoney.py)
         if (self.cfg.get("smart_money") or {}).get("enabled", True) and os.environ.get("SMART_MONEY", "1") != "0":
             try:
@@ -96,6 +98,10 @@ class Desk:
             self.regime.update(toks)
         except Exception:
             log.exception("regime update failed")
+        try:
+            self.r5.on_scan(toks)   # second_wave shadow observations
+        except Exception:
+            log.exception("r5 scan hook failed")
         if errs:   # say WHY a cycle counted errors (source discovery / lookup failures are skipped, the scan goes on)
             log.warning("cycle %s data errors (non-fatal, source skipped this cycle): %s", self.cycle_no, " | ".join(errs[:5]))
         self.universe_stats = {"discovered": len(mints), "usable": len(toks), "by_source": src}
@@ -428,7 +434,7 @@ class Desk:
         """Market heat, rolling-edge sizing and the shadow lab (variant comparison + promotion check)."""
         out = {}
         for k, fn in (("regime", lambda: self.regime.summary()), ("edge", lambda: self.edge.summary()),
-                      ("shadow_lab", lambda: self.lab.summary())):
+                      ("shadow_lab", lambda: self.lab.summary()), ("round5", lambda: self.r5.summary())):
             try:
                 out[k] = fn()
             except Exception as e:
@@ -468,6 +474,7 @@ class Desk:
             threading.Thread(target=self._loop, args=(fn, iv, name), name=name, daemon=True).start()
         if self.smart is not None and os.environ.get("SMART_MONEY_STREAM", "1") != "0":
             self.smart.start()
+        self.r5.start()
 
     # ---------------------------------------------------------------- single writer (leader) lock
     def _leader_loop(self):

@@ -311,6 +311,9 @@ class Risk(_Agent):
                 decision = {**decision, "inputs": {**(decision.get("inputs") or {}), **sm.features(tok)}}
             except Exception as e:
                 __import__("logging").getLogger("desk.smartmoney").warning("smart-money features failed: %s", e)
+        r5 = getattr(self.desk, "r5", None)
+        if decision and r5 is not None:   # round-5 upgrades: narrative tags, entry-model prediction, spike flag
+            decision = r5.annotate(tok, decision)
         lab = getattr(self.desk, "lab", None)
         if decision and lab is not None:
             try:
@@ -324,6 +327,9 @@ class Risk(_Agent):
             emult, einfo = ed.mult(decision.get("playbook")) if ed is not None else (1.0, {})
             if paused:
                 return reject([f"market regime: {paused} - new entries paused"])
+            blk = r5.entry_block(decision) if r5 is not None else None   # only flags switched on at a round start
+            if blk:
+                return reject([blk])
             tuner_info = {**tuner_info, "regime_heat": heat, "regime_mult": rmult, "edge_mult": emult, "edge": einfo}
         if decision:
             # multi-factor entry brain: enter / enter small / wait for pullback or confirmation / skip / explore
@@ -473,6 +479,8 @@ class Executor(_Agent):
         trade.update(tuner_version=ti.get("tuner_version"), tuner_mult=ti.get("tuner_mult", 1.0),
                      tuner_explore=1 if ti.get("tuner_explore") else 0, regime_heat=ti.get("regime_heat"),
                      regime_mult=ti.get("regime_mult"), edge_mult=ti.get("edge_mult"))
+        from .r5 import R5
+        trade.update(R5.trade_tags(dec))
         rounds = getattr(self.desk, "rounds", None)
         if rounds is not None:
             trade["round"] = rounds.current()

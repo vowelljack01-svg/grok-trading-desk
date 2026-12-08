@@ -695,6 +695,9 @@ class TelegramFeed:
                 parts = [f"{esc(k)} {v.get('trades', 0)}tr ${v['usd_per_obs']:+.3f}/cand" for k, v in vs.items() if v.get("usd_per_obs") is not None]
                 lines.append("<b>Shadow lab</b>: " + ("; ".join(parts) or "collecting") +
                              (f" · promotable: {esc(', '.join(lab['promotable']))}" if lab.get("promotable") else ""))
+            r5 = getattr(self.desk, "r5", None)
+            if r5 is not None:
+                lines.append(esc(r5.text()))
         except Exception:
             pass
         return "\n".join(lines)
@@ -756,6 +759,9 @@ class TelegramFeed:
                 parts = [f"{esc(k)} {v.get('trades', 0)}tr ${v['usd_per_obs']:+.3f}/cand" for k, v in vs.items() if v.get("usd_per_obs") is not None]
                 lines.append("<b>Shadow lab</b>: " + ("; ".join(parts) or "collecting") +
                              (f" · promotable: {esc(', '.join(lab['promotable']))}" if lab.get("promotable") else ""))
+            r5 = getattr(self.desk, "r5", None)
+            if r5 is not None:
+                lines.append(esc(r5.text()))
         except Exception:
             pass
         return "\n".join(lines)

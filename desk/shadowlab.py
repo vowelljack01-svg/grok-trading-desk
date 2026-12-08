@@ -34,6 +34,8 @@ def variant_enters(v, d, gates):
     """Would variant v enter on brain decision d, given the live gates?"""
     if d.get("pre_gate") not in ("enter", "enter_small"):
         return False
+    if v.get("require") and not v["require"](d):   # round-5 candidates (desk/r5.py): extra condition on the decision
+        return False
     g = {**gates, **(v.get("gates") or {})}
     if d.get("confirmed") and (d.get("inputs") or {}).get("stage") == "bonding_curve" and g.get("skip_curve_confirmed"):
         return False
@@ -66,14 +68,16 @@ class ShadowLab:
         with self.lock:
             if time.time() - self.last_by_mint.get(m, 0) < self.cfg["dedupe_minutes"] * 60 or len(self.active) >= self.cfg["max_active"]:
                 return None
-            entries = {name: variant_plan(v, d.get("plan")) for name, v in VARIANTS.items() if variant_enters(v, d, gates)}
+            only = d.get("only")   # tagged observations (e.g. r5 second_wave) are shadowed by their own variant only
+            entries = {name: variant_plan(v, d.get("plan")) for name, v in VARIANTS.items()
+                       if ((name in only) if only else not v.get("only_tagged")) and variant_enters(v, d, gates)}
             if not entries:
                 return None
             self.last_by_mint[m] = time.time()
             oid = f"{m[:6]}-{int(time.time() * 1000)}"
             self.active[oid] = {"oid": oid, "mint": m, "symbol": tok.get("symbol"), "stage": tok.get("stage"),
                                 "playbook": d.get("playbook"), "ts": clock.iso(), "t0": time.time(), "ref": tok["price_usd"],
-                                "vol5": tok.get("vol_5m"), "entries": entries, "pre_gate": d.get("pre_gate"),
+                                "vol5": tok.get("vol_5m"), "entries": entries, "pre_gate": d.get("pre_gate"), "only": only,
                                 "path": [{"t_min": 0.0, "mid": tok["price_usd"], "low": None, "event": "open", "bs": None}]}
             return oid
 
@@ -106,7 +110,9 @@ class ShadowLab:
         trade = {"entry_ref": o["ref"], "fill_price": fill, "slippage_pct": slip, "fee_pct": fee, "entry_vol_5m": o.get("vol5"),
                  "pnl_pct": exits.net_pnl_pct({"fill_price": fill, "slippage_pct": slip, "fee_pct": fee}, last)}
         rows = []
-        for name in VARIANTS:
+        for name, v in VARIANTS.items():
+            if (name not in o["only"]) if o.get("only") else v.get("only_tagged"):
+                continue
             plan = o["entries"].get(name)
             pct, reason = None, None
             if plan is not None:
@@ -157,7 +163,7 @@ class ShadowLab:
         cur = out.get("current") or {}
         promotable = []
         for name, s in out.items():
-            if name == "current" or not cur.get("trades"):
+            if name == "current" or not cur.get("trades") or VARIANTS[name].get("only_tagged"):
                 continue
             ok = (s["trades"] >= self.cfg["min_trades"] and cur["trades"] >= self.cfg["min_trades"]
                   and (s["usd_per_obs"] or 0) > (cur["usd_per_obs"] or 0) + self.cfg["margin_usd"]

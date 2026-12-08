@@ -46,6 +46,8 @@ SCHEMA = [
         id {pk}, oid TEXT, ts TEXT, mint TEXT, symbol TEXT, stage TEXT, playbook TEXT, variant TEXT, entered INTEGER,
         sim_pct {real}, sim_usd {real}, reason TEXT, points INTEGER)""",
     """CREATE INDEX IF NOT EXISTS ix_shadow_lab_ts ON shadow_lab(ts)""",
+    """CREATE TABLE IF NOT EXISTS r5_rt (id {pk}, ts TEXT, trade_id TEXT, symbol TEXT, stage TEXT, rule TEXT, reason TEXT,
+        at_min {real}, rt_pct {real}, actual_pct {real}, actual_reason TEXT)""",
     """CREATE TABLE IF NOT EXISTS regime_obs (id {pk}, ts TEXT, heat {real}, mult {real}, paused TEXT, components TEXT)""",
     """CREATE INDEX IF NOT EXISTS ix_regime_obs_ts ON regime_obs(ts)""",
     """CREATE TABLE IF NOT EXISTS audit_log (
@@ -75,6 +77,8 @@ FEATURE_COLS = {  # per-trade learning features (added by migration on existing 
     "outcome_factors": "TEXT", "obs_key": "TEXT",
     # consistency upgrades (Dec 7): market heat at entry, rolling-edge multiplier, rug hard-skip version
     "regime_heat": "{real}", "regime_mult": "{real}", "edge_mult": "{real}",
+    # round-5 upgrades (desk/r5.py): narrative tags + entry-model prediction at entry
+    "narrative": "TEXT", "ml_pred": "{real}",
 }
 
 TRADE_COLS = ["id", "mint", "symbol", "stage", "pair", "url", "status", "opened_at", "closed_at", "entry_ref", "fill_price", "qty",
