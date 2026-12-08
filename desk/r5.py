@@ -515,6 +515,17 @@ class R5:
                 # trail hit closes at the live price even when the tick already gapped under the fill -- the next 25-30 s
                 # mark is never better than the live price at the moment the lock broke.
                 lock_hit = rule == "rt_exits" and (reason.startswith("profit lock") or reason.startswith("trailing stop"))
+                if rule == "rt_flow":
+                    # Grok's instant-rug tell, SHADOW (Dec 8): SOL sold in the flow window per $1k of pool. JACKPOTCAT 1.21
+                    # (rugged), STC 3.26; recoveries 0.05-0.80. Candidate: >= 1.0 -> cut instantly. Graded Dec 9.
+                    try:
+                        liq = t.get("last_liq") or t.get("liq_at_entry")
+                        cut = now - self.cfg["flow_window_s"]
+                        sold = sum(x[2] for x in flow if x[0] >= cut and not x[1])
+                        if liq:
+                            t["sf_pool_ratio"] = max(t.get("sf_pool_ratio") or 0.0, round(sold / (liq / 1000), 3))
+                    except Exception:
+                        pass
                 if rule == "rt_flow" and self.cfg.get("flow_conviction", True) and hasattr(self.desk, "hold_check"):
                     # CONVICTION before a sell-flow exit (Dec 8 12:30 PM CT, Jack: "where is the conviction?"). Sell flow
                     # used to close in seconds with no hold check: NOTHING 4 s -21%, then the dip recovered and we rebought
