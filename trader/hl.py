@@ -67,7 +67,8 @@ class Hyperliquid:
             mark = float(c["markPx"])
             self.meta[name] = {"max_lev": int(u.get("maxLeverage") or 1), "sz_dec": int(u.get("szDecimals") or 0), "dex": dex}
             out[name] = {"mark": mark, "funding": float(c.get("funding") or 0), "max_lev": self.meta[name]["max_lev"],
-                         "vol_24h": float(c.get("dayNtlVlm") or 0), "oi_usd": float(c.get("openInterest") or 0) * mark, "dex": dex}
+                         "vol_24h": float(c.get("dayNtlVlm") or 0), "oi_usd": float(c.get("openInterest") or 0) * mark, "dex": dex,
+                         "prev_day": float(c.get("prevDayPx") or 0) or None}
         return out
 
     def all_markets(self):
