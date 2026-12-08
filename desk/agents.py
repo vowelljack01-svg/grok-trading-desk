@@ -253,6 +253,11 @@ class Risk(_Agent):
             caps["per_trade_target"] *= float((r.get("stage_size_mult") or {}).get(tok["stage"], 1.0))
         if r.get("risk_per_trade_check_enabled", True):
             caps["risk_per_trade"] = eq * r["max_risk_per_trade_pct"] / 100 / loss_frac
+        # hard cap (owner, Dec 7): no paper position above 3% of the coin's market cap at entry -- keeps sizes realistic as
+        # the wallet scales to $100 trades. Skip if the capped size is below the minimum trade size (checked below).
+        mcap_pct = float(r.get("max_pct_of_mcap", 3.0) or 0)
+        if mcap_pct and tok.get("mcap"):
+            caps["mcap_cap"] = tok["mcap"] * mcap_pct / 100
         mult = st.get("min_liq_multiple_of_size") or 0
         if mult:
             caps["liquidity"] = (tok.get("liq_usd") or 0) / mult
@@ -281,6 +286,12 @@ class Risk(_Agent):
         decision = None
         if brain is not None:
             decision = brain.decide(tok, c.signal, flags=len(sk.soft or []))
+        sm = getattr(self.desk, "smart", None)
+        if decision and sm is not None:   # smart-money + live trade-flow inputs (no API calls), recorded for traded AND skipped
+            try:
+                decision = {**decision, "inputs": {**(decision.get("inputs") or {}), **sm.features(tok)}}
+            except Exception as e:
+                __import__("logging").getLogger("desk.smartmoney").warning("smart-money features failed: %s", e)
         if decision:
             # multi-factor entry brain: enter / enter small / wait for pullback or confirmation / skip / explore
             tuner_info = {**tuner_info, "brain": decision}
@@ -327,6 +338,9 @@ class Risk(_Agent):
         if decision and decision.get("conviction"):
             cv = decision["conviction"]
             why = why + [f"conviction {cv['level']} ({cv['conviction']:+.1f}): " + ", ".join(cv["top"]) + f" -> {cv['style']}"]
+        if caps.get("mcap_cap") is not None and (size >= caps["mcap_cap"] - 0.01 or binding == "mcap_cap"):
+            why.append(f"size capped at {mcap_pct:g}% of market cap (${caps['mcap_cap']:.2f} of ${tok['mcap']:,.0f})")
+            __import__("logging").getLogger("desk.risk").info("%s: market-cap cap binds, size $%.2f (mcap $%.0f)", c.symbol, size, tok["mcap"])
         self.log(c.mint, c.symbol, "APPROVED", [f"${size:.2f} ({binding} binding), risk ${t.risk_at_stop_usd:.2f}"] + why,
                  {"caps": t.caps, "stop": stop, "brain": {k: decision[k] for k in ("action", "playbook", "ev", "version")} if decision else None},
                  ref=tid)

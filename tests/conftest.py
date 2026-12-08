@@ -1,5 +1,6 @@
 import datetime, os, sys
 import pytest
+os.environ.setdefault("SMART_MONEY_STREAM", "0")  # never open the live chain stream in tests
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from desk import clock, config
 from desk.db import DB

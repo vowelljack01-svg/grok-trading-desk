@@ -678,6 +678,9 @@ class TelegramFeed:
                  f"Round win rate {((s.get('rounds') or {}).get('round_closed_stats') or {}).get('win_rate_pct', 'n/a')}%",
                  f"Entries: {'⏸ PAUSED (/resume)' if self.paused() else '▶️ active'} · profile {esc(s.get('profile') or 'default')}",
                  "Health: " + self.health_line(s)]
+        sm = getattr(self.desk, "smart", None)
+        if sm is not None:
+            lines.append(esc(sm.text()))
         return "\n".join(lines)
 
     def cmd_positions(self):
@@ -720,6 +723,9 @@ class TelegramFeed:
                          f"ran to +50%: {d['ran_50']} · faded after +15%: {d['faded_after_15']}")
         for lv, d in sorted(b["levels"].items()):
             lines.append(f"conviction {esc(lv)}: {d['n']} · win {100 * d['wins'] / d['n']:.0f}% · avg {d['avg_pct']:+.1f}%")
+        sm = getattr(self.desk, "smart", None)
+        if sm is not None:
+            lines.append(esc(sm.text()))
         return "\n".join(lines)
 
     def cmd_rounds(self):

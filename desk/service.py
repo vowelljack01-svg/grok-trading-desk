@@ -49,6 +49,13 @@ class Desk:
         self.shadow = ShadowTracker(self, self.cfg)
         from .learner import Learner
         self.learner = Learner(self, self.cfg)
+        self.smart = None   # smart-money tracker (public on-chain trade events only; see desk/smartmoney.py)
+        if (self.cfg.get("smart_money") or {}).get("enabled", True) and os.environ.get("SMART_MONEY", "1") != "0":
+            try:
+                from .smartmoney import SmartMoney
+                self.smart = SmartMoney(self, self.cfg)
+            except Exception:
+                log.exception("smart-money tracker unavailable")
         self.audit.append("LOGGER", "SERVICE_START", None, {"paper": True, "db": self.db.kind,
                                                              "open_positions": len(self.book.open), "cash": self.book.cash})
 
@@ -67,6 +74,8 @@ class Desk:
         self.brain.new_scan()
         self.db.set_meta("cycle_no", self.cycle_no)
         extra = self.feed.recent_migrations() if self.feed else []
+        if self.smart is not None:   # coins tracked smart wallets just bought (and still hold) join the scan universe
+            extra = list(extra) + [m for m in self.smart.recent_mints() if m not in extra]
         mints, src, errs = self.md.discover(self.cfg["universe"], extra)
         toks = {}
         try:
@@ -74,6 +83,8 @@ class Desk:
         except Exception as e:
             errs.append(f"dexscreener lookup: {str(e)[:80]}")
         self.scan_errors = errs
+        if self.smart is not None:
+            self.smart.on_scan(toks)
         if errs:   # say WHY a cycle counted errors (source discovery / lookup failures are skipped, the scan goes on)
             log.warning("cycle %s data errors (non-fatal, source skipped this cycle): %s", self.cycle_no, " | ".join(errs[:5]))
         self.universe_stats = {"discovered": len(mints), "usable": len(toks), "by_source": src}
@@ -287,6 +298,7 @@ class Desk:
             "scan": {"cycle": self.cycle_no, "last_scan": self.last_scan, "last_mark": self.last_mark_ok, "universe": self.universe_stats,
                      "leader": self.is_leader,
                      "errors": self.scan_errors[:5], "pumpportal": self.feed.status() if self.feed else None, "api_calls": data.STATS["calls"]},
+            "smart_money": self.smart.status() if self.smart is not None else None,
             "config": {"stop_pct": self.cfg["strategy"]["stop_pct"], "activation_pct": self.cfg["strategy"]["activation_pct"],
                        "trail_pct": self.cfg["strategy"]["trail_pct"], "time_stop_minutes": self.cfg["strategy"]["time_stop_minutes"],
                        "per_coin_cap_pct": self.cfg["risk"]["per_coin_cap_pct"], "daily_loss_limit_pct": self.cfg["risk"]["daily_loss_limit_pct"]},
@@ -350,6 +362,11 @@ class Desk:
         vf, v0, v5 = t.get("vol_fade_frac"), t.get("entry_vol_5m"), tok.get("vol_5m")
         if vf and v0 and v5 is not None and not t.get("trail_armed") and minutes_open >= 5 and v5 < v0 * vf:
             return f"volume faded (5m volume ${v5:,.0f} vs ${v0:,.0f} at entry)", mid
+        sm = self.smart   # exit hint: tracked smart wallets dumping this coin since our entry (before the trail arms)
+        if sm is not None and t.get("mint") and t.get("opened_at") and not t.get("trail_armed") and minutes_open >= 0.5:
+            n = sm.sellers_since(t["mint"], clock.parse(t["opened_at"]).timestamp())
+            if n >= sm.cfg["exit_min_sellers"]:
+                return f"smart money selling ({n} tracked wallets sold since entry)", mid
         return None, None
 
     def dev_watch_cycle(self):
@@ -422,6 +439,8 @@ class Desk:
                              (self.dev_watch_cycle, tm.get("dev_watch_interval_s", 180), "devwatch"),
                              (self._equity_tick, tm["equity_snapshot_interval_s"], "equity")):
             threading.Thread(target=self._loop, args=(fn, iv, name), name=name, daemon=True).start()
+        if self.smart is not None and os.environ.get("SMART_MONEY_STREAM", "1") != "0":
+            self.smart.start()
 
     # ---------------------------------------------------------------- single writer (leader) lock
     def _leader_loop(self):

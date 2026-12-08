@@ -1,0 +1,508 @@
+"""Smart-money tracker (PAPER ONLY: reads PUBLIC on-chain trade events; never signs, holds or imports a key, never trades).
+
+Data source (free, no key): the public Solana RPC websocket (`logsSubscribe` mentioning the pump.fun bonding-curve program
+and the PumpSwap AMM program). Every pump.fun / PumpSwap trade emits an Anchor event in its logs ("Program data: ..."):
+  pump.fun TradeEvent  -> mint, SOL amount, token amount, buy/sell, trader wallet, timestamp, curve reserves
+  pump.fun CreateEvent -> mint + creator (dev) wallet
+  PumpSwap Buy/SellEvent -> pool, trader, amounts, pool reserves (pool -> mint mapped from the desk's own DexScreener scan)
+(PumpPortal's per-token / per-account trade streams need a funded API key -> not used.)
+
+1. DISCOVERY: a rolling ledger of every wallet's position per coin (buys >= min_buy_sol). After `horizon_min` minutes a
+   position is scored: return = (SOL received + remaining tokens at the coin's last price) / SOL spent - 1. Wallet stats
+   decay with a half-life (recency). Hit = return >= hit_ret. Filtered: dev wallets (creator of the coin), bundle/sniper
+   buys (within bundle_s of creation), bots (>= bot_trades_per_coin trades on one coin, or flips in < fast_flip_s), wash
+   (round trip within 30s at ~the same SOL). Score = shrunk hit rate, average return, early entries, recency.
+   Top wallets are TRACKED and persisted in `sm_wallets` (Postgres).
+2. LIVE SIGNAL: the same stream shows tracked wallets' buys/sells within seconds. Buys surface the coin to SCOUT and feed
+   the conviction features (smart_in = quality-weighted count of tracked wallets in, smart_out = tracked wallets selling);
+   every signal row (`sm_signals`) records the pool liquidity at that moment (to check later which signals hold up at
+   $100+ position sizes). Smart-wallet selling after our entry is an exit hint.
+3. FLOW: trade-by-trade buy vs sell SOL for the last `flow_window_s` seconds per coin (free from the same stream)."""
+import base64, collections, hashlib, json, logging, math, struct, threading, time
+
+log = logging.getLogger("desk.smartmoney")
+
+PUMP = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
+AMM = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"
+_D = {hashlib.sha256(f"event:{n}".encode()).digest()[:8]: n for n in ("TradeEvent", "CreateEvent", "BuyEvent", "SellEvent")}
+_A = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+DEFAULTS = {"enabled": True, "rpc_ws": "wss://api.mainnet-beta.solana.com", "min_buy_sol": 0.05, "horizon_min": 30,
+            "hit_ret": 0.30, "min_n": 3.0, "min_hit": 0.45, "min_avg": 0.15, "max_tracked": 60, "half_life_days": 3.0,
+            "flow_window_s": 180, "in_window_min": 30, "out_window_min": 15, "exit_min_sellers": 2, "scout_max": 10,
+            "bundle_s": 2, "bot_trades_per_coin": 15, "fast_flip_s": 10, "big_sol": 0.5, "scout_min_liq_usd": 15000,
+            "max_mints": 5000, "max_wallets": 60000}
+
+
+def b58(b):
+    n = int.from_bytes(b, "big")
+    s = ""
+    while n:
+        n, r = divmod(n, 58)
+        s = _A[r] + s
+    return "1" * (len(b) - len(b.lstrip(b"\0"))) + s
+
+
+def _bstr(raw, o):
+    n = struct.unpack_from("<I", raw, o)[0]
+    return raw[o + 4:o + 4 + n].decode("utf-8", "replace"), o + 4 + n
+
+
+def parse_event(raw):
+    """Decode one Anchor event payload (bytes) -> dict or None."""
+    name = _D.get(raw[:8])
+    try:
+        if name == "TradeEvent" and len(raw) >= 129:
+            sol, tok = struct.unpack_from("<QQ", raw, 40)
+            ts, vsr, vtr, rsr = struct.unpack_from("<qQQQ", raw, 89)
+            return {"ev": "trade", "venue": "curve", "mint": b58(raw[8:40]), "sol": sol / 1e9, "tok": tok / 1e6,
+                    "buy": bool(raw[56]), "user": b58(raw[57:89]), "ts": float(ts), "liq_sol": rsr / 1e9,
+                    "px": (vsr / 1e9) / (vtr / 1e6) if vtr else None}
+        if name == "CreateEvent":
+            o = 8
+            for _ in range(3):
+                _, o = _bstr(raw, o)
+            return {"ev": "create", "mint": b58(raw[o:o + 32]), "user": b58(raw[o + 64:o + 96])}
+        if name in ("BuyEvent", "SellEvent") and len(raw) >= 184:
+            u = struct.unpack_from("<q13Q", raw, 8)
+            base, quote = u[1] / 1e6, u[7] / 1e9    # base_amount_out/in (token, 6 dp), quote_amount_in/out (SOL)
+            return {"ev": "trade", "venue": "amm", "pool": b58(raw[120:152]), "user": b58(raw[152:184]), "sol": quote,
+                    "tok": base, "buy": name == "BuyEvent", "ts": float(u[0]), "liq_sol": u[6] / 1e9,
+                    "px": (u[6] / 1e9) / (u[5] / 1e6) if u[5] else None}
+    except Exception:
+        return None
+    return None
+
+
+def parse_logs(logs):
+    out = []
+    for line in logs or ():
+        if line.startswith("Program data: "):
+            try:
+                ev = parse_event(base64.b64decode(line[14:]))
+            except Exception:
+                ev = None
+            if ev:
+                out.append(ev)
+    return out
+
+
+class Ledger:
+    """Pure in-memory wallet/coin ledger (no I/O) so it can be unit-tested with synthetic events."""
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.mints = collections.OrderedDict()   # mint -> state
+        self.pos = {}                              # (wallet, mint) -> position
+        self.wallets = {}                          # wallet -> decayed stats
+        self.tracked = {}                          # wallet -> score
+        self.devs = set()
+        self.events = 0
+
+    def mint(self, m, ts):
+        st = self.mints.get(m)
+        if st is None:
+            st = self.mints[m] = {"seen": ts, "create": None, "dev": None, "px": None, "last": ts, "liq_sol": None,
+                                  "flow": collections.deque(maxlen=150)}
+            if len(self.mints) > self.cfg["max_mints"]:
+                old, _ = self.mints.popitem(last=False)
+        else:
+            self.mints.move_to_end(m)
+        return st
+
+    def on_create(self, ev, ts):
+        st = self.mint(ev["mint"], ts)
+        st["create"], st["dev"] = ts, ev["user"]
+        self.devs.add(ev["user"])
+        if len(self.devs) > 200000:
+            self.devs.clear()
+
+    def on_trade(self, ev):
+        """ev needs mint, user, buy, sol, tok, ts, px. Returns the tracked wallet's score if the trader is tracked."""
+        self.events += 1
+        m, w, ts = ev["mint"], ev["user"], ev["ts"]
+        st = self.mint(m, ts)
+        if ev.get("px"):
+            st["px"] = ev["px"]
+        if ev.get("liq_sol") is not None:
+            st["liq_sol"] = ev["liq_sol"]
+        st["last"] = ts
+        st["flow"].append((ts, ev["buy"], ev["sol"], w))
+        k = (w, m)
+        p = self.pos.get(k)
+        if ev["buy"]:
+            if ev["sol"] >= self.cfg["min_buy_sol"] or p is not None:
+                if p is None:
+                    p = self.pos[k] = {"bs": 0.0, "bt": 0.0, "ss": 0.0, "st": 0.0, "t0": ts, "n": 0, "first_sell": None,
+                                       "flags": set(), "early": bool(st["create"] and ts - st["create"] <= 900)}
+                    if st["dev"] == w:
+                        p["flags"].add("dev")
+                    if st["create"] and ts - st["create"] <= self.cfg["bundle_s"]:
+                        p["flags"].add("bundle")
+                p["bs"] += ev["sol"]
+                p["bt"] += ev["tok"]
+                p["n"] += 1
+        elif p is not None:
+            p["ss"] += ev["sol"]
+            p["st"] += ev["tok"]
+            p["n"] += 1
+            if p["first_sell"] is None:
+                p["first_sell"] = ts
+                if ts - p["t0"] < self.cfg["fast_flip_s"]:
+                    p["flags"].add("bot")
+                if ts - p["t0"] < 30 and p["bs"] > 0 and abs(p["ss"] / p["bs"] - 1) < 0.03:
+                    p["flags"].add("wash")
+        if p is not None and p["n"] >= self.cfg["bot_trades_per_coin"]:
+            p["flags"].add("bot")
+        return self.tracked.get(w)
+
+    def flow(self, m, now):
+        st = self.mints.get(m)
+        if not st:
+            return None
+        cut = now - self.cfg["flow_window_s"]
+        b = s = 0.0
+        n = 0
+        buyers = set()
+        for ts, buy, sol, w in st["flow"]:
+            if ts >= cut:
+                n += 1
+                if buy:
+                    b += sol
+                    buyers.add(w)
+                else:
+                    s += sol
+        return {"buy_sol": round(b, 3), "sell_sol": round(s, 3), "n": n, "buyers": len(buyers)}
+
+    def _decay(self, ws, now):
+        hl = self.cfg["half_life_days"] * 86400
+        f = 0.5 ** (max(0.0, now - ws["t"]) / hl)
+        for k in ("n", "hits", "ret", "early", "big", "exits"):
+            ws[k] *= f
+        ws["t"] = now
+
+    def finalize(self, now):
+        """Score positions older than the horizon into their wallet's decayed stats. Returns #finalized."""
+        hz = self.cfg["horizon_min"] * 60
+        done = 0
+        for k in [k for k, p in self.pos.items() if now - p["t0"] >= hz]:
+            p = self.pos.pop(k)
+            w, m = k
+            ws = self.wallets.get(w)
+            if ws is None:
+                ws = self.wallets[w] = {"n": 0.0, "hits": 0.0, "ret": 0.0, "early": 0.0, "big": 0.0, "exits": 0.0,
+                                        "bot": 0, "dev": 0, "bundle": 0, "wash": 0, "t": now, "last": p["t0"], "coins": 0}
+            self._decay(ws, now)
+            ws["last"] = max(ws["last"], p["t0"])
+            ws["coins"] += 1
+            if w in self.devs:
+                ws["dev"] += 1
+            for f in p["flags"]:
+                ws[f] += 1
+            done += 1
+            if p["flags"] or p["bs"] <= 0:
+                continue
+            px = (self.mints.get(m) or {}).get("px") or 0.0
+            r = (p["ss"] + max(0.0, p["bt"] - p["st"]) * px) / p["bs"] - 1
+            r = max(-1.0, min(r, 5.0))
+            ws["n"] += 1
+            ws["hits"] += 1 if r >= self.cfg["hit_ret"] else 0
+            ws["ret"] += r
+            ws["early"] += 1 if p["early"] else 0
+            ws["big"] += 1 if p["bs"] >= self.cfg["big_sol"] else 0
+            ws["exits"] += 1 if p["st"] >= 0.5 * p["bt"] and p["ss"] > p["bs"] else 0
+        return done
+
+    @staticmethod
+    def flagged(ws):
+        return ws["dev"] >= 1 or ws["bot"] >= 2 or ws["bundle"] >= 2 or ws["wash"] >= 2
+
+    def score(self, ws, now):
+        n = ws["n"]
+        if n <= 0:
+            return 0.0
+        hit = (ws["hits"] + 1) / (n + 3)
+        avg = ws["ret"] / n
+        rec = 0.5 ** (max(0.0, now - ws["last"]) / (self.cfg["half_life_days"] * 86400))
+        return round(100 * rec * (0.55 * hit + 0.30 * max(-0.5, min(avg, 1.5)) / 1.5 + 0.10 * ws["early"] / n
+                                  + 0.05 * ws["exits"] / n), 1)
+
+    def rescore(self, now):
+        cands = []
+        for w, ws in self.wallets.items():
+            if ws["n"] < self.cfg["min_n"] or self.flagged(ws):
+                continue
+            hit, avg = ws["hits"] / ws["n"], ws["ret"] / ws["n"]
+            if hit >= self.cfg["min_hit"] and avg >= self.cfg["min_avg"]:
+                cands.append((self.score(ws, now), w))
+        cands.sort(reverse=True)
+        self.tracked = {w: s for s, w in cands[: self.cfg["max_tracked"]]}
+        return self.tracked
+
+    def prune(self, now):
+        """Bound memory: drop the weakest/oldest untracked wallets above max_wallets, and coins idle for 3h."""
+        extra = len(self.wallets) - self.cfg["max_wallets"]
+        if extra > 0:
+            cut = sorted((ws["n"] + ws["hits"], ws["last"], w) for w, ws in self.wallets.items() if w not in self.tracked)
+            for _, _, w in cut[: extra + self.cfg["max_wallets"] // 10]:
+                self.wallets.pop(w, None)
+        stale = now - 3 * 3600
+        for m in [m for m, st in self.mints.items() if st["last"] < stale][:5000]:
+            self.mints.pop(m, None)
+
+
+class SmartMoney:
+    def __init__(self, desk, cfg):
+        self.desk, self.db = desk, desk.db
+        self.cfg = {**DEFAULTS, **(cfg.get("smart_money") or {})}
+        self.led = Ledger(self.cfg)
+        self.lock = threading.RLock()
+        self.pool_mint, self.liq_usd, self.sol_usd, self._px = {}, {}, None, {}
+        self.signals = collections.deque(maxlen=5000)     # (ts, wallet, mint, buy, sol, score, liq_usd)
+        self.pending = []
+        self.connected, self.error, self.last_msg, self.msgs = False, None, None, 0
+        self.started = False
+        self._stop = threading.Event()
+        self.today = {"day": None, "buys": 0, "sells": 0, "coins": set()}
+        real = "DOUBLE PRECISION" if self.db.kind == "postgres" else "REAL"
+        pk = "BIGSERIAL PRIMARY KEY" if self.db.kind == "postgres" else "INTEGER PRIMARY KEY AUTOINCREMENT"
+        self.db.execute(f"""CREATE TABLE IF NOT EXISTS sm_wallets (wallet TEXT PRIMARY KEY, n {real}, hits {real}, ret {real},
+            early {real}, big {real}, exits {real}, bot INTEGER, dev INTEGER, bundle INTEGER, wash INTEGER, t {real}, last {real},
+            coins INTEGER, score {real}, tracked INTEGER, updated_at TEXT)""")
+        self.db.execute(f"""CREATE TABLE IF NOT EXISTS sm_signals (id {pk}, ts TEXT, wallet TEXT, mint TEXT, side TEXT, sol {real},
+            score {real}, liq_usd {real}, liq_sol {real}, venue TEXT)""")
+        self.db.execute("CREATE INDEX IF NOT EXISTS ix_sm_signals_ts ON sm_signals(ts)")
+        self._load()
+
+    # ------------------------------------------------------------------ persistence
+    def _load(self):
+        try:
+            for r in self.db.query("SELECT * FROM sm_wallets ORDER BY tracked DESC, score DESC LIMIT ?", (self.cfg["max_wallets"],)):
+                r = dict(r)
+                self.led.wallets[r["wallet"]] = {k: (r.get(k) or 0) for k in ("n", "hits", "ret", "early", "big", "exits", "bot",
+                                                                              "dev", "bundle", "wash", "t", "last", "coins")}
+                if r.get("tracked"):
+                    self.led.tracked[r["wallet"]] = r.get("score") or 0.0
+        except Exception as e:
+            log.warning("sm_wallets load failed: %s", e)
+
+    def _persist(self, now):
+        from . import clock
+        # wallets with >= 2 scored positions, or at least one hit, survive restarts (every deploy restarts the desk)
+        rows = [(w, ws) for w, ws in self.led.wallets.items() if ws["n"] >= 1.5 or ws["hits"] >= 0.9 or w in self.led.tracked]
+        rows.sort(key=lambda x: -(x[1]["n"] + x[1]["hits"]))
+        q = ("INSERT INTO sm_wallets (wallet, n, hits, ret, early, big, exits, bot, dev, bundle, wash, t, last, coins, score, tracked, "
+             "updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (wallet) DO UPDATE SET n=excluded.n, hits=excluded.hits, "
+             "ret=excluded.ret, early=excluded.early, big=excluded.big, exits=excluded.exits, bot=excluded.bot, dev=excluded.dev, "
+             "bundle=excluded.bundle, wash=excluded.wash, t=excluded.t, last=excluded.last, coins=excluded.coins, score=excluded.score, "
+             "tracked=excluded.tracked, updated_at=excluded.updated_at")
+        iso = clock.iso()
+        data = [(w, ws["n"], ws["hits"], ws["ret"], ws["early"], ws["big"], ws["exits"], int(ws["bot"]), int(ws["dev"]),
+                 int(ws["bundle"]), int(ws["wash"]), ws["t"], ws["last"], int(ws["coins"]), self.led.score(ws, now),
+                 1 if w in self.led.tracked else 0, iso) for w, ws in rows[:20000] if ws.get("_saved") != (ws["n"], ws["coins"], w in self.led.tracked)]
+        if data:
+            with self.db.lock:
+                self.db.conn.cursor().executemany(self.db._sql(q), data)
+            for w, ws in rows[:20000]:
+                ws["_saved"] = (ws["n"], ws["coins"], w in self.led.tracked)
+        self.db.execute("DELETE FROM sm_wallets WHERE tracked=0 AND n < 1.5 AND last < ?", (now - 2 * 86400,))
+
+    def _flush_signals(self):
+        with self.lock:
+            rows, self.pending = self.pending, []
+        if rows:
+            try:
+                self.db.insert_many("sm_signals", rows)
+            except Exception as e:
+                log.warning("sm_signals insert failed: %s", e)
+
+    # ------------------------------------------------------------------ stream
+    def start(self):
+        if self.started or not self.cfg["enabled"]:
+            return self
+        self.started = True
+        threading.Thread(target=self._run, name="smartmoney-ws", daemon=True).start()
+        threading.Thread(target=self._maint, name="smartmoney", daemon=True).start()
+        return self
+
+    def _run(self):
+        try:
+            from websockets.sync.client import connect
+        except ImportError:
+            self.error = "websockets not installed"
+            return
+        backoff = 5
+        while not self._stop.is_set():
+            try:
+                with connect(self.cfg["rpc_ws"], open_timeout=20, close_timeout=5, max_size=2 ** 22, ping_interval=30) as ws:
+                    for i, prog in enumerate((PUMP, AMM)):
+                        ws.send(json.dumps({"jsonrpc": "2.0", "id": i + 1, "method": "logsSubscribe",
+                                            "params": [{"mentions": [prog]}, {"commitment": "confirmed"}]}))
+                    self.connected, self.error, backoff = True, None, 5
+                    while not self._stop.is_set():
+                        msg = json.loads(ws.recv(timeout=90))
+                        self.last_msg = time.time()
+                        self.msgs += 1
+                        v = ((msg.get("params") or {}).get("result") or {}).get("value")
+                        if v and not v.get("err"):
+                            self.handle(parse_logs(v.get("logs")))
+            except Exception as e:
+                self.connected, self.error = False, str(e)[:120]
+                log.warning("smart-money stream down (%s); retry in %ss", self.error, backoff)
+                self._stop.wait(backoff)
+                backoff = min(backoff * 2, 300)
+
+    def handle(self, events, now=None):
+        now = now or time.time()
+        with self.lock:
+            for ev in events:
+                if ev["ev"] == "create":
+                    self.led.on_create(ev, now)
+                    continue
+                if ev["sol"] <= 0 or ev["tok"] <= 0:
+                    continue
+                ev["ts"] = now    # receive time (block time is seconds-precision anyway)
+                if ev["venue"] == "amm":
+                    m = self.pool_mint.get(ev["pool"])
+                    if not m:
+                        continue
+                    ev["mint"] = m
+                    tp = self.desk_price(m)
+                    if tp and ev.get("px"):
+                        est = tp / ev["px"]
+                        if 20 < est < 2000:
+                            self.sol_usd = est if self.sol_usd is None else 0.98 * self.sol_usd + 0.02 * est
+                sc = self.led.on_trade(ev)
+                if sc is not None:
+                    self._signal(ev, sc, now)
+
+    def desk_price(self, m):
+        return self._px.get(m)
+
+    def _liq_usd(self, m, liq_sol):
+        if self.liq_usd.get(m):
+            return self.liq_usd[m]
+        if liq_sol and self.sol_usd:
+            return round(2 * liq_sol * self.sol_usd, 0)
+        return None
+
+    def _signal(self, ev, score, now):
+        from . import clock
+        m = ev["mint"]
+        liq = self._liq_usd(m, ev.get("liq_sol"))
+        self.signals.append((now, ev["user"], m, ev["buy"], ev["sol"], score, liq))
+        day = time.strftime("%Y-%m-%d")
+        if self.today["day"] != day:
+            self.today = {"day": day, "buys": 0, "sells": 0, "coins": set()}
+        self.today["buys" if ev["buy"] else "sells"] += 1
+        if ev["buy"]:
+            self.today["coins"].add(m)
+        self.pending.append({"ts": clock.iso(), "wallet": ev["user"], "mint": m, "side": "buy" if ev["buy"] else "sell",
+                             "sol": round(ev["sol"], 4), "score": score, "liq_usd": liq,
+                             "liq_sol": round(ev["liq_sol"], 3) if ev.get("liq_sol") is not None else None, "venue": ev["venue"]})
+
+    def _maint(self):
+        last_score = 0.0
+        while not self._stop.is_set():
+            self._stop.wait(60)
+            try:
+                now = time.time()
+                with self.lock:
+                    self.led.finalize(now)
+                    rescore = now - last_score >= 600
+                    if rescore:
+                        self.led.rescore(now)
+                        self.led.prune(now)
+                self._flush_signals()
+                if rescore:
+                    last_score = now
+                    self._persist(now)
+                    log.info("smart money: %d tracked wallets, %d wallets scored, %d open positions, %d coins, %d events",
+                             len(self.led.tracked), len(self.led.wallets), len(self.led.pos), len(self.led.mints), self.led.events)
+            except Exception:
+                log.exception("smart-money maintenance failed")
+
+    # ------------------------------------------------------------------ desk hooks
+    def on_scan(self, toks):
+        """Free side-data from the desk's own scan: PumpSwap pool -> mint map, pool liquidity, USD prices."""
+        px = {}
+        with self.lock:
+            for m, t in (toks or {}).items():
+                if t.get("pair") and t.get("stage") == "graduated":
+                    self.pool_mint[t["pair"]] = m
+                if t.get("liq_usd"):
+                    self.liq_usd[m] = t["liq_usd"]
+                if t.get("price_usd"):
+                    px[m] = t["price_usd"]
+            self._px.update(px)
+            for d in (self.pool_mint, self.liq_usd, self._px):
+                if len(d) > 20000:
+                    d.clear()
+
+    def recent_mints(self, now=None):
+        """Coins tracked wallets bought in the last in_window_min and still hold, best first; liquid enough for a $100
+        position (pool liquidity >= scout_min_liq_usd, or unknown -> SCOUT's liquidity filters decide)."""
+        now = now or time.time()
+        agg = {}
+        with self.lock:
+            for ts, w, m, buy, sol, sc, liq in self.signals:
+                if now - ts > self.cfg["in_window_min"] * 60:
+                    continue
+                a = agg.setdefault(m, {"in": {}, "liq": liq})
+                if buy:
+                    a["in"][w] = sc
+                else:
+                    a["in"].pop(w, None)
+                if liq:
+                    a["liq"] = liq
+        ok = [(sum(a["in"].values()), m) for m, a in agg.items() if a["in"]
+              and (a["liq"] is None or a["liq"] >= self.cfg["scout_min_liq_usd"])]
+        return [m for _, m in sorted(ok, reverse=True)[: self.cfg["scout_max"]]]
+
+    def features(self, tok, now=None):
+        """Conviction inputs for a coin (no API calls): smart wallets in / selling, short-window trade flow."""
+        now = now or time.time()
+        m = tok.get("mint")
+        sin, sout = {}, set()
+        with self.lock:
+            for ts, w, mm, buy, sol, sc, liq in self.signals:
+                if mm != m:
+                    continue
+                age = now - ts
+                if buy and age <= self.cfg["in_window_min"] * 60:
+                    sin[w] = sc
+                elif not buy:
+                    if age <= self.cfg["in_window_min"] * 60:
+                        sin.pop(w, None)
+                    if age <= self.cfg["out_window_min"] * 60:
+                        sout.add(w)
+            fl = self.led.flow(m, now)
+        out = {"sm_n": len(sin), "sm_q": round(sum(sin.values()) / 100.0, 3), "sm_out": len(sout),
+               "sm_liq_usd": tok.get("liq_usd")}
+        if fl:
+            out.update(flow_buy_sol=fl["buy_sol"], flow_sell_sol=fl["sell_sol"], flow_n=fl["n"], flow_buyers=fl["buyers"])
+        return out
+
+    def sellers_since(self, mint, since_epoch):
+        """Tracked wallets that sold this coin after `since_epoch` (exit hint)."""
+        with self.lock:
+            return len({w for ts, w, m, buy, sol, sc, liq in self.signals if m == mint and not buy and ts >= since_epoch})
+
+    def status(self):
+        now = time.time()
+        with self.lock:
+            sig = [s for s in self.signals if now - s[0] <= 86400]
+            return {"enabled": self.cfg["enabled"], "stream_connected": self.connected, "stream_error": self.error,
+                    "last_msg_age_s": round(now - self.last_msg) if self.last_msg else None, "stream_msgs": self.msgs,
+                    "trade_events": self.led.events, "tracked_wallets": len(self.led.tracked), "wallets_scored": len(self.led.wallets),
+                    "open_positions_watched": len(self.led.pos), "coins_watched": len(self.led.mints),
+                    "signals_today": {"buys": self.today["buys"], "sells": self.today["sells"], "coins": len(self.today["coins"])},
+                    "signals_24h": len(sig), "sol_usd": round(self.sol_usd, 2) if self.sol_usd else None,
+                    "source": "public Solana RPC websocket (pump.fun + PumpSwap program logs), free, no key"}
+
+    def text(self):
+        s = self.status()
+        st = "live" if s["stream_connected"] else f"down ({s['stream_error'] or 'starting'})"
+        t = s["signals_today"]
+        return (f"🐋 Smart money: {s['tracked_wallets']} tracked wallets (of {s['wallets_scored']} scored) · today {t['buys']} smart buys "
+                f"in {t['coins']} coins, {t['sells']} sells · stream {st}")

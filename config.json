@@ -115,7 +115,8 @@
     "risk_per_trade_check_enabled": false,
     "stage_size_mult": {
       "bonding_curve": 0.5
-    }
+    },
+    "max_pct_of_mcap": 3.0
   },
   "profile": "learning",
   "rounds": {
@@ -217,5 +218,16 @@
     "med_frac": 0.05,
     "low_frac": 0.02,
     "max_frac": 0.2
+  },
+  "smart_money": {
+    "enabled": true,
+    "horizon_min": 30,
+    "min_n": 3,
+    "min_hit": 0.45,
+    "min_avg": 0.15,
+    "max_tracked": 60,
+    "exit_min_sellers": 2,
+    "scout_max": 10,
+    "scout_min_liq_usd": 15000
   }
 }

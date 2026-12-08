@@ -20,15 +20,18 @@ from .brain import FEATURES as BRAIN_FEATURES, _clip, _num, features as brain_fe
 log = logging.getLogger("desk.conviction")
 
 CF = ["bias", "entry_score", "bsp", "bsp_accel", "buy_growth", "holders", "volacc", "c_hl", "c_above_vwap",
-      "social", "boost", "top10_low", "creator_low", "curve"]
+      "social", "boost", "top10_low", "creator_low", "curve", "smart_in", "smart_out", "flow"]
 C_PRIOR = {"bias": -12.0, "entry_score": 0.3, "bsp": 2.0, "bsp_accel": 2.0, "buy_growth": 1.5, "holders": 1.5,
            "volacc": 1.0, "c_hl": 3.0, "c_above_vwap": 2.0, "social": 1.0, "boost": 1.0, "top10_low": 1.0,
-           "creator_low": 1.0, "curve": -2.0}
+           "creator_low": 1.0, "curve": -2.0,
+           # smart money (desk/smartmoney.py): modest priors; the learner refits them from traded + shadow outcomes
+           "smart_in": 2.0, "smart_out": -2.0, "flow": 1.0}
 C_TEXT = {"bsp": "buyers in control", "bsp_accel": "buyers accelerating", "buy_growth": "more buyers than earlier",
           "holders": "holder base", "volacc": "volume accelerating", "c_hl": "higher lows holding",
           "c_above_vwap": "above VWAP", "social": "socials/website listed", "boost": "DexScreener boosted",
           "top10_low": "spread-out holders", "creator_low": "dev holds little", "curve": "bonding-curve coin",
-          "entry_score": "learned entry score"}
+          "entry_score": "learned entry score", "smart_in": "smart wallets buying", "smart_out": "smart wallets selling",
+          "flow": "live buy flow (last 3m)"}
 
 DEFAULTS = {"sizing": False, "enabled": True, "ridge_lambda": 30.0, "level_high": 0.0, "level_med": -8.0,
             "high_frac": 0.10, "high_frac_proven": 0.15, "med_frac": 0.05, "low_frac": 0.02, "max_frac": 0.20,
@@ -67,6 +70,12 @@ def conviction_features(inp, ev, tok=None, hc=None, prev=None):
         "top10_low": 1.0 if top10 is not None and top10 < 30 else 0.0,
         "creator_low": 1.0 if creator is not None and creator < 3 else 0.0,
         "curve": 1.0 if inp.get("stage") == "bonding_curve" else 0.0,
+        # smart money: quality-weighted count of tracked wallets holding (sum of score/100), tracked wallets selling,
+        # and trade-by-trade buy vs sell SOL over the last 3 minutes (0 when the coin has < 5 trades in the window)
+        "smart_in": _clip(_num(inp.get("sm_q")), 0.0, 3.0),
+        "smart_out": _clip(_num(inp.get("sm_out")), 0.0, 3.0),
+        "flow": _clip(math.log((_num(inp.get("flow_buy_sol")) + 0.2) / (_num(inp.get("flow_sell_sol")) + 0.2)), -1.5, 1.5)
+        if _num(inp.get("flow_n")) >= 5 else 0.0,
     }
 
 
@@ -270,6 +279,8 @@ def explain(t, path):
     if won:
         if "trail" in reason:
             cause = "won: trailed out after a run"
+        elif "smart money selling" in reason:
+            cause = "won: exited with smart money"
         elif "scalp take-profit" in reason:
             cause = "won: scalp take-profit"
         elif t.get("partial_taken"):
@@ -279,6 +290,8 @@ def explain(t, path):
     else:
         if dev:
             cause = "lost: dev sold"
+        elif "smart money selling" in reason:
+            cause = "lost: smart money sold"
         elif "gapped" in reason:
             cause = "lost: stop gapped (price jumped past the stop)"
         elif "no follow-through" in reason:
@@ -315,7 +328,7 @@ def learned_summary(db, n_recent=600):
     for k in CF:
         if k in ("bias", "entry_score", "curve"):
             continue
-        thr = 0.5 if k in ("c_hl", "c_above_vwap", "social", "boost", "top10_low", "creator_low") else 0.2
+        thr = 0.5 if k in ("c_hl", "c_above_vwap", "social", "boost", "top10_low", "creator_low", "smart_out") else 0.2
         pw, pl = share(wins, k, thr), share(losses, k, thr)
         traits.append((k, pw, pl, pw - pl))
     win_traits = [f"{C_TEXT.get(k, k)} ({pw:.0%} of winners vs {pl:.0%} of losers)" for k, pw, pl, d in
