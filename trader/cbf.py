@@ -49,6 +49,19 @@ class CoinbaseFutures:
         _LIM.wait()
         return self._get(f"{BASE}{path}?{urllib.parse.urlencode(params)}", {"Accept": "application/json"})
 
+    def _perp_style(self, fd):
+        if str(fd.get("contract_expiry_type", "")).upper() == "PERPETUAL" or fd.get("perpetual_details"):
+            return True
+        if fd.get("funding_rate") not in (None, "", "0", 0) or fd.get("funding_interval"):
+            return True
+        exp = str(fd.get("contract_expiry") or "")
+        try:   # dated monthlies expire within months; perpetual-style ones ~5 years out
+            import datetime
+            t = datetime.datetime.fromisoformat(exp.replace("Z", "+00:00")).timestamp()
+            return t - self.clock() > 365 * 86400
+        except ValueError:
+            return False
+
     def dexes(self):
         return [""]
 
@@ -60,17 +73,22 @@ class CoinbaseFutures:
         """{coin: {"mark", "funding" (per hour), "max_lev", "lot", "pid", "vol_24h", "dex"}} for US perpetual products."""
         if self._mk and self.clock() - self._mk_at < 2:   # one product list per tick is plenty
             return self._mk
-        r = self._call("/market/products", {"product_type": "FUTURE", "contract_expiry_type": "PERPETUAL",
-                                             "limit": 500, "get_all_products": "true"})
+        # US "perpetual-style" contracts carry a ~5-year expiry, so don't filter by expiry type at the API: fetch every
+        # future and keep the US ones that fund like a perp (funding_rate present, or PERPETUAL, or expiry > 1 year out).
+        r = self._call("/market/products", {"product_type": "FUTURE", "limit": 1000, "get_all_products": "true"})
         out = {}
+        seen = {}
         for p in (r or {}).get("products") or []:
+            fd0 = p.get("future_product_details") or {}
+            k = f"{p.get('product_venue') or fd0.get('venue')}/{fd0.get('contract_expiry_type')}"
+            seen.setdefault(k, []).append(p.get("product_id"))
             fd = p.get("future_product_details") or {}
             venue = p.get("product_venue") or fd.get("venue") or ""
-            if str(venue).upper() not in ("FCM", "CDE"):          # US venue only (INTX/Deribit = non-US)
-                continue
+            if str(venue).upper() not in ("FCM", "CDE") and not str(p.get("product_id", "")).endswith("-CDE"):
+                continue                                           # US venue only (INTX/Deribit = non-US)
             if p.get("trading_disabled") or p.get("is_disabled") or str(p.get("status", "online")).lower() not in ("online", ""):
                 continue
-            if str(fd.get("contract_expiry_type", "PERPETUAL")).upper() != "PERPETUAL":
+            if not self._perp_style(fd):
                 continue
             mark = _f(p.get("price"))
             lot = _f(fd.get("contract_size"))
@@ -86,7 +104,7 @@ class CoinbaseFutures:
             if coin not in out or vol > out[coin]["vol_24h"]:
                 out[coin] = row
         if not out:
-            raise NetError("no US perpetual products returned")
+            raise NetError("no US perpetual-style products; saw " + "; ".join(f"{k} x{len(v)} e.g. {v[:3]}" for k, v in seen.items())[:400])
         for c, m in out.items():
             self.meta[c] = {"pid": m["pid"], "lot": m["lot"], "max_lev": m["max_lev"]}
         self._mk, self._mk_at = out, self.clock()
