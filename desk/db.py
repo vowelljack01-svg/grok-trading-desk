@@ -42,6 +42,12 @@ SCHEMA = [
         conviction {real}, level TEXT, style TEXT, features TEXT, outcome_pct {real}, win INTEGER,
         mfe_pct {real}, mae_pct {real}, cause TEXT, cause_factors TEXT, entry_conviction_top TEXT)""",
     """CREATE INDEX IF NOT EXISTS ix_brain_obs_key ON brain_obs(obs_key)""",
+    """CREATE TABLE IF NOT EXISTS shadow_lab (
+        id {pk}, oid TEXT, ts TEXT, mint TEXT, symbol TEXT, stage TEXT, playbook TEXT, variant TEXT, entered INTEGER,
+        sim_pct {real}, sim_usd {real}, reason TEXT, points INTEGER)""",
+    """CREATE INDEX IF NOT EXISTS ix_shadow_lab_ts ON shadow_lab(ts)""",
+    """CREATE TABLE IF NOT EXISTS regime_obs (id {pk}, ts TEXT, heat {real}, mult {real}, paused TEXT, components TEXT)""",
+    """CREATE INDEX IF NOT EXISTS ix_regime_obs_ts ON regime_obs(ts)""",
     """CREATE TABLE IF NOT EXISTS audit_log (
         seq INTEGER PRIMARY KEY, ts TEXT NOT NULL, agent TEXT, event TEXT, trade_ref TEXT, detail TEXT,
         prev_hash TEXT, hash TEXT NOT NULL)""",
@@ -67,6 +73,8 @@ FEATURE_COLS = {  # per-trade learning features (added by migration on existing 
     "conviction": "{real}", "conviction_level": "TEXT", "conviction_top": "TEXT", "conviction_features": "TEXT",
     "trade_style": "TEXT", "exit_buys_5m": "INTEGER", "exit_sells_5m": "INTEGER", "outcome_cause": "TEXT",
     "outcome_factors": "TEXT", "obs_key": "TEXT",
+    # consistency upgrades (Dec 7): market heat at entry, rolling-edge multiplier, rug hard-skip version
+    "regime_heat": "{real}", "regime_mult": "{real}", "edge_mult": "{real}",
 }
 
 TRADE_COLS = ["id", "mint", "symbol", "stage", "pair", "url", "status", "opened_at", "closed_at", "entry_ref", "fill_price", "qty",
@@ -106,6 +114,11 @@ class DB:
             for col in ("bs", "v5"):
                 if col not in have:
                     self.execute(f"ALTER TABLE price_path ADD COLUMN {col} {real}")
+        if self.kind == "postgres":
+            self.execute(f"ALTER TABLE brain_obs ADD COLUMN IF NOT EXISTS regime_heat {real}")
+        else:
+            if "regime_heat" not in {r["name"] for r in self.query("PRAGMA table_info(brain_obs)")}:
+                self.execute(f"ALTER TABLE brain_obs ADD COLUMN regime_heat {real}")
         for col, typ in FEATURE_COLS.items():
             t = typ.format(real=real)
             if self.kind == "postgres":

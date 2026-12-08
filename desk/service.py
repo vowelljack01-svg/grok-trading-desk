@@ -49,6 +49,13 @@ class Desk:
         self.shadow = ShadowTracker(self, self.cfg)
         from .learner import Learner
         self.learner = Learner(self, self.cfg)
+        # consistency upgrades (Dec 7): market heat sizing/pause, rolling-edge sizing, shadow lab of rule variants
+        from .regime import Regime
+        from .edge import EdgeSizer
+        from .shadowlab import ShadowLab
+        self.regime = Regime(self, self.cfg)
+        self.edge = EdgeSizer(self, self.cfg)
+        self.lab = ShadowLab(self, self.cfg)
         self.smart = None   # smart-money tracker (public on-chain trade events only; see desk/smartmoney.py)
         if (self.cfg.get("smart_money") or {}).get("enabled", True) and os.environ.get("SMART_MONEY", "1") != "0":
             try:
@@ -85,6 +92,10 @@ class Desk:
         self.scan_errors = errs
         if self.smart is not None:
             self.smart.on_scan(toks)
+        try:
+            self.regime.update(toks)
+        except Exception:
+            log.exception("regime update failed")
         if errs:   # say WHY a cycle counted errors (source discovery / lookup failures are skipped, the scan goes on)
             log.warning("cycle %s data errors (non-fatal, source skipped this cycle): %s", self.cycle_no, " | ".join(errs[:5]))
         self.universe_stats = {"discovered": len(mints), "usable": len(toks), "by_source": src}
@@ -102,6 +113,10 @@ class Desk:
             self.shadow.update(toks, allow_lookup=self.cycle_no % 4 == 0)
         except Exception:
             log.exception("shadow update failed")
+        try:
+            self.lab.update(toks, allow_lookup=self.cycle_no % 4 == 2)
+        except Exception:
+            log.exception("shadow lab update failed")
         wtoks = dict(toks)
         need = [m for m in list(self.brain.waitlist) if m not in wtoks]
         if need:
@@ -299,6 +314,7 @@ class Desk:
                      "leader": self.is_leader,
                      "errors": self.scan_errors[:5], "pumpportal": self.feed.status() if self.feed else None, "api_calls": data.STATS["calls"]},
             "smart_money": self.smart.status() if self.smart is not None else None,
+            "consistency": self.consistency_summary(),
             "config": {"stop_pct": self.cfg["strategy"]["stop_pct"], "activation_pct": self.cfg["strategy"]["activation_pct"],
                        "trail_pct": self.cfg["strategy"]["trail_pct"], "time_stop_minutes": self.cfg["strategy"]["time_stop_minutes"],
                        "per_coin_cap_pct": self.cfg["risk"]["per_coin_cap_pct"], "daily_loss_limit_pct": self.cfg["risk"]["daily_loss_limit_pct"]},
@@ -406,7 +422,18 @@ class Desk:
         return {"recent": recent,
                 "waitlist": [{k: w.get(k) for k in ("symbol", "mint", "kind", "playbook", "ref", "high", "low", "ev")} |
                              {"age_s": round(time.time() - w["since"])} for w in list(b.waitlist.values())],
-                "shadow": self.shadow.summary()}
+                "shadow": self.shadow.summary(), "shadow_lab": self.lab.summary()}
+
+    def consistency_summary(self):
+        """Market heat, rolling-edge sizing and the shadow lab (variant comparison + promotion check)."""
+        out = {}
+        for k, fn in (("regime", lambda: self.regime.summary()), ("edge", lambda: self.edge.summary()),
+                      ("shadow_lab", lambda: self.lab.summary())):
+            try:
+                out[k] = fn()
+            except Exception as e:
+                out[k] = {"error": str(e)[:120]}
+        return out
 
     def candle_cycle(self):
         """Catch wicks between price checks: 1m candle lows (GeckoTerminal) for open positions."""

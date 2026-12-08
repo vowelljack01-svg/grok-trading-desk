@@ -90,6 +90,7 @@ class Learner:
                 out += self.check_starvation()
                 out += self.refit_conviction(trades)
                 out += self.check_styles()
+                out += self.check_shadow_lab()
             except Exception:
                 log.exception("learner run failed")
             st["last_run_at"] = clock.iso()
@@ -151,8 +152,46 @@ class Learner:
         st["pending"] = keep
         return out
 
+    def check_shadow_lab(self):
+        """Adopt a shadow-lab variant that beat the live setup (see desk/shadowlab.py); revert watch as for other changes."""
+        lab = getattr(self.desk, "lab", None)
+        if lab is None or not lab.cfg.get("auto_promote", True):
+            return []
+        rep = lab.report()
+        if not rep["promotable"]:
+            return [self._decide("shadow_lab", "keep", "no shadow variant beat the live setup yet", {"report": {
+                k: {kk: v.get(kk) for kk in ("trades", "usd_per_obs", "usd_per_trade")} for k, v in rep["variants"].items()}},
+                notify=False)]
+        from .shadowlab import VARIANTS
+        from .brain import PLAYBOOKS
+        name = rep["promotable"][0]
+        v, b = VARIANTS[name], self.desk.brain
+        base = mean([t["pnl_pct"] for t in self.closed_pump()[-self.cfg["every_n"]:]])
+        n = len(self.closed_pump())
+        if v.get("gates"):
+            before = copy.deepcopy(b.state.get("gate_overrides") or {})
+            b.state["gate_overrides"] = {**before, **v["gates"]}
+            self._pending("gate_override", name, before, b.state["gate_overrides"], n, base)
+        if v.get("scalp_plan"):
+            ov = b.state.setdefault("exit_overrides", {})
+            for pb, plan in PLAYBOOKS.items():
+                if (plan.get("partial_frac") or 0) >= 0.999:
+                    before = copy.deepcopy(ov.get(pb) or {})
+                    ov[pb] = {**before, **v["scalp_plan"]}
+                    self._pending("exit_plan", pb, before, ov[pb], n, base)
+        b.state["shadow_lab_since"] = clock.iso()   # compare afresh against the new live setup
+        b.state["version"] += 1
+        b.save()
+        s, c = rep["variants"][name], rep["variants"]["current"]
+        return [self._decide("shadow_lab", "adopt", f"shadow variant {name} promoted: ${s['usd_per_obs']:+.3f} vs "
+                             f"${c['usd_per_obs']:+.3f} per candidate ({s['trades']} vs {c['trades']} shadow trades)",
+                             {"key": name})]
+
     def _restore(self, p):
         b = self.desk.brain
+        if p["kind"] == "gate_override":
+            b.state["gate_overrides"] = copy.deepcopy(p["before"] or {})
+            b.state["version"] += 1
         if p["kind"] == "brain_weights":
             b.state["weights"] = copy.deepcopy(p["before"])
             b.state["version"] += 1

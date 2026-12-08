@@ -168,7 +168,8 @@ class Conviction:
                                          "decision": decision.get("action"), "conviction": (conv or {}).get("conviction"),
                                          "level": (conv or {}).get("level"), "style": (conv or {}).get("style"),
                                          "features": json.dumps((conv or {}).get("features")),
-                                         "entry_conviction_top": json.dumps((conv or {}).get("top"))})
+                                         "entry_conviction_top": json.dumps((conv or {}).get("top")),
+                                         "regime_heat": (getattr(getattr(self.desk, "regime", None), "state", None) or {}).get("heat")})
             return key
         except Exception as e:
             log.warning("brain_obs insert failed: %s", e)

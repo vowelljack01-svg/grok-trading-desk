@@ -144,6 +144,11 @@ def make_handler(desk):
                     closed = [t for t in desk.db.trades("status='closed'", order="closed_at ASC", limit=5000)
                               if (t.get("profile") or "learning") != "strict"]
                     return self._send(200, json.dumps(ExitTuner(desk.tuner).review(closed, apply=False), default=str))
+                if path == "/api/regime_history":   # read-only: per-scan market aggregates from stored snapshots (calibration)
+                    from .regime import history_sql
+                    rows = [dict(r) for r in desk.db.query(history_sql())]
+                    obs = [dict(r) for r in desk.db.query("SELECT ts, heat, mult, paused, components FROM regime_obs ORDER BY id DESC LIMIT 3000")]
+                    return self._send(200, json.dumps({"scans": rows, "regime_obs": obs[::-1]}, default=str))
                 if path == "/api/audit/verify":
                     ok, msg = desk.audit.verify()
                     return self._send(200, json.dumps({"ok": ok, "detail": msg}))

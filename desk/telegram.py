@@ -681,6 +681,22 @@ class TelegramFeed:
         sm = getattr(self.desk, "smart", None)
         if sm is not None:
             lines.append(esc(sm.text()))
+        try:
+            c = self.desk.consistency_summary()
+            rg, ed, lab = c.get("regime") or {}, c.get("edge") or {}, c.get("shadow_lab") or {}
+            if rg.get("heat") is not None:
+                lines.append(f"<b>Market heat</b>: {rg['heat']:.0f}/100 → size x{rg.get('mult', 1):.2f}" +
+                             (f" · PAUSED: {esc(rg['paused'])}" if rg.get("paused") else ""))
+            d = (ed.get("desk") or {})
+            if d:
+                lines.append(f"<b>Rolling edge</b>: last {d.get('n', 0)} trades avg {d.get('mean_pct') or 0:+.1f}% → size x{d.get('mult', 1):.2f}")
+            vs = lab.get("variants") or {}
+            if vs:
+                parts = [f"{esc(k)} {v.get('trades', 0)}tr ${v['usd_per_obs']:+.3f}/cand" for k, v in vs.items() if v.get("usd_per_obs") is not None]
+                lines.append("<b>Shadow lab</b>: " + ("; ".join(parts) or "collecting") +
+                             (f" · promotable: {esc(', '.join(lab['promotable']))}" if lab.get("promotable") else ""))
+        except Exception:
+            pass
         return "\n".join(lines)
 
     def cmd_positions(self):
@@ -726,6 +742,22 @@ class TelegramFeed:
         sm = getattr(self.desk, "smart", None)
         if sm is not None:
             lines.append(esc(sm.text()))
+        try:
+            c = self.desk.consistency_summary()
+            rg, ed, lab = c.get("regime") or {}, c.get("edge") or {}, c.get("shadow_lab") or {}
+            if rg.get("heat") is not None:
+                lines.append(f"<b>Market heat</b>: {rg['heat']:.0f}/100 → size x{rg.get('mult', 1):.2f}" +
+                             (f" · PAUSED: {esc(rg['paused'])}" if rg.get("paused") else ""))
+            d = (ed.get("desk") or {})
+            if d:
+                lines.append(f"<b>Rolling edge</b>: last {d.get('n', 0)} trades avg {d.get('mean_pct') or 0:+.1f}% → size x{d.get('mult', 1):.2f}")
+            vs = lab.get("variants") or {}
+            if vs:
+                parts = [f"{esc(k)} {v.get('trades', 0)}tr ${v['usd_per_obs']:+.3f}/cand" for k, v in vs.items() if v.get("usd_per_obs") is not None]
+                lines.append("<b>Shadow lab</b>: " + ("; ".join(parts) or "collecting") +
+                             (f" · promotable: {esc(', '.join(lab['promotable']))}" if lab.get("promotable") else ""))
+        except Exception:
+            pass
         return "\n".join(lines)
 
     def cmd_rounds(self):

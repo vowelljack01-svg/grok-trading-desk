@@ -373,11 +373,13 @@ class Brain:
                 action, mult = "enter_small", 0.5
             else:
                 action, mult = "wait_confirm", 0.0
+            pre_gate = action                       # shadow lab: what the brain wanted before the R5/R6 gates
+            bsp = math.log((_num(f.get("buys_5m")) + 1) / (_num(f.get("sells_5m")) + 1))
+            gates = self.gates()
             if action in ("enter", "enter_small"):
-                bsp = math.log((_num(f.get("buys_5m")) + 1) / (_num(f.get("sells_5m")) + 1))
-                if confirmed and f.get("stage") == "bonding_curve" and self.cfg.get("skip_curve_confirmed"):
+                if confirmed and f.get("stage") == "bonding_curve" and gates["skip_curve_confirmed"]:
                     action, mult, rule = "skip", 0.0, "R5"
-                elif self.cfg.get("min_bsp_5m") is not None and bsp < self.cfg["min_bsp_5m"]:
+                elif gates["min_bsp_5m"] is not None and bsp < gates["min_bsp_5m"]:
                     action, mult, rule = ("skip" if confirmed else "wait_confirm"), 0.0, "R6"
             cell = f"{pb}|{'confirmed' if confirmed else 'direct'}"
             cmult = float((self.state.get("cell_mult") or {}).get(cell, 1.0))
@@ -415,8 +417,14 @@ class Brain:
                 mult = round(mult * cmult, 3)     # learner: playbook x entry-kind size multiplier
             return {"action": action, "size_mult": mult, "cell": cell, "cell_mult": cmult, "playbook": pb, "plan": plan, "ev": round(ev, 2),
                     "reasons": [why] + top, "explore": explore, "inputs": f, "version": self.state["version"],
-                    "dist_high": f["dist_high"], "confirmed": confirmed, "rule": rule,
+                    "dist_high": f["dist_high"], "confirmed": confirmed, "rule": rule, "pre_gate": pre_gate, "bsp": round(bsp, 4),
                     "candles": {k: (round(v, 8) if isinstance(v, float) else v) for k, v in cf.items()} if cf else None}
+
+    def gates(self):
+        """Entry gates R5/R6: config values, overridden by a variant the shadow lab promoted (brain_state.gate_overrides)."""
+        g = {"skip_curve_confirmed": bool(self.cfg.get("skip_curve_confirmed")), "min_bsp_5m": self.cfg.get("min_bsp_5m")}
+        g.update({k: v for k, v in (self.state.get("gate_overrides") or {}).items() if k in g})
+        return g
 
     def _add_wait(self, tok, kind, pb, ev, top):
         m = tok["mint"]

@@ -162,6 +162,24 @@ class Skeptic(_Agent):
             f.append(f"{hc['insider_holders']} insider-flagged holder(s)")
         return f
 
+    @staticmethod
+    def rug_hard(hc, sk):
+        """Rug hard skips (Dec 7). Checked on 368 closed trades: RugCheck 'Single holder ownership' / top holder > 30% /
+        flagged rugged hit 20 trades: 3 of the 13 -50%..-100% blowups (MUSK WOW -97%, Taylor -96%, PISS -77%), 4 winners
+        (TESLA SI +98%, GOV WASTE +20%, GTA6 +5%, ANSEM +5%), -17%/trade, -$3.57 net; since round 3: 8 trades, -34%/trade,
+        2 of 4 blowups, 1 winner. Milder flags (top-10 > 50%, LP unlocked, holder correlation, RugCheck score >= 40) did
+        BETTER than clean coins (30 trades, 57% WR, +$0.67) so they stay logged flags, not skips or penalties."""
+        if not sk.get("rug_hard_enabled", True):
+            return []
+        out = []
+        if hc.get("rugged"):
+            out.append("rug: flagged rugged by RugCheck")
+        top1 = hc.get("top1_pct")
+        if any("single holder" in (r or "").lower() for r in (hc.get("danger_risks") or [])) or \
+                (top1 is not None and top1 > sk.get("rug_max_top1_pct", 30)):
+            out.append(f"rug: one wallet holds {top1}% of supply")
+        return out
+
     def review(self, a: Analysis):
         sk = self.cfg["skeptic"]
         hard = list(strategy.filters(a.token, self.cfg))
@@ -181,6 +199,7 @@ class Skeptic(_Agent):
             hits = [r for r in (hc.get("danger_risks") or []) + (hc.get("warn_risks") or []) if any(k in (r or "").lower() for k in kws)]
             if hits:
                 hard.append("honeypot risk: " + ", ".join(hits[:3]))
+            hard += self.rug_hard(hc, sk)
             soft += self._soft_flags(hc, sk)
         else:
             if hc["mint_authority"]:
@@ -292,6 +311,20 @@ class Risk(_Agent):
                 decision = {**decision, "inputs": {**(decision.get("inputs") or {}), **sm.features(tok)}}
             except Exception as e:
                 __import__("logging").getLogger("desk.smartmoney").warning("smart-money features failed: %s", e)
+        lab = getattr(self.desk, "lab", None)
+        if decision and lab is not None:
+            try:
+                lab.observe(tok, decision)   # shadow lab: every rule variant decides on this coin too (no money)
+            except Exception as e:
+                __import__("logging").getLogger("desk.shadowlab").warning("observe failed: %s", e)
+        if decision and decision["size_mult"] > 0:
+            # consistency sizing: market heat x rolling edge (both bounded; RISK caps still apply after)
+            rg, ed = getattr(self.desk, "regime", None), getattr(self.desk, "edge", None)
+            rmult, paused, heat = rg.entry() if rg is not None else (1.0, None, None)
+            emult, einfo = ed.mult(decision.get("playbook")) if ed is not None else (1.0, {})
+            if paused:
+                return reject([f"market regime: {paused} - new entries paused"])
+            tuner_info = {**tuner_info, "regime_heat": heat, "regime_mult": rmult, "edge_mult": emult, "edge": einfo}
         if decision:
             # multi-factor entry brain: enter / enter small / wait for pullback or confirmation / skip / explore
             tuner_info = {**tuner_info, "brain": decision}
@@ -315,7 +348,8 @@ class Risk(_Agent):
                 if conv["level"] == "high" and "per_coin_cap" in hard_caps:
                     hard_caps["per_coin_cap"] = max(hard_caps["per_coin_cap"], eq * conv_mod.cfg["max_frac"])
                 others = min([v for k, v in hard_caps.items() if k != "per_trade_target"] or [target])
-                size = round(min(target, others) * decision["size_mult"], 2)
+                cmult = tuner_info.get("regime_mult", 1.0) * tuner_info.get("edge_mult", 1.0)
+                size = round(min(target * cmult, others) * decision["size_mult"], 2)
                 decision = {**decision, "conviction": conv}
                 tuner_info = {**tuner_info, "brain": decision}
                 if size < r["min_trade_usd"] and others >= r["min_trade_usd"]:
@@ -323,7 +357,8 @@ class Risk(_Agent):
                 elif size < r["min_trade_usd"]:
                     return reject([f"size ${size:.2f} below minimum"])
             else:
-                size = round(min(size * decision["size_mult"], others), 2)
+                cmult = tuner_info.get("regime_mult", 1.0) * tuner_info.get("edge_mult", 1.0)
+                size = round(min(size * decision["size_mult"] * cmult, others), 2)
                 if size < r["min_trade_usd"]:
                     if others < r["min_trade_usd"]:
                         return reject([f"size ${size:.2f} below minimum"])
@@ -436,7 +471,8 @@ class Executor(_Agent):
                 trade["obs_key"] = cm.record_candidate(tok, {**dec, "size_mult": 1.0}, cv)
         ti = getattr(t, "tuner", None) or {}
         trade.update(tuner_version=ti.get("tuner_version"), tuner_mult=ti.get("tuner_mult", 1.0),
-                     tuner_explore=1 if ti.get("tuner_explore") else 0)
+                     tuner_explore=1 if ti.get("tuner_explore") else 0, regime_heat=ti.get("regime_heat"),
+                     regime_mult=ti.get("regime_mult"), edge_mult=ti.get("edge_mult"))
         rounds = getattr(self.desk, "rounds", None)
         if rounds is not None:
             trade["round"] = rounds.current()
