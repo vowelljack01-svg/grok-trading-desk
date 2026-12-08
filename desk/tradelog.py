@@ -19,7 +19,7 @@ def compact(t):
         if v is None:
             continue
         if isinstance(v, float):
-            v = round(v, 6 if k in ("entry_ref", "fill_price", "exit_price") else 3)
+            v = float(f"{v:.6g}") if k in ("entry_ref", "fill_price", "exit_price") else round(v, 3)
         out[k] = v
     return out
 

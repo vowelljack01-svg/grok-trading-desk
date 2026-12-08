@@ -5,8 +5,9 @@ from conftest import MINT, GOOD_HOLDERS, tok
 def test_learning_config_values(learning_cfg):
     c = learning_cfg
     assert c["profile"] == "learning"
-    assert set(c["strategy"]["trade_stages"]) == {"graduated", "bonding_curve"}
-    assert c["risk"]["per_trade_pct_of_equity"] == 10 and c["risk"]["max_total_exposure_pct"] == 100
+    assert c["strategy"]["trade_stages"] == ["graduated"]   # Dec 8: curve coins off (-20.8% net over 225 trades)
+    assert c["risk"]["per_trade_pct_of_equity"] == 5 and c["risk"]["max_total_exposure_pct"] == 100
+    assert c["conviction"]["sizing"] is False and c["convrun"]["live"] is False
     assert c["risk"]["risk_per_trade_check_enabled"] is False
     assert c["risk"]["daily_loss_lock_enabled"] is False and c["risk"]["loss_streak"]["pause_enabled"] is False
     assert c["scout"]["max_candidates_per_cycle"] == 10 and c["scout"]["cooldown_minutes"] <= 2
@@ -46,7 +47,17 @@ def test_ten_concurrent_positions_at_ten_percent(ldesk):
     assert ldesk.book.exposure() <= 101
 
 
+def test_curve_coins_not_traded_in_live_config(ldesk):
+    add_coins(ldesk, 2, stage="bonding_curve")
+    ldesk.brain.state["disabled_playbooks"] = ["fresh_launch"]
+    from desk import clock
+    for _ in range(2):
+        assert ldesk.scan_cycle()["opened"] == []
+        clock.set_now(clock.now() + __import__("datetime").timedelta(minutes=5))
+
+
 def test_curve_coins_traded_and_tagged(ldesk):
+    ldesk.cfg["strategy"]["trade_stages"] = ["graduated", "bonding_curve"]   # the curve path still works when switched on
     add_coins(ldesk, 2, stage="bonding_curve")
     r = ldesk.scan_cycle()
     assert r["opened"] == []   # wins pass: curve_momentum direct entries are off (they wait for a confirmed pullback)

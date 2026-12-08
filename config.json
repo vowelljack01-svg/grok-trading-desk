@@ -30,8 +30,7 @@
   },
   "strategy": {
     "trade_stages": [
-      "graduated",
-      "bonding_curve"
+      "graduated"
     ],
     "long_only": true,
     "leverage": 1,
@@ -111,7 +110,7 @@
       "pause_after": 3,
       "cooldown_minutes": 60
     },
-    "per_trade_pct_of_equity": 10,
+    "per_trade_pct_of_equity": 5,
     "risk_per_trade_check_enabled": false,
     "stage_size_mult": {
       "bonding_curve": 0.5
@@ -191,6 +190,7 @@
       "fresh_launch",
       "curve_momentum"
     ],
+    "_note_dec8": "Dec 8 (Claude): bonding-curve trading off (225 trades, -$184.07, -20.8% net, red every round); flat 5% size, conviction sizing off (R6: $50+ trades -21.4% net, 0 wins of 10).",
     "_note3": "wins pass (Dec 7): curve_momentum direct entries off (30 trades, 13% win rate, -13%/trade; R3+R4 21 trades 10% WR, -17%); post_migration/curve_momentum scalps sell all at +10%"
   },
   "learner": {
@@ -210,7 +210,7 @@
   },
   "conviction": {
     "enabled": true,
-    "sizing": true,
+    "sizing": false,
     "level_high": 0.0,
     "level_med": -8.0,
     "high_frac": 0.1,
@@ -231,6 +231,8 @@
     "scout_min_liq_usd": 15000
   },
   "convrun": {
+    "live": false,
+    "_note_dec8": "Dec 8 (Claude): live off. 501 closed trades: the model's top tier lost $266.72 on $1,560.90 traded (-17.1% net); round 7 under the v3 model: 10 trades, -30.3% net. Keeps learning in shadow.",
     "_note": "volume brain (Dec 8): entry rule = model P(runner) >= max(its top_q quantile on training entries, top_min_p) AND 5m buy/sell log-ratio >= top_min_bsp5; legacy_top_min_p is the floor while a pre-v3 model is loaded; any_coin lets the top tier approve any scanned coin",
     "top_q": 0.98,
     "top_min_p": 0.3,
