@@ -108,3 +108,24 @@ def test_dead_coins_do_not_hog_refresh_slots():
         for m in w.stale():
             w.checked(m, m == "live")                  # second miss -> dead coins dropped; live keeps refreshing
     assert set(w.coins) == {"live"}
+
+
+def test_failed_batch_never_drops_live_coins(monkeypatch):
+    from desk import data
+    import types
+    clk = Clock()
+    w = Watch(None, {}, clock=clk)
+    w.observe({f"c{i:02d}": tok(300_000) for i in range(60)})
+    second = {f"c{i:02d}" for i in range(30, 60)}
+    monkeypatch.setattr(revival, "discover", lambda r: ({}, {}, []))
+    # first chunk answers (c00 has no pairs at all), second chunk's request fails -> its mints are missing from the result
+    monkeypatch.setattr(revival, "token_pairs", lambda ms: {m: ([] if m == "c00" else [{"x": 1}]) for m in ms if m not in second})
+    monkeypatch.setattr(data, "build_token", lambda m, ps: {"mint": m, "symbol": m, "price_usd": 1, "mcap": 200_000,
+                                                             "liq_usd": 20_000, "stage": "graduated"})
+    rs = revival.RevivalStrategy.__new__(revival.RevivalStrategy)
+    rs.desk, rs.rcfg = types.SimpleNamespace(comeback=w), revival.cfg_of({})
+    for _ in range(2):
+        clk.t += 3600
+        rs.load_universe()
+    assert second <= set(w.coins)                       # 30 live coins survive two failed batches
+    assert "c00" not in w.coins                         # answered-empty twice -> dropped
