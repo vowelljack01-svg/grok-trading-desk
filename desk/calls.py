@@ -36,22 +36,25 @@ def is_perp(d):
     """Macro desk call (Jack Dec 8 2:09 PM CT: "BTC eth robinhood shorts longs"): a Hyperliquid paper perp, e.g.
     {"id": "20261208T2015Z-btc", "chain": "hl", "coin": "BTC", "side": "long|short|close", "usd": 10, "lev": 3,
      "sl_pct": 3, "tp_pct": 6, "trail_pct": 2, "trail_arm_pct": 3, "max_minutes": 240, "conviction": 6, "why": "..."}"""
-    return d.get("chain") == "hl" and bool(d.get("coin")) and d.get("side") in ("long", "short", "close")
+    return d.get("chain") in ("hl", "cb") and bool(d.get("coin")) and d.get("side") in ("long", "short", "close")
 
 
 def perp_order(d):
-    """Desk perp call -> trader.api order dict. Size is margin in USD (capped at $25 paper), leverage capped at 5x."""
+    """Desk perp call -> trader.api order dict, always on Coinbase US perps (chain "cb"): Hyperliquid is not tradable
+    from the US (Jack Dec 8 2:18 PM CT), so "hl" calls are routed to Coinbase too. Token = Coinbase root symbol
+    (BTC, ETH, SOL, CDEGLD ...). Margin capped at $60 paper (BTC's 0.01 lot is ~$53 margin at 9x), leverage at 10x
+    (Coinbase clips to each market's own cap)."""
     coin = str(d["coin"])
     if d["side"] == "close":
-        return {"side": "sell", "chain": "hl", "token": coin, "reduce": True, "pct": 100, "source": "desk_call"}
+        return {"side": "sell", "chain": "cb", "token": coin, "reduce": True, "pct": 100, "source": "desk_call"}
     ex = {}
     for k in ("sl_pct", "trail_pct", "trail_arm_pct", "max_minutes"):
         if d.get(k) is not None:
             ex[k] = float(d[k])
     if d.get("tp_pct"):
         ex["tp"] = [[float(d["tp_pct"]), 1.0]]
-    return {"side": "buy" if d["side"] == "long" else "sell", "chain": "hl", "token": coin,
-            "size_usd": min(float(d.get("usd") or 10), 25.0), "lev": min(float(d.get("lev") or 3), 5.0),
+    return {"side": "buy" if d["side"] == "long" else "sell", "chain": "cb", "token": coin,
+            "size_usd": min(float(d.get("usd") or 10), 60.0), "lev": min(float(d.get("lev") or 3), 10.0),
             "exits": ex, "source": "desk_call"}
 
 

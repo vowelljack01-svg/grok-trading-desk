@@ -56,15 +56,16 @@ def build(desk, engine_state=None):
             engine_state = e.state if e is not None else {}
         except Exception:
             engine_state = {}
-    evm, hl = [], []
+    evm, hl, cb = [], [], []
     for r in (engine_state or {}).get("closed") or []:
         ts = r.get("closed_at")
         if not ts or (cut and ts < cut.timestamp()):
             continue
         row = {"net": float(r.get("net_usd") or 0), "cost": float(r.get("cost_usd") or 0),
                "day": datetime.datetime.fromtimestamp(ts, z).date()}
-        (hl if r.get("chain") == "hl" else evm).append(row)
+        {"hl": hl, "cb": cb}.get(r.get("chain"), evm).append(row)
     lines.append(_line("Other chains spot (Base/BSC/ETH/Arb)", evm, today))
+    lines.append(_line("Macro perps (Coinbase US)", cb, today))
     if hl:
         lines.append(_line("Hyperliquid (stopped: not tradable from US)", hl, today, live=False, note="history only"))
     return {"since": since, "lines": lines, "venues": VENUES}
