@@ -94,6 +94,8 @@ FEATURE_COLS = {  # per-trade learning features (added by migration on existing 
     "hold_reason": "TEXT",
     "rt_cov": "TEXT",   # r5 ticks by live-price outcome for this trade (live / stale / unseen / mismatch ...)
     "exit_tells": "TEXT",   # Grok's exit tells at each live high (shadow): peaks + first two-tell price
+    "sf_pool_ratio": "REAL",   # SOL sold in the sell-flow window per $1k of pool at the flow trigger (shadow rug tell)
+    "flow_held": "INTEGER",   # times the reason-to-hold kept the trade through a live sell-flow exit (#55)
 }
 
 TRADE_COLS = ["id", "mint", "symbol", "stage", "pair", "url", "status", "opened_at", "closed_at", "entry_ref", "fill_price", "qty",

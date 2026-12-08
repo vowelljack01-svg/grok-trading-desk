@@ -624,6 +624,12 @@ class Desk:
             self.smart.start()
         self.r5.start()
         self.convrun.start()
+        try:   # multi-chain volume scanner, shadow only (Jack, Dec 8 12:28 PM CT)
+            from .multichain import MultiChain
+            self.multichain = MultiChain(self, self.cfg.get("multichain"))
+            self.multichain.start()
+        except Exception:
+            log.exception("multichain start failed")
         try:
             self.lab.load_state()   # in-flight shadow-lab observations from the previous instance
         except Exception:
