@@ -45,6 +45,10 @@ class Engine:
         if hl is not None:
             from .perps import Perps
             self.perps = Perps(self, hl)
+            from .copy import Copier
+            self.copier = Copier(self, hl)
+        else:
+            self.copier = None
 
     # ------------------------------------------------------------ persistence
     def _load(self):
@@ -274,6 +278,12 @@ class Engine:
 
     def tick(self):
         with self.lock:
+            if self.copier is not None and self.copier.wallets:
+                try:
+                    self.copier.poll(self.clock())
+                except Exception as e:
+                    self.errors += 1
+                    log.warning("trader: copy poll failed: %s", e)
             if not self.state["positions"] and not self.state["orders"] and not (self.perps and self.perps.book):
                 self.last_tick = self.clock()
                 return
@@ -396,4 +406,4 @@ class Engine:
                     "start_usd": s["start_usd"], "pnl_usd": round(equity - s["start_usd"], 2), "positions": pos, "perps": perps,
                     "orders": len(s["orders"]), "closed": len(closed), "closed_net_usd": round(sum(c["net_usd"] for c in closed), 2),
                     "wins": sum(1 for c in closed if c["net_usd"] > 0), "by_chain": by_chain, "fills": s["fills"],
-                    "errors": self.errors, "last_tick": self.last_tick, "chains": sorted(self.venues) + (["hl"] if self.perps is not None else [])}
+                    "watching": len(self.copier.wallets) if self.copier else 0, "errors": self.errors, "last_tick": self.last_tick, "chains": sorted(self.venues) + (["hl"] if self.perps is not None else [])}

@@ -10,7 +10,11 @@ class NetError(RuntimeError):
     pass
 
 
+UA = "grok-trading-desk-paper/2.0"   # default urllib UA is blocked by Cloudflare-fronted APIs (DexScreener 403)
+
+
 def http_get(url, headers, timeout=10):
+    headers = {"User-Agent": UA, **(headers or {})}
     req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:

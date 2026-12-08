@@ -36,13 +36,15 @@ def self_check(eng):
     """One line per venue at startup: can we price and quote? (the Claude sandbox can't reach these APIs)."""
     res = {}
     for c, v in eng.venues.items():
+        step = "price"
         try:
             eng.refresh_prices([f"{c}:{USDC[c]}"])
             nusd = eng.native_usd.get(c)
+            step = "quote"
             q = v.quote(v.native, USDC[c], int(10 / nusd * 10 ** v.native_decimals), native_usd=nusd) if nusd else None
             res[c] = f"ok native=${nusd:.2f} $10->{q['out'] / 10 ** (6 if c != 'bsc' else 18):.2f} USDC impact {q['impact_pct']:.2f}% gas ${q['gas_usd']:.3f}" if q else "no native price"
         except Exception as e:
-            res[c] = f"FAIL {str(e)[:80]}"
+            res[c] = f"FAIL at {step}: {str(e)[:80]}"
     if eng.perps is not None:
         try:
             m = eng.perps.hl.all_markets()
