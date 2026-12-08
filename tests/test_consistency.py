@@ -72,6 +72,14 @@ def test_variant_gates_and_plans():
     assert not variant_enters(VARIANTS["r6_buyers_1.0x"], {**d, "pre_gate": "wait_confirm"}, gates)
 
 
+def lab_slip(desk, t):
+    from desk import costs
+    lab = desk.lab
+    slip = ((lab.root_cfg.get("filters") or {}).get(t.get("stage", "graduated")) or {}).get("slippage_pct", 3.0)
+    return slip + costs.impact_pct({"stage": t.get("stage", "graduated"), "liq_usd": t.get("liq_usd"),
+                                                          "mcap": t.get("mcap")}, lab.cfg["ref_usd"], desk, lab.root_cfg)
+
+
 def test_shadow_lab_tracks_and_writes_rows(desk):
     lab = desk.lab
     t = tok(mint="LABmint" + "x" * 33, buys_5m=50, sells_5m=10)
@@ -82,7 +90,7 @@ def test_shadow_lab_tracks_and_writes_rows(desk):
     assert oid
     o = lab.active[oid]
     o["t0"] -= 10 * 60
-    lab.update({t["mint"]: {**t, "price_usd": t["price_usd"] * 1.12}})
+    lab.update({t["mint"]: {**t, "price_usd": t["price_usd"] * 1.12 * (1 + lab_slip(desk, t) / 100)}})   # +12% over the fill (levels key off the fill)
     o["t0"] -= 36 * 60
     lab.update({t["mint"]: {**t, "price_usd": t["price_usd"] * 0.80}})
     rows = [dict(r) for r in desk.db.query("SELECT variant, entered, sim_pct FROM shadow_lab")]
