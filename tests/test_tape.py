@@ -144,3 +144,16 @@ def test_levels_from_fill(desk, monkeypatch):
     t = r["opened"][0]
     assert t["entry_ref"] == t["fill_price"] > 0.01 and t["entry_tape"]["quote_px"] == 0.01
     assert t["stop"] < t["fill_price"] and abs(t["stop"] / t["fill_price"] - t["stop"] / t["entry_ref"]) < 1e-12
+
+
+def test_graduated_trend_needs_buying_and_shadow_floor():
+    sm = FakeSmart()
+    now = time.time()
+    d = D(sm)
+    d.cfg["tape"]["playbook_min"] = {"graduated_trend": {"buy_sol": 5.0}}
+    d.cfg["tape"]["shadow_min_buy_sol"] = 5.0
+    sm.put(MINT, 0.0001, GOOD, 1.0, now)               # 1 SOL bought
+    ok, _, info = tape.check(d, {**tok(price=0.01), "playbook": "graduated_trend"}, now=now)
+    assert not ok and info["rule"] == "thin"
+    ok, _, info = tape.check(d, {**tok(price=0.01), "playbook": "post_migration"}, now=now)
+    assert ok and info["would_thin_all"] is True
