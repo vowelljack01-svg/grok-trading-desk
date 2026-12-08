@@ -134,7 +134,14 @@ class Engine:
         old = p["raw"] / 10 ** p["decimals"]
         p["avg_usd"] = ((p["avg_usd"] or fill) * old + fill * units) / max(old + units, 1e-30)
         p["peak_usd"] = max(p["peak_usd"] or 0, fill)
-        p["raw"] += q["out"]
+        # token tax (fee-on-transfer, e.g. honeypot.is buy_tax %): you receive fewer tokens. Entry price/avg stay on the
+        # market basis so exits trigger on the chart; the tax shows up as fewer tokens held (multiplicative with sell tax).
+        bt = max(0.0, min(99.0, float(o.buy_tax_pct or 0)))
+        p["raw"] += int(q["out"] * (1 - bt / 100))
+        if o.sell_tax_pct is not None:
+            p["sell_tax_pct"] = max(0.0, min(99.0, float(o.sell_tax_pct)))
+        if bt:
+            p["buy_tax_pct"] = bt
         p["cost_usd"] += usd + q["gas_usd"]
         p["buys"] += 1
         self.state["cash_usd"] -= usd + q["gas_usd"]
@@ -161,6 +168,7 @@ class Engine:
             got, gas, impact, route = q["out"] / 10 ** v.native_decimals * nusd, q["gas_usd"], q["impact_pct"], q["route"]
         except NetError as e:   # no route = dead/rugged coin: book the slice at -99%
             got, gas, impact, route = p["cost_usd"] * (amt / p["raw"]) * 0.01, 0.0, 99.0, f"no route ({e})"
+        got *= 1 - (p.get("sell_tax_pct") or 0) / 100   # sell tax cuts the proceeds of every leg
         net = max(got - gas, 0.0)
         units = amt / 10 ** p["decimals"]
         fill = got / units if units else None
@@ -182,7 +190,8 @@ class Engine:
         net = p["sold_usd"] - p["cost_usd"]
         rec = {"chain": p["chain"], "token": p["token"], "symbol": p["symbol"], "cost_usd": round(p["cost_usd"], 4),
                "net_usd": round(net, 4), "pct": round(100 * net / p["cost_usd"], 2) if p["cost_usd"] else 0.0,
-               "opened_at": p["opened_at"], "closed_at": self.clock(), "why": why, "source": p["source"], "tag": p["tag"]}
+               "opened_at": p["opened_at"], "closed_at": self.clock(), "why": why, "source": p["source"], "tag": p["tag"],
+               "buy_tax_pct": p.get("buy_tax_pct", 0.0), "sell_tax_pct": p.get("sell_tax_pct", 0.0)}
         self.state["closed"] = (self.state["closed"] + [rec])[-500:]
         for oid in [i for i, w in self.state["orders"].items()
                     if pkey(w["order"]["chain"], w["order"]["token"]) == k and w["order"]["side"] == "sell"]:
@@ -387,7 +396,7 @@ class Engine:
             pos, value = [], 0.0
             for k, p in s["positions"].items():
                 px = self.px.get(k)
-                v = p["raw"] / 10 ** p["decimals"] * px if px else 0.0
+                v = p["raw"] / 10 ** p["decimals"] * px * (1 - (p.get("sell_tax_pct") or 0) / 100) if px else 0.0
                 value += v
                 pos.append({"symbol": p["symbol"], "chain": p["chain"], "token": p["token"], "value_usd": round(v, 2),
                             "cost_usd": round(p["cost_usd"], 2),

@@ -42,6 +42,8 @@ class Order:
     lev: Optional[float] = None                # hl perps: leverage (capped at the market's max)
     reduce: bool = False                       # hl perps: close/reduce the position instead of opening
     symbol: str = ""
+    buy_tax_pct: Optional[float] = None        # token tax in % (honeypot.is): fewer tokens on the buy
+    sell_tax_pct: Optional[float] = None       # ... and smaller proceeds on every sell leg (kept on the position)
     source: str = "brain"                      # brain | manual | copy
     tag: str = ""
 
