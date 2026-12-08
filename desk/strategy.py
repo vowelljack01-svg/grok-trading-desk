@@ -139,6 +139,20 @@ def check_exit(pos, mid, minutes_open, cfg, low=None):
         gapped = mid <= eff
         px = mid if gapped else eff
         stop_pct = (1 - pos["stop"] / pos["entry_ref"]) * 100 if pos.get("entry_ref") else cfg["strategy"]["stop_pct"]
+        e_ = pos.get("entry_ref")
+        lock_or_trail = kind == "trail" or (e_ and pos["stop"] >= e_ * 0.999 and pos.get("lock_level_pct") is not None)
+        grace = float((cfg.get("strategy") or {}).get("lock_grace_min", 3.0) or 0)
+        if lock_or_trail and e_ and minutes_open < grace and px < e_:
+            # EARLY LOCK GUARD (Dec 8 4:19 PM CT, Jack: "You're still buying and instantly selling stuff"). In the first
+            # minutes a one-tick spike raises the high, arms a lock/trail, and the next tick "locks" a LOSS: BUCK +20% ->
+            # sold after 1 s, Clownflare +17% -> -9.8% in 52 s, SATINU +12% -> -5.4% in 62 s. A profit protector that would
+            # sell below our fill is not protecting a profit: early on, only the real stop closes a red trade.
+            hard = pos.get("stop0") or e_ * (1 - float(cfg["strategy"]["stop_pct"]) / 100)
+            if probe > hard:
+                return None, None
+            gapped = mid <= hard
+            return (f"stop loss (-{(1 - hard / e_) * 100:.0f}%)" + (" - gapped through, filled at market" if gapped else ""),
+                    mid if gapped else hard)
         if kind == "trail":
             label = f"trailing stop ({pos['trail_pct']:.0f}% off high)"
         elif pos.get("entry_ref") and pos["stop"] >= pos["entry_ref"] * 0.999 and pos.get("lock_level_pct") is not None:

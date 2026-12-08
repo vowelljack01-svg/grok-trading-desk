@@ -317,6 +317,7 @@ def test_higher_low_broken_pre_pop_cancels(desk):
 
 def test_rt_lock_gap_below_fill_closes_at_live(desk):
     t = open_trade(desk, 0.01)
+    desk.cfg["strategy"]["lock_grace_min"] = 0   # past the early lock guard
     sm = desk.smart = FakeSmart()
     t["profit_locks"] = [[10.0, 5.0]]
     for px in (0.0100,) * 8 + (0.0112, 0.0112):  # +12% held two ticks: lock arms at +5%
@@ -326,6 +327,24 @@ def test_rt_lock_gap_below_fill_closes_at_live(desk):
     sm.set(MINT, 0.0098)                        # one tick gaps from +12% to under the fill
     desk.r5.tick()
     assert t["id"] not in desk.book.open and "profit lock" in t["exit_reason"]
+
+
+def test_early_lock_guard_holds_red_trade_until_real_stop(desk):
+    """Dec 8 4:19 PM CT (Jack: "still buying and instantly selling"): a spike-armed lock must not sell a red trade early."""
+    t = open_trade(desk, 0.01)
+    sm = desk.smart = FakeSmart()
+    t["profit_locks"] = [[10.0, 5.0]]
+    for px in (0.0100,) * 8 + (0.0112, 0.0112):
+        sm.set(MINT, px)
+        desk.r5.tick()
+    assert t["stop"] > t["fill_price"]
+    sm.set(MINT, 0.0098)                        # under the fill, above the real -12% stop: hold
+    desk.r5.tick()
+    assert t["id"] in desk.book.open
+    from desk import strategy
+    reason, px = strategy.check_exit(dict(t), 0.0085, 1.0, desk.cfg)   # through the real stop: a stop loss
+    assert reason.startswith("stop loss") and px == 0.0085
+    assert strategy.check_exit(dict(t), 0.0098, 5.0, desk.cfg)[0].startswith("profit lock")   # after the guard window
 
 
 def test_rt_flow_respects_reason_to_hold(desk):
