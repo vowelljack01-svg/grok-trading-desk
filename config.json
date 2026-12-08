@@ -230,6 +230,11 @@
     "scout_max": 10,
     "scout_min_liq_usd": 15000
   },
+  "tape": {
+    "_note": "Dec 8 (Claude): last look at the live on-chain tape before a buy (desk/tape.py). Starts in shadow to measure coverage and price agreement, then enforce.",
+    "enabled": true,
+    "mode": "shadow"
+  },
   "convrun": {
     "live": false,
     "_note_dec8": "Dec 8 (Claude): live off. 501 closed trades: the model's top tier lost $266.72 on $1,560.90 traded (-17.1% net); round 7 under the v3 model: 10 trades, -30.3% net. Keeps learning in shadow.",

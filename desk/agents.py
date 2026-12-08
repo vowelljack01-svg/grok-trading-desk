@@ -482,7 +482,11 @@ class Executor(_Agent):
         eq = self.book.equity()
         if self.book.exposure() + t.size_usd > eq * r["max_total_exposure_pct"] / 100 * 1.0001:
             return self.log(c.mint, c.symbol, "NOT_FILLED", ["would breach max exposure"], ref=t.trade_id)
-        px = tok["price_usd"]
+        from . import tape   # last look at the live on-chain tape (desk/tape.py)
+        tape_ok, tape_why, tape_info = tape.check(self.desk, tok, self.cfg)
+        if not tape_ok:
+            return self.log(c.mint, c.symbol, "NOT_FILLED", [f"tape: {tape_why}"], {"tape": tape_info}, ref=t.trade_id)
+        px = tape.fill_ref(tok, tape_info, self.cfg)
         fill = px * (1 + t.slippage_pct / 100)
         ffee = costs.fixed_fee_usd(self.desk, self.cfg)   # flat Solana tx cost (network + priority + tip) per swap
         s = self.cfg["strategy"]
@@ -526,6 +530,7 @@ class Executor(_Agent):
                          vol_fade_frac=dec["plan"].get("vol_fade_frac"), entry_candles=dec.get("candles"),
                          entry_flow=dec.get("flow"))
         trade["entry_vol_5m"] = tok.get("vol_5m")
+        trade["entry_tape"] = tape_info
         cv = (dec or {}).get("conviction")
         if cv:
             if cv.get("style") == "hold":

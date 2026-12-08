@@ -88,6 +88,8 @@ FEATURE_COLS = {  # per-trade learning features (added by migration on existing 
     "profit_locks": "TEXT", "lock_level_pct": "{real}", "size_note": "TEXT",
     # volume brain (Dec 8): volume exit rules on a conviction hold (JSON; set when the shadow lab promotes one)
     "vol_exit": "TEXT",
+    # tape check (Dec 8): live on-chain price/flow verdict at the buy (desk/tape.py)
+    "entry_tape": "TEXT",
 }
 
 TRADE_COLS = ["id", "mint", "symbol", "stage", "pair", "url", "status", "opened_at", "closed_at", "entry_ref", "fill_price", "qty",
@@ -218,7 +220,7 @@ class DB:
             if row.get(bcol) is not None:
                 row[bcol] = int(bool(row[bcol]))
         for jcol in ("decision_reasons", "entry_candles", "entry_flow", "conviction_top", "conviction_features", "outcome_factors",
-                     "profit_locks", "vol_exit"):
+                     "profit_locks", "vol_exit", "entry_tape"):
             if isinstance(row.get(jcol), (list, dict)):
                 row[jcol] = json.dumps(row[jcol], default=str)
         if row.get("went_green") is not None:

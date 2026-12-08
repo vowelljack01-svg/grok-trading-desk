@@ -1,0 +1,101 @@
+"""Tape check: the last look before a paper buy, on the live on-chain trade stream (paper only, never sends a trade).
+
+Why (Dec 8, 501 closed trades): stop-loss exits lost $497.81, more than the whole -$414 loss. Stops at -12/-15% filled at a
+median -22.8%, and 77 of them hit inside the first minute. The bot buys on DexScreener prices that move every ~25-30 s, so
+it often buys a coin that is already falling on-chain, at a price that no longer exists. A disciplined trader looks at the
+tape before clicking buy. This does the same with the free pump.fun / PumpSwap stream (desk/smartmoney.py):
+
+  1. fresh   - the coin traded on-chain in the last `fresh_s` seconds and the stream is live (else: stale price, no buy)
+  2. not falling - the live on-chain price is not more than `max_below_pct` under the price the bot was about to pay
+  3. not chasing - the live price is not more than `max_above_pct` over it (the DexScreener price is stale and the move
+                   already ran)
+  4. buyers in control - over the last `flow_s` seconds, SOL sold <= `max_sell_ratio` x SOL bought (when at least
+                   `min_flow_sol` SOL traded), and at least `min_buyers` different wallets bought
+
+The buy then fills at the HIGHER of the DexScreener and live prices (never a price better than the market showed).
+mode "enforce" blocks; "shadow" records the verdict on the trade but never blocks. Every verdict is stored on the trade
+(entry_tape) and every block is logged as TAPE_BLOCK, so the rule can be judged in dollars later."""
+import json, logging, threading, time
+
+log = logging.getLogger("desk.tape")
+
+DEFAULTS = {"enabled": True, "mode": "enforce", "fresh_s": 20, "max_below_pct": 6.0, "max_above_pct": 15.0,
+            "flow_s": 30, "min_flow_sol": 0.5, "max_sell_ratio": 1.5, "min_buyers": 2, "fill_at_worse": True,
+            "require_live": True}
+
+
+def cfg_of(cfg):
+    return {**DEFAULTS, **((cfg or {}).get("tape") or {})}
+
+
+def read(desk, mint, now=None):
+    """Live state for one mint from the stream: {px_usd, age_s, buy_sol, sell_sol, buyers, n} or {why}."""
+    sm = getattr(desk, "smart", None)
+    if sm is None:
+        return {"why": "no stream"}
+    sol_usd = getattr(sm, "sol_usd", None)
+    if not sol_usd:
+        return {"why": "no SOL/USD"}
+    now = now or time.time()
+    lock = getattr(sm, "lock", None)
+    with (lock if lock is not None else threading.RLock()):
+        st = sm.led.mints.get(mint)
+        if not st or not st.get("px"):
+            return {"why": "coin not seen on-chain"}
+        last, px, flow = st.get("last") or 0, st["px"], list(st.get("flow") or ())
+    return {"px_usd": px * sol_usd, "age_s": round(now - last, 1), "flow": flow, "now": now}
+
+
+def check(desk, tok, cfg=None, now=None):
+    """(ok, reason, info). ok=True also when mode is shadow (info['would_block'] says what enforce would do)."""
+    c = cfg_of(cfg if cfg is not None else getattr(desk, "cfg", {}))
+    if not c["enabled"]:
+        return True, "tape check off", {"mode": "off"}
+    ref = float(tok.get("price_usd") or 0)
+    r = read(desk, tok.get("mint"), now)
+    info = {"mode": c["mode"], "ref_px": ref}
+    why = None
+    if "why" in r:
+        info["live"] = False
+        if c["require_live"]:
+            why = f"no live on-chain price ({r['why']})"
+    else:
+        info.update(live=True, live_px=r["px_usd"], age_s=r["age_s"])
+        cut = r["now"] - c["flow_s"]
+        b = s = 0.0
+        buyers = set()
+        for ts, buy, sol, w in r["flow"]:
+            if ts >= cut:
+                if buy:
+                    b += sol
+                    buyers.add(w)
+                else:
+                    s += sol
+        dev = (r["px_usd"] / ref - 1) * 100 if ref > 0 else 0.0
+        info.update(dev_pct=round(dev, 2), buy_sol=round(b, 3), sell_sol=round(s, 3), buyers=len(buyers))
+        if r["age_s"] > c["fresh_s"]:
+            why = f"stale: last on-chain trade {r['age_s']:.0f}s ago"
+        elif dev < -c["max_below_pct"]:
+            why = f"already falling: live price {dev:+.1f}% vs the price it would pay"
+        elif dev > c["max_above_pct"]:
+            why = f"chasing: live price {dev:+.1f}% above the quoted price"
+        elif b + s >= c["min_flow_sol"] and s > c["max_sell_ratio"] * b:
+            why = f"sellers in control: {s:.2f} SOL sold vs {b:.2f} bought in {c['flow_s']}s"
+        elif len(buyers) < c["min_buyers"]:
+            why = f"only {len(buyers)} buyer(s) in {c['flow_s']}s"
+    info["would_block"] = why
+    log.info("TAPE_%s %s %s: %s", "BLOCK" if why and c["mode"] == "enforce" else ("SHADOW_BLOCK" if why else "OK"),
+             tok.get("symbol"), tok.get("mint"), json.dumps(info, default=str))
+    if why and c["mode"] == "enforce":
+        return False, why, info
+    return True, why or "tape ok", info
+
+
+def fill_ref(tok, info, cfg=None):
+    """Price to buy at: the higher of the quoted and live prices when fill_at_worse (never better than the market)."""
+    c = cfg_of(cfg)
+    ref = float(tok.get("price_usd") or 0)
+    live = info.get("live_px")
+    if c["fill_at_worse"] and live and ref and info.get("mode") == "enforce":
+        return max(ref, live)
+    return ref
