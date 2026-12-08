@@ -56,6 +56,7 @@ DEFAULTS = {
         "buy_sell_ratio_max": 6.0,
         "min_txn_accel": 1.2,
         "min_txns_1h": 30,
+        "min_avg_trade_usd": 20,   # Grok Dec 8: ACR printed 2,835 buys on $9k (~$2.50/trade) = micro-buy bot, not buyers
         "min_social_score": 0,
     },
     "exits": {"stop_pct": 8, "activation_pct": 15, "trail_pct": 7, "time_stop_minutes": 90},
@@ -284,6 +285,9 @@ def signal(tok, rcfg):
         why.append(f"5m not positive ({'-' if c5 is None else f'{c5:+.1f}%'})")
     if not s["buy_sell_ratio_min"] <= ratio <= s["buy_sell_ratio_max"]:
         why.append(f"buy/sell 1h {ratio:.2f} not healthy")
+    avg_trade = (tok.get("vol_1h") or 0) / t1 if t1 else 0.0
+    if t1 and avg_trade < s.get("min_avg_trade_usd", 20):
+        why.append(f"micro-buy bot: avg trade ${avg_trade:.2f} < ${s.get('min_avg_trade_usd', 20)}")
     if t1 < s["min_txns_1h"]:
         why.append(f"only {t1} txns/1h")
     if txn_accel < s["min_txn_accel"]:

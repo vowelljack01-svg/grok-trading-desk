@@ -87,3 +87,30 @@ def test_arb_unchecked_still_trades():
     api = FakeAPI()
     assert m.paper_trade([good(chain="arbitrum", addr="0xarb")], api=api) == ["0xarb"]
     assert api.orders[0]["tag"] == "mc_runner;tax=0;hp=unchecked"
+
+
+def test_gecko_feed_meme_filter_and_micro_buy_guard():
+    from desk import multichain as mc
+    d = {"data": [{"relationships": {"base_token": {"data": {"id": "base_0xabc"}}}},
+                  {"relationships": {"base_token": {"data": {"id": "eth_0xdef"}}}}]}
+    assert mc.gecko_tokens(d, "base") == ["0xabc"]
+    assert mc.not_a_meme("NVDAc") and mc.not_a_meme("USDC") and not mc.not_a_meme("noice") and not mc.not_a_meme("ALM")
+    cfg = dict(mc.PAPER)
+    row = {"chain": "base", "symbol": "NOICE", "liq": 50_000, "vol_1h": 30_000, "buys_1h": 300, "sells_1h": 100,
+           "chg_1h": 40.0, "age_h": 2.0, "mcap": 700_000}
+    assert mc.paper_pick(row, cfg) is None
+    assert "micro-buy" in mc.paper_pick({**row, "buys_1h": 2835, "sells_1h": 889}, cfg)   # ~$8/trade
+    assert "tokenized" in mc.paper_pick({**row, "symbol": "MSTRc"}, cfg)
+
+
+def test_gecko_rotation_paced(monkeypatch):
+    from desk import multichain as mc, data
+    calls, sleeps = [], []
+    monkeypatch.setattr(data, "get_json", lambda url, **kw: calls.append(url) or {"data": []})
+    m = mc.MultiChain(None, {})
+    m.sleep = sleeps.append
+    toks = {}
+    m.gecko_fetch(toks)
+    m.gecko_fetch(toks)
+    assert len(calls) == 4 and sleeps == [6.0, 6.0]
+    assert "/base/trending_pools" in calls[0] and "/base/new_pools" in calls[1] and "/bsc/trending_pools" in calls[2]
