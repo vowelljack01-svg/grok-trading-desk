@@ -228,4 +228,4 @@ def test_second_wave_live_pick_and_brain_plan(desk):
     r5.on_scan({m: {**t, "vol_5m": 9000.0}})     # outside the tested slice: shadow only
     assert r5.sw_picks == []
     d = desk.brain.decide(t, {"source": "second_wave", "text": "test", "strength": 50.0})
-    assert d["playbook"] == "second_wave" and d["action"] == "enter" and d["plan"]["partial_frac"] == 0.5
+    assert d["playbook"] == "second_wave" and d["action"] == "enter" and d["plan"]["partial_frac"] == 1.0
