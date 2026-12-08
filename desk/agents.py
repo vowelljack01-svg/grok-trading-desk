@@ -679,7 +679,9 @@ def runner_hold_plan(tok, cfg):
 
 
 CORE_HOLD = {"enabled": True, "stop_pct": 25.0, "activation_pct": 50.0, "trail_pct": 30.0, "time_stop_minutes": 240,
-             "profit_locks": [[50.0, 20.0], [100.0, 50.0], [200.0, 120.0]], "min_crowd_ratio": 0.8, "min_new_buyers": 10,
+    # Dec 8 2:30 PM CT: every core hold today ran green then closed -23..-30% (NOTHING +35 -> -28, HOE +27 -> -23, SHITCAT +30 -> -23):
+    # the ladder started at +50. Early rungs from Grok (#8); wide trail still rides real runners past +50.
+             "profit_locks": [[20.0, 10.0], [35.0, 22.0], [50.0, 30.0], [100.0, 50.0], [200.0, 120.0]], "min_crowd_ratio": 0.8, "min_new_buyers": 10,
              "liq_keep": 0.9, "flow_dd_pct": 18.0}
 
 
