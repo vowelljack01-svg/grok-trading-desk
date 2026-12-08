@@ -44,7 +44,9 @@ def on_high(t, flow, pct, now=None, watch=None, crowd=None):
     if not flow:
         return
     now = now or time.time()
-    et = t.setdefault("exit_tells", {"peaks": []})
+    et = t.get("exit_tells")
+    if not isinstance(et, dict) or not isinstance(et.get("peaks"), list):   # None after a db reload
+        et = t["exit_tells"] = {"peaks": []}
     peaks = et["peaks"]
     if peaks and now - peaks[-1]["at"] < MIN_GAP_S:
         return

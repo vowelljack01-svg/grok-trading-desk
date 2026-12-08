@@ -468,90 +468,10 @@ class R5:
         book = self.desk.book
         open_ids = set()
         for t in list(book.open.values()):
-            if (t.get("strategy") or "pump") != "pump" or not t.get("entry_ref"):
-                continue
-            open_ids.add(t["id"])
-            px, flow = self.live_price(t, now)
-            rc = t.setdefault("rt_cov", {})   # per-trade live-price coverage (Grok, Dec 8: grade locks/stops by coverage)
-            if px is None:
-                self.cov[flow] += 1
-                rc[flow] = rc.get(flow, 0) + 1
-                continue
-            self.cov["live"] += 1
-            rc["live"] = rc.get("live", 0) + 1
-            mins = clock.minutes_since(t["opened_at"])
-            if px > (t.get("high_water") or t["entry_ref"]):
-                # live highs move the REAL position (Dec 8 10:20 AM CT, un-gated 11:15 AM CT: it sat behind the rt_exits
-                # flag, which is off, so it never ran live): before, the trail / profit locks only saw the
-                # 25-30 s DexScreener marks, so a spike and dump between two marks never raised the stop
-                # (ONEGIF MFE +112% -> +38%, EOM +49% -> +15%, MIM +21% -> -0.3%).
-                with book.lock:
-                    if t["id"] in book.open:
-                        strategy.update_marks(t, px)
-                try:   # Grok's exit tells, shadow (Dec 8): snapshot the flow at each new high
-                    if isinstance(flow, list):
-                        from . import exittells
-                        sm = getattr(self.desk, "smart", None)
-                        st_ = sm.led.mints.get(t["mint"]) if sm is not None else None
-                        exittells.on_high(t, flow, self._pct_at(t, px) or 0.0, now,
-                                          watch=(st_ or {}).get("watch"), crowd=list(((st_ or {}).get("crowd") or {}).get("new") or ()))
-                except Exception:
-                    log.exception("exit tells failed")
-            # shadow only (Dec 8): the same sell-flow rule at a smaller drawdown. Live sell-flow exits fire after ~-9% and
-            # close at -16..-22% net; record what selling at the first heavy sell flow (-3%) would have paid, graded on close.
-            early = self._flow_rule(t, flow, px, now, dd_pct=self.cfg["early_flow_dd_pct"])
-            if early and t["id"] not in self.trig["rt_flow_early"]:
-                self.trig["rt_flow_early"][t["id"]] = {"reason": early, "at_min": round(mins, 2), "px": px,
-                                                       "rt_pct": self._pct_at(t, px), "symbol": t.get("symbol"),
-                                                       "stage": t.get("stage")}
-                self._save_trig()
-            for rule, reason in (("rt_exits", self._price_rule(t, px, mins)), ("rt_flow", self._flow_rule(t, flow, px, now))):
-                if not reason:
-                    continue
-                # a profit lock / trail hit while the trade is green closes at the live price whatever the flag: the
-                # lock was raised by live highs, so waiting 25-30 s for the next mark gives the gain back. Stop-loss
-                # closes stay behind rt_exits and its evidence.
-                # Dec 8 1 PM CT (Grok: 7 lock exits ran +16% avg MFE and paid +0.2%, 4 gapped through the +5% lock): a lock or
-                # trail hit closes at the live price even when the tick already gapped under the fill -- the next 25-30 s
-                # mark is never better than the live price at the moment the lock broke.
-                lock_hit = rule == "rt_exits" and (reason.startswith("profit lock") or reason.startswith("trailing stop"))
-                if rule == "rt_flow":
-                    # Grok's instant-rug tell, SHADOW (Dec 8): SOL sold in the flow window per $1k of pool. JACKPOTCAT 1.21
-                    # (rugged), STC 3.26; recoveries 0.05-0.80. Candidate: >= 1.0 -> cut instantly. Graded Dec 9.
-                    try:
-                        liq = t.get("last_liq") or t.get("liq_at_entry")
-                        cut = now - self.cfg["flow_window_s"]
-                        sold = sum(x[2] for x in flow if x[0] >= cut and not x[1])
-                        if liq:
-                            t["sf_pool_ratio"] = max(t.get("sf_pool_ratio") or 0.0, round(sold / (liq / 1000), 3))
-                    except Exception:
-                        pass
-                if rule == "rt_flow" and self.cfg.get("flow_conviction", True) and hasattr(self.desk, "hold_check"):
-                    # CONVICTION before a sell-flow exit (Dec 8 12:30 PM CT, Jack: "where is the conviction?"). Sell flow
-                    # used to close in seconds with no hold check: NOTHING 4 s -21%, then the dip recovered and we rebought
-                    # higher; 5 of 7 sell-flow exits with 30-min follow-up traded above our exit (GRINDOOR +64%, Lucy +17%).
-                    # Same reason-to-hold as the -12 stop: runner + pool intact + 4 of 5 evidence -> hold, -25% floor.
-                    try:
-                        hold, note = self.desk.hold_check(t, None, px)
-                    except Exception:
-                        log.exception("flow hold check failed")
-                        hold, note = False, ""
-                    if hold:
-                        t["flow_held"] = (t.get("flow_held") or 0) + 1
-                        if t["flow_held"] == 1:
-                            log.info("HOLD %s through sell flow (%s): %s", t.get("symbol"), reason, note)
-                        continue
-                if self.flags.get(rule) or lock_hit:
-                    with book.lock:
-                        if t["id"] in book.open:
-                            strategy.update_marks(t, px)
-                            self.desk.executor.close(t, px, f"{reason} [real-time price]")
-                            log.info("r5 %s closed %s at real-time price: %s", rule, t.get("symbol"), reason)
-                    break
-                if t["id"] not in self.trig[rule]:
-                    self.trig[rule][t["id"]] = {"reason": reason, "at_min": round(mins, 2), "px": px,
-                                                "rt_pct": self._pct_at(t, px), "symbol": t.get("symbol"), "stage": t.get("stage")}
-                    self._save_trig()
+            try:   # one bad trade row must never stop live exits for every other open trade (Snowflake, Dec 8)
+                self._tick_one(t, now, book, open_ids)
+            except Exception:
+                log.exception("r5 tick failed for %s", t.get("symbol"))
         for tid in [k for k in self.anchor if k not in open_ids]:
             self.anchor.pop(tid, None)
         done = False
@@ -571,6 +491,94 @@ class R5:
                                          "actual_pct": row["pnl_pct"], "actual_reason": (row.get("exit_reason") or "")[:80]})
         if done:
             self._save_trig()
+
+    def _tick_one(self, t, now, book, open_ids):
+        if (t.get("strategy") or "pump") != "pump" or not t.get("entry_ref"):
+            return
+        open_ids.add(t["id"])
+        px, flow = self.live_price(t, now)
+        rc = t.get("rt_cov")   # per-trade live-price coverage (Grok, Dec 8: grade locks/stops by coverage)
+        if not isinstance(rc, dict):   # a trade reloaded from the db carries rt_cov None: this crashed every tick (Snowflake, Dec 8)
+            rc = t["rt_cov"] = {}
+        if px is None:
+            self.cov[flow] += 1
+            rc[flow] = rc.get(flow, 0) + 1
+            return
+        self.cov["live"] += 1
+        rc["live"] = rc.get("live", 0) + 1
+        mins = clock.minutes_since(t["opened_at"])
+        if px > (t.get("high_water") or t["entry_ref"]):
+            # live highs move the REAL position (Dec 8 10:20 AM CT, un-gated 11:15 AM CT: it sat behind the rt_exits
+            # flag, which is off, so it never ran live): before, the trail / profit locks only saw the
+            # 25-30 s DexScreener marks, so a spike and dump between two marks never raised the stop
+            # (ONEGIF MFE +112% -> +38%, EOM +49% -> +15%, MIM +21% -> -0.3%).
+            with book.lock:
+                if t["id"] in book.open:
+                    strategy.update_marks(t, px)
+            try:   # Grok's exit tells, shadow (Dec 8): snapshot the flow at each new high
+                if isinstance(flow, list):
+                    from . import exittells
+                    sm = getattr(self.desk, "smart", None)
+                    st_ = sm.led.mints.get(t["mint"]) if sm is not None else None
+                    exittells.on_high(t, flow, self._pct_at(t, px) or 0.0, now,
+                                      watch=(st_ or {}).get("watch"), crowd=list(((st_ or {}).get("crowd") or {}).get("new") or ()))
+            except Exception:
+                log.exception("exit tells failed")
+        # shadow only (Dec 8): the same sell-flow rule at a smaller drawdown. Live sell-flow exits fire after ~-9% and
+        # close at -16..-22% net; record what selling at the first heavy sell flow (-3%) would have paid, graded on close.
+        early = self._flow_rule(t, flow, px, now, dd_pct=self.cfg["early_flow_dd_pct"])
+        if early and t["id"] not in self.trig["rt_flow_early"]:
+            self.trig["rt_flow_early"][t["id"]] = {"reason": early, "at_min": round(mins, 2), "px": px,
+                                                   "rt_pct": self._pct_at(t, px), "symbol": t.get("symbol"),
+                                                   "stage": t.get("stage")}
+            self._save_trig()
+        for rule, reason in (("rt_exits", self._price_rule(t, px, mins)), ("rt_flow", self._flow_rule(t, flow, px, now))):
+            if not reason:
+                continue
+            # a profit lock / trail hit while the trade is green closes at the live price whatever the flag: the
+            # lock was raised by live highs, so waiting 25-30 s for the next mark gives the gain back. Stop-loss
+            # closes stay behind rt_exits and its evidence.
+            # Dec 8 1 PM CT (Grok: 7 lock exits ran +16% avg MFE and paid +0.2%, 4 gapped through the +5% lock): a lock or
+            # trail hit closes at the live price even when the tick already gapped under the fill -- the next 25-30 s
+            # mark is never better than the live price at the moment the lock broke.
+            lock_hit = rule == "rt_exits" and (reason.startswith("profit lock") or reason.startswith("trailing stop"))
+            if rule == "rt_flow":
+                # Grok's instant-rug tell, SHADOW (Dec 8): SOL sold in the flow window per $1k of pool. JACKPOTCAT 1.21
+                # (rugged), STC 3.26; recoveries 0.05-0.80. Candidate: >= 1.0 -> cut instantly. Graded Dec 9.
+                try:
+                    liq = t.get("last_liq") or t.get("liq_at_entry")
+                    cut = now - self.cfg["flow_window_s"]
+                    sold = sum(x[2] for x in flow if x[0] >= cut and not x[1])
+                    if liq:
+                        t["sf_pool_ratio"] = max(t.get("sf_pool_ratio") or 0.0, round(sold / (liq / 1000), 3))
+                except Exception:
+                    pass
+            if rule == "rt_flow" and self.cfg.get("flow_conviction", True) and hasattr(self.desk, "hold_check"):
+                # CONVICTION before a sell-flow exit (Dec 8 12:30 PM CT, Jack: "where is the conviction?"). Sell flow
+                # used to close in seconds with no hold check: NOTHING 4 s -21%, then the dip recovered and we rebought
+                # higher; 5 of 7 sell-flow exits with 30-min follow-up traded above our exit (GRINDOOR +64%, Lucy +17%).
+                # Same reason-to-hold as the -12 stop: runner + pool intact + 4 of 5 evidence -> hold, -25% floor.
+                try:
+                    hold, note = self.desk.hold_check(t, None, px)
+                except Exception:
+                    log.exception("flow hold check failed")
+                    hold, note = False, ""
+                if hold:
+                    t["flow_held"] = (t.get("flow_held") or 0) + 1
+                    if t["flow_held"] == 1:
+                        log.info("HOLD %s through sell flow (%s): %s", t.get("symbol"), reason, note)
+                    continue
+            if self.flags.get(rule) or lock_hit:
+                with book.lock:
+                    if t["id"] in book.open:
+                        strategy.update_marks(t, px)
+                        self.desk.executor.close(t, px, f"{reason} [real-time price]")
+                        log.info("r5 %s closed %s at real-time price: %s", rule, t.get("symbol"), reason)
+                break
+            if t["id"] not in self.trig[rule]:
+                self.trig[rule][t["id"]] = {"reason": reason, "at_min": round(mins, 2), "px": px,
+                                            "rt_pct": self._pct_at(t, px), "symbol": t.get("symbol"), "stage": t.get("stage")}
+                self._save_trig()
 
     def _save_trig(self):
         try:

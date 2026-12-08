@@ -340,3 +340,20 @@ def test_rt_flow_respects_reason_to_hold(desk):
     desk.hold_check = lambda tr, tok_, px: (False, "hold broke")
     desk.r5.tick(now)
     assert t["id"] not in desk.book.open and "sell flow" in t["exit_reason"]
+
+
+def test_rt_survives_db_reloaded_trade_with_null_json(desk):
+    # Snowflake, Dec 8: a trade reloaded from the db had rt_cov None -> every r5 tick crashed, no live stop for ~100 s
+    t = open_trade(desk, 0.01)
+    t["rt_cov"] = None
+    t["exit_tells"] = None
+    sm = desk.smart = FakeSmart()
+    desk.r5.set_flag("rt_exits", True)
+    sm.set(MINT, 0.0099)
+    desk.r5.tick()
+    sm.set(MINT, 0.0105)    # new live high -> exit tells snapshot on a None field
+    desk.r5.tick()
+    sm.set(MINT, 0.0087)
+    desk.r5.tick()
+    assert t["id"] not in desk.book.open and "[real-time price]" in t["exit_reason"]
+    assert t["rt_cov"]["live"] >= 2
