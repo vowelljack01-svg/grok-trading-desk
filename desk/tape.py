@@ -37,6 +37,10 @@ DEFAULTS = {"enabled": True, "mode": "enforce", "fresh_s": 20, "max_below_pct": 
             # one 4 SOL sell = -12% stop in 40 s. A pop on a deep pool or a crowd still trades; this one waits for the
             # pullback / higher-low entry instead of buying the top.
             "fragile_top_n": 3, "fragile_pool_pct": 6.0,
+            # Grok 2:37 PM CT: liq_usd counts both pool sides, so the crew that can push a 12% stop alone is ~3.2% of
+            # liq_usd ((1/sqrt(1-s)-1)/2), not 6%. Shadow line recorded on every buy (would_fragile_tight); grade Dec 9
+            # in net $ (buys at 3.2-6% vs < 3.2%) before tightening the enforced line.
+            "fragile_shadow_pct": 3.2,
             "enforce_rules": ["no_live", "mismatch", "stale", "falling", "sellers", "buyers", "thin", "fragile"]}
 
 
@@ -101,6 +105,8 @@ def check(desk, tok, cfg=None, now=None):
         liq_ = float(tok.get("liq_usd") or 0)
         topn_usd = sum(v for _, v in top_[:int(c["fragile_top_n"])]) * float(r.get("sol_usd") or 0)
         info["top_pool_pct"] = round(topn_usd / liq_ * 100, 2) if liq_ > 0 else None
+        if info["top_pool_pct"] is not None:
+            info["would_fragile_tight"] = info["top_pool_pct"] >= float(c["fragile_shadow_pct"])
         # entry selection features (Dec 8, never-green study): one whale making the pop vs a crowd; crowd arriving or not
         fl = list(r["flow"])
         now_ = r["now"]

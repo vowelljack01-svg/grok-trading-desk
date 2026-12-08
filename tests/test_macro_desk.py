@@ -10,11 +10,12 @@ def test_perp_call_parsed_and_mapped():
     items = calls.parse(line + "\nnot json\n")
     assert len(items) == 1 and calls.is_perp(items[0])
     o = calls.perp_order(items[0])
-    assert o["side"] == "sell" and o["chain"] == "hl" and o["token"] == "BTC"
-    assert o["size_usd"] == 25.0 and o["lev"] == 5.0                     # paper caps
+    assert o["side"] == "sell" and o["chain"] == "cb" and o["token"] == "BTC"   # HL calls route to Coinbase US
+    assert o["size_usd"] == 50.0 and o["lev"] == 10.0                    # paper caps ($60 margin, 10x)
     assert o["exits"] == {"sl_pct": 3.0, "max_minutes": 240.0, "tp": [[6.0, 1.0]]}
-    c = calls.perp_order({"chain": "hl", "coin": "xyz:TSLA", "side": "close"})
-    assert c["reduce"] and c["side"] == "sell" and c["token"] == "xyz:TSLA"
+    c = calls.perp_order({"chain": "cb", "coin": "CDEGLD", "side": "close"})
+    assert c["reduce"] and c["side"] == "sell" and c["token"] == "CDEGLD" and c["chain"] == "cb"
+    assert calls.is_perp({"chain": "cb", "coin": "ETH", "side": "long"})
     assert not calls.is_perp({"chain": "hl", "coin": "BTC", "side": "moon"})
 
 

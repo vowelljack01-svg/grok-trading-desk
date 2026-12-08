@@ -169,6 +169,6 @@ def test_fragile_pop_waits_deep_pool_or_crowd_buys():
     ok, why, info = tape.check(d, tok(price=0.01, liq=10400.0), now=now)
     assert not ok and info["rule"] == "fragile" and info["top_pool_pct"] > 9
     ok, why, info = tape.check(d, tok(price=0.01, liq=70000.0), now=now)   # same buyers, deep pool: fine
-    assert ok and info["top_pool_pct"] < 2
+    assert ok and info["top_pool_pct"] < 2 and info["would_fragile_tight"] is False
     ok, why, info = tape.check(d, tok(price=0.01, liq=10400.0, stage="bonding_curve"), now=now)
     assert info["rule"] != "fragile"   # curve coins have their own 'thin' floor
