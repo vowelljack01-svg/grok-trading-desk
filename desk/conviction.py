@@ -155,7 +155,8 @@ class Conviction:
         target) a MEDIUM-conviction hold still sells all at that target -- replay of the 31 hold trades: 16% win rate / -6.9%
         per trade with the 2x plan vs 26% / -5.0% selling all at +10%. Only HIGH conviction keeps the runner plan."""
         out = {k: cls.HOLD_PLAN[k] for k in ("partial_tp_pct", "partial_frac", "trail_pct", "time_stop_minutes", "no_green_minutes")}
-        if (plan.get("partial_frac") or 0) >= 0.999 and level != "high":
+        # Dec 8 ride-winners: playbooks bank half at +10%; a non-high hold keeps that early bank (and the trail on the rest)
+        if (plan.get("partial_tp_pct") or 100) <= 25 and level != "high":
             out.update(partial_tp_pct=plan["partial_tp_pct"], partial_frac=plan["partial_frac"])
         return out
 
