@@ -57,6 +57,7 @@ class Desk:
         self.edge = EdgeSizer(self, self.cfg)
         self.lab = ShadowLab(self, self.cfg)
         from .r5 import R5
+        self._mark_toks = {}   # last DexScreener quote per open trade (hold checks between marks)
         self.r5 = R5(self, self.cfg)
         from .postexit import PostExit
         self.postexit = PostExit(self, self.cfg)   # 'sold too early' watch: 30 min after every exit
@@ -83,6 +84,27 @@ class Desk:
             rows += self.db.query("SELECT DISTINCT mint FROM signals WHERE ts >= ? AND agent='SCOUT'", (since,))
         rows += self.db.query("SELECT DISTINCT mint FROM trades WHERE closed_at >= ?", (since,))
         return {r["mint"] for r in rows}
+
+    def hold_check(self, t, tok, mid):
+        """REASON TO HOLD (desk/holdreason.py) with the live stream picture. Used by the -12 stop AND (Dec 8 12:30 PM CT)
+        by the real-time sell-flow exit, which used to bypass conviction entirely (NOTHING sold in 4 s, then rebought higher)."""
+        from . import holdreason
+        tok = tok or self._mark_toks.get(t["id"])
+        if not tok:
+            return False, "no quote"
+        flow, watch, liq_sol, crowd = None, None, None, None
+        try:
+            _, fl = self.r5.live_price(t)
+            flow = fl if isinstance(fl, list) else None
+            st_ = self.smart.led.mints.get(t["mint"]) if self.smart is not None else None
+            if st_:
+                watch = {w: list(v) for w, v in (st_.get("watch") or {}).items()}
+                liq_sol = st_.get("liq_sol")
+                crowd = list((st_.get("crowd") or {}).get("new") or ())
+        except Exception:
+            pass
+        return holdreason.decide(t, tok, mid, flow, self.cfg, sol_usd=getattr(self.smart, "sol_usd", None),
+                                 watch=watch, liq_sol=liq_sol, crowd=crowd)
 
     # ------------------------------------------------------------ manual buys from Telegram (paper; Jack, Dec 8)
     def queue_manual_buy(self, mint):
@@ -352,20 +374,7 @@ class Desk:
                 reason, px = strategy.check_exit(t, mid, minutes_open, self.cfg, low=low)
                 if reason and reason.startswith("stop loss") and (t.get("strategy") or "pump") == "pump":
                     # REASON TO HOLD (desk/holdreason.py): a dip with the evidence intact is held instead of sold
-                    from . import holdreason
-                    flow, watch, liq_sol, crowd = None, None, None, None
-                    try:
-                        _, fl = self.r5.live_price(t)
-                        flow = fl if isinstance(fl, list) else None
-                        st_ = self.smart.led.mints.get(t["mint"]) if self.smart is not None else None
-                        if st_:
-                            watch = {w: list(v) for w, v in (st_.get("watch") or {}).items()}
-                            liq_sol = st_.get("liq_sol")
-                            crowd = list((st_.get("crowd") or {}).get("new") or ())
-                    except Exception:
-                        pass
-                    hold, note = holdreason.decide(t, tok, mid, flow, self.cfg, sol_usd=getattr(self.smart, "sol_usd", None),
-                                                   watch=watch, liq_sol=liq_sol, crowd=crowd)
+                    hold, note = self.hold_check(t, tok, mid)
                     if hold:
                         reason = None
                         log.info("HOLD %s at %+.1f%%: %s", t.get("symbol"), (mid / (t.get("fill_price") or t["entry_ref"]) - 1) * 100, note)
@@ -374,6 +383,9 @@ class Desk:
                 if not reason:
                     reason, px = self._playbook_actions(t, tok, mid, minutes_open)
                 t.update(last_mark=mid, last_mark_at=clock.iso(), last_liq=liq)
+                self._mark_toks[t["id"]] = tok
+                if len(self._mark_toks) > 300:
+                    self._mark_toks = {k: v for k, v in self._mark_toks.items() if k in self.book.open}
                 if reason:
                     closed.append(self.executor.close(t, px, reason))
                 else:

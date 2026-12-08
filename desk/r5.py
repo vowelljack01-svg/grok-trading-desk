@@ -515,6 +515,21 @@ class R5:
                 # trail hit closes at the live price even when the tick already gapped under the fill -- the next 25-30 s
                 # mark is never better than the live price at the moment the lock broke.
                 lock_hit = rule == "rt_exits" and (reason.startswith("profit lock") or reason.startswith("trailing stop"))
+                if rule == "rt_flow" and self.cfg.get("flow_conviction", True) and hasattr(self.desk, "hold_check"):
+                    # CONVICTION before a sell-flow exit (Dec 8 12:30 PM CT, Jack: "where is the conviction?"). Sell flow
+                    # used to close in seconds with no hold check: NOTHING 4 s -21%, then the dip recovered and we rebought
+                    # higher; 5 of 7 sell-flow exits with 30-min follow-up traded above our exit (GRINDOOR +64%, Lucy +17%).
+                    # Same reason-to-hold as the -12 stop: runner + pool intact + 4 of 5 evidence -> hold, -25% floor.
+                    try:
+                        hold, note = self.desk.hold_check(t, None, px)
+                    except Exception:
+                        log.exception("flow hold check failed")
+                        hold, note = False, ""
+                    if hold:
+                        t["flow_held"] = (t.get("flow_held") or 0) + 1
+                        if t["flow_held"] == 1:
+                            log.info("HOLD %s through sell flow (%s): %s", t.get("symbol"), reason, note)
+                        continue
                 if self.flags.get(rule) or lock_hit:
                     with book.lock:
                         if t["id"] in book.open:
