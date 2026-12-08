@@ -13,7 +13,7 @@ tape before clicking buy. This does the same with the free pump.fun / PumpSwap s
                    `min_flow_sol` SOL traded), and at least `min_buyers` different wallets bought
 
 The buy then fills at the HIGHER of the DexScreener and live prices (never a price better than the market showed).
-mode "enforce" blocks; "shadow" records the verdict on the trade but never blocks. Every verdict is stored on the trade
+mode "enforce" blocks on the rules in `enforce_rules` (others are recorded only); "shadow" records the verdict on the trade but never blocks. Every verdict is stored on the trade
 (entry_tape) and every block is logged as TAPE_BLOCK, so the rule can be judged in dollars later."""
 import json, logging, threading, time
 
@@ -21,7 +21,9 @@ log = logging.getLogger("desk.tape")
 
 DEFAULTS = {"enabled": True, "mode": "enforce", "fresh_s": 20, "max_below_pct": 6.0, "max_above_pct": 15.0,
             "flow_s": 30, "min_flow_sol": 0.5, "max_sell_ratio": 1.5, "min_buyers": 2, "fill_at_worse": True,
-            "require_live": True}
+            "require_live": True,
+            # rules that block in enforce mode; the rest are recorded only (would_block) so they can be judged in $
+            "enforce_rules": ["no_live", "stale", "falling", "sellers", "buyers"]}
 
 
 def cfg_of(cfg):
@@ -54,11 +56,11 @@ def check(desk, tok, cfg=None, now=None):
     ref = float(tok.get("price_usd") or 0)
     r = read(desk, tok.get("mint"), now)
     info = {"mode": c["mode"], "ref_px": ref}
-    why = None
+    why = rule = None
     if "why" in r:
         info["live"] = False
         if c["require_live"]:
-            why = f"no live on-chain price ({r['why']})"
+            why, rule = f"no live on-chain price ({r['why']})", "no_live"
     else:
         info.update(live=True, live_px=r["px_usd"], age_s=r["age_s"])
         cut = r["now"] - c["flow_s"]
@@ -74,19 +76,27 @@ def check(desk, tok, cfg=None, now=None):
         dev = (r["px_usd"] / ref - 1) * 100 if ref > 0 else 0.0
         info.update(dev_pct=round(dev, 2), buy_sol=round(b, 3), sell_sol=round(s, 3), buyers=len(buyers))
         if r["age_s"] > c["fresh_s"]:
+            rule = "stale"
             why = f"stale: last on-chain trade {r['age_s']:.0f}s ago"
         elif dev < -c["max_below_pct"]:
+            rule = "falling"
             why = f"already falling: live price {dev:+.1f}% vs the price it would pay"
         elif dev > c["max_above_pct"]:
+            rule = "chasing"
             why = f"chasing: live price {dev:+.1f}% above the quoted price"
         elif b + s >= c["min_flow_sol"] and s > c["max_sell_ratio"] * b:
+            rule = "sellers"
             why = f"sellers in control: {s:.2f} SOL sold vs {b:.2f} bought in {c['flow_s']}s"
         elif len(buyers) < c["min_buyers"]:
+            rule = "buyers"
             why = f"only {len(buyers)} buyer(s) in {c['flow_s']}s"
     info["would_block"] = why
-    log.info("TAPE_%s %s %s: %s", "BLOCK" if why and c["mode"] == "enforce" else ("SHADOW_BLOCK" if why else "OK"),
+    info["rule"] = rule
+    block = bool(why) and c["mode"] == "enforce" and rule in (c.get("enforce_rules") or ())
+    info["blocked"] = block
+    log.info("TAPE_%s %s %s: %s", "BLOCK" if block else ("SHADOW_BLOCK" if why else "OK"),
              tok.get("symbol"), tok.get("mint"), json.dumps(info, default=str))
-    if why and c["mode"] == "enforce":
+    if block:
         return False, why, info
     return True, why or "tape ok", info
 
