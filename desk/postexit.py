@@ -45,7 +45,8 @@ class PostExit:
             self.active[t["id"]] = {"id": t["id"], "symbol": t.get("symbol"), "mint": t["mint"], "playbook": t.get("playbook"),
                                     "exit_reason": t.get("exit_reason"), "pnl_pct": t.get("pnl_pct"), "mfe_pct": t.get("mfe_pct"),
                                     "exit_px": float(t["exit_price"]), "t0": clock.parse(t["closed_at"]).timestamp(),
-                                    "hi": 1.0, "lo": 1.0, "at": {}}
+                                    "hi": 1.0, "lo": 1.0, "at": {}, "entry_vol5": t.get("entry_vol_5m"),
+                                    "liq": t.get("last_liq") or t.get("liq_at_entry")}
 
     def update(self, toks, allow_lookup=True):
         if not self.cfg["enabled"]:
@@ -65,6 +66,8 @@ class PostExit:
             for tid, w in list(self.active.items()):
                 t_min = (now - w["t0"]) / 60
                 tok = toks.get(w["mint"])
+                if tok and "exit_vol5" not in w:   # conditions at the moment we sold (Grok's hold test, PR #8)
+                    w["exit_vol5"], w["exit_liq"] = tok.get("vol_5m"), tok.get("liq_usd")
                 if tok and tok.get("price_usd") and w["exit_px"] > 0:
                     r = tok["price_usd"] / w["exit_px"]
                     if r < 20 and r > 0.01:   # ignore broken quotes
@@ -83,6 +86,11 @@ class PostExit:
                "min_after_pct": round((w["lo"] - 1) * 100, 1), "after_5m": w["at"].get("5"), "after_15m": w["at"].get("15"),
                "after_30m": w["at"].get("30")}
         row["sold_early"] = row["max_after_pct"] >= 20   # ran 20%+ more after we sold
+        # Grok's conviction-hold test (Tookie dips: liq >= $16k and 5m volume holding -> 54% new highs vs 34%): would a
+        # 'still strong' hold have been on at our exit? Graded in net $ against max/min after exit at day end.
+        liq, v0, v1 = w.get("exit_liq") or w.get("liq"), w.get("entry_vol5"), w.get("exit_vol5")
+        row.update(exit_liq=liq, exit_vol5=v1, entry_vol5=v0,
+                   hold_ok=bool(liq and liq >= 16000 and v0 and v1 is not None and v1 >= v0))
         self.done.append(row)
         log.info("POST_EXIT %s", json.dumps(row, separators=(",", ":"), default=str))
 
