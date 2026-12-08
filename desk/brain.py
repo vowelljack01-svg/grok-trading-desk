@@ -449,6 +449,10 @@ class Brain:
                 action, mult, rule, explore = "enter", 1.0, None, False
                 cmult = float((self.state.get("cell_mult") or {}).get(cell, 1.0))
                 why = f"second wave: {(signal or {}).get('text', '')}"
+            if (signal or {}).get("source") == "higher_low":   # higher-low entry tag: a full try on the brain's playbook
+                action, mult, rule, explore = "enter", 1.0, None, False
+                cell = f"{pb}|higher_low"
+                why = f"higher low: {(signal or {}).get('text', '')}"
             if mult > 0 and not explore:
                 mult = round(mult * cmult, 3)     # learner: playbook x entry-kind size multiplier
             return {"action": action, "size_mult": mult, "cell": cell, "cell_mult": cmult, "playbook": pb, "plan": plan, "ev": round(ev, 2),

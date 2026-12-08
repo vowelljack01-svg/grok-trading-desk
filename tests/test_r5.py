@@ -289,3 +289,25 @@ def test_rt_unanchored_spike_still_mismatch(desk):
     sm.set(MINT, 0.0180)
     px, why = desk.r5.live_price(t, now=clock.now().timestamp())
     assert px is None and why == "mismatch"
+
+
+def test_higher_low_entry_tag(desk):
+    import time as _t
+    r = desk.r5
+    now = _t.time()
+    base = {"mint": "HLxx", "symbol": "HL", "stage": "graduated", "liq_usd": 30000.0, "pair_age_min": 60.0}
+    seq = [(1.12, 15.0), (1.20, 5.0), (1.08, 1.0), (1.06, 1.0), (1.11, 1.0)]   # pop, higher high, pullback, low, bounce +4.7%
+    picks = []
+    for i, (px, c5) in enumerate(seq):
+        picks = r.hl_scan({"HLxx": {**base, "price_usd": px, "chg_5m": c5}}, set(), now + i * 20)
+    assert picks and picks[0][1]["source"] == "higher_low"
+
+
+def test_higher_low_broken_pre_pop_cancels(desk):
+    import time as _t
+    r = desk.r5
+    now = _t.time()
+    base = {"mint": "HLyy", "symbol": "HL", "stage": "graduated", "liq_usd": 30000.0, "pair_age_min": 60.0}
+    for i, px in enumerate((1.15, 0.99, 1.05)):           # pre-pop = 1.0; dips below it -> no entry
+        picks = r.hl_scan({"HLyy": {**base, "price_usd": px, "chg_5m": 15.0 if i == 0 else 1.0}}, set(), now + i * 20)
+    assert not picks and "HLyy" not in r.hl

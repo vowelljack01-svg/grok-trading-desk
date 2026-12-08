@@ -31,7 +31,12 @@ DEFAULTS = {"enabled": True, "rt_interval_s": 1.0, "rt_fresh_s": 15, "rt_max_dev
             "sw_min_age_min": 60, "sw_dd_lo": -40.0, "sw_dd_hi": -15.0, "sw_min_bsp": 0.2, "sw_min_vol5": 2000,
             "sw_min_hist": 10, "sw_max_per_scan": 1, "sw_lab_room": 60,
             # live paper test (Dec 8): the in-sample best slice goes live; everything else stays shadow-only
-            "sw_live": False, "sw_live_min_bsp": 0.62, "sw_live_max_vol5": 6250.0, "sw_live_per_scan": 1, "gt_max_age_min": 1440}
+            "sw_live": False, "sw_live_min_bsp": 0.62, "sw_live_max_vol5": 6250.0, "sw_live_per_scan": 1,
+            # higher-low entry tag (Dec 8, Grok's Tookie test: 1,057 trades -8.54% vs pop -12.16%, better 4 of 5 days):
+            # after a pop (5m >= +12%, liq >= $16k, age >= 10m), wait up to 30 min for an 8%+ pullback that holds above the
+            # pre-pop price, enter on the first print 4% off that low. Runs NEXT TO the pop entry (adds trades, cuts none).
+            "hl_live": True, "hl_pop_pct": 12.0, "hl_min_liq": 16000.0, "hl_min_age_min": 10.0, "hl_window_min": 30.0,
+            "hl_pullback_pct": 8.0, "hl_bounce_pct": 4.0, "hl_per_scan": 2, "gt_max_age_min": 1440}
 FLAGS = ("rt_exits", "rt_flow", "ml_gate", "chase_cap", "gt_young")
 # the replay / held-out evidence behind each upgrade (research in /workspace/r5-research; shown in /api/summary)
 REPLAY = {
@@ -184,6 +189,8 @@ class R5:
         self.model, self.model_n, self.model_thr = None, 0, None
         self.hist = {}     # mint -> deque[(ts, price)] for second_wave
         self.sw_picks = []  # live second_wave candidates from the last scan: [(tok, signal)]
+        self.hl = {}        # higher-low watch: mint -> {pre, hi, low, t0}
+        self.hl_picks = []
         self._eval_round = None
         self._stop = threading.Event()
         self.lock = threading.RLock()
@@ -244,12 +251,51 @@ class R5:
         return {"narrative": (d or {}).get("narrative"), "ml_pred": (d or {}).get("ml_pred")}
 
     # ---------------------------------------------------------------- second wave (shadow lab only)
+    def hl_scan(self, toks, held, now):
+        """Higher-low entry tag: pop -> pullback that holds above the pre-pop price -> first bounce."""
+        c = self.cfg
+        if not c.get("hl_live"):
+            return []
+        picks = []
+        for m in [k for k, w in self.hl.items() if now - w["t0"] > c["hl_window_min"] * 60]:
+            self.hl.pop(m, None)
+        for m, tok in toks.items():
+            px = tok.get("price_usd")
+            if not px or tok.get("stage") != "graduated":
+                continue
+            w = self.hl.get(m)
+            if w is None:
+                if ((tok.get("chg_5m") or 0) >= c["hl_pop_pct"] and (tok.get("liq_usd") or 0) >= c["hl_min_liq"]
+                        and (tok.get("pair_age_min") or 0) >= c["hl_min_age_min"]):
+                    self.hl[m] = {"pre": px / (1 + tok["chg_5m"] / 100), "hi": px, "low": None, "t0": now}
+                continue
+            if px <= w["pre"]:                                   # pullback broke the pre-pop price: no higher low
+                self.hl.pop(m, None)
+                continue
+            if w["low"] is None:
+                w["hi"] = max(w["hi"], px)
+                if px <= w["hi"] * (1 - c["hl_pullback_pct"] / 100):
+                    w["low"] = px
+                continue
+            if px < w["low"]:
+                w["low"] = px
+                continue
+            if px >= w["low"] * (1 + c["hl_bounce_pct"] / 100):
+                self.hl.pop(m, None)
+                if m not in held and len(picks) < c["hl_per_scan"]:
+                    picks.append((tok, {"strength": 50.0, "source": "higher_low",
+                                        "text": f"higher low: pop high {w['hi']:.4g}, pulled back to {w['low']:.4g} "
+                                                f"({(w['low'] / w['hi'] - 1) * 100:+.0f}%) above the pre-pop {w['pre']:.4g}, "
+                                                f"bounced to {px:.4g}"}))
+        return picks
+
     def on_scan(self, toks):
         now = time.time()
         lab = getattr(self.desk, "lab", None)
         held = {t["mint"] for t in self.desk.book.open.values()}
         sent = 0
         self.sw_picks = []
+        self.hl_picks = self.hl_scan(toks, held, now)
         for m, tok in toks.items():
             px = tok.get("price_usd")
             if not px:

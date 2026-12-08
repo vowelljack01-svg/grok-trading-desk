@@ -127,7 +127,7 @@ class Analyst(_Agent):
         drift = abs(tok["price_usd"] - c.token["price_usd"]) / c.token["price_usd"] * 100
         s = self.cfg["strategy"]
         stage_cfg = self.cfg["filters"][tok["stage"]]
-        checks = {"signal_still_present": sig is not None or (c.signal or {}).get("source") in ("waitlist", "conviction", "second_wave"),
+        checks = {"signal_still_present": sig is not None or (c.signal or {}).get("source") in ("waitlist", "conviction", "second_wave", "higher_low"),
                   "price_drift_ok": drift <= s["max_entry_drift_pct"],
                   "stage_tradeable": tok["stage"] in s["trade_stages"],
                   "still_trading": tok["buys_5m"] + tok["sells_5m"] >= stage_cfg["min_txns_5m"]}
@@ -550,7 +550,8 @@ class Executor(_Agent):
                 with (getattr(sm_, "lock", None) or __import__("threading").RLock()):
                     st_ = sm_.led.mints.get(c.mint)
                     if st_ is not None:
-                        st_["watch"] = {w: [0, 0.0] for w in tape_info["top_buyers"]}
+                        sols = tape_info.get("top_buyers_sol") or [0.0] * len(tape_info["top_buyers"])
+                        st_["watch"] = {w: [0, 0.0, float(b)] for w, b in zip(tape_info["top_buyers"], sols)}
             except Exception:
                 pass
         if dec and dec["plan"].get("profit_locks") and not trade.get("profit_locks"):
