@@ -550,6 +550,18 @@ class RevivalStrategy:
     def load_universe(self):
         found, src, errs = discover(self.rcfg)
         cb = getattr(self.desk, "comeback", None)
+        if cb is not None:   # re-read watched coins that fell off the main scan (else their low/now freeze; Grok Dec 8)
+            stale = cb.stale()
+            if stale:
+                try:
+                    sp = token_pairs(stale)
+                    for m in stale:
+                        data.allow_any_origin(m)
+                        t = data.build_token(m, sp.get(m, [])) if sp.get(m) else None
+                        if t and t.get("mcap"):
+                            cb.update(m, t["mcap"], liq=t.get("liq_usd"), vol24=t.get("vol_24h"))
+                except Exception as e:
+                    log.warning("comeback refresh: %s", str(e)[:80])
         back = cb.pulled_back() if cb is not None else []
         for m in back:   # watched proven coins that pulled back: always looked up, ahead of the discovery lists
             found.setdefault(m, {"sources": set(), "links": set(), "boost": 0.0})["sources"].add("comeback")
@@ -566,7 +578,7 @@ class RevivalStrategy:
                 continue
             t = enrich(t, ps, found.get(m))
             if cb is not None and m in cb.coins:
-                cb.update(m, t.get("mcap"))
+                cb.update(m, t.get("mcap"), liq=t.get("liq_usd"), vol24=t.get("vol_24h"))
                 if "comeback" in t["sources"]:
                     t["comeback"], t["comeback_cfg"] = cb.stats(m), cb.cfg
             toks.append(t)
