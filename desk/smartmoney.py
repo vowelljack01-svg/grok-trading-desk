@@ -18,7 +18,7 @@ and the PumpSwap AMM program). Every pump.fun / PumpSwap trade emits an Anchor e
    every signal row (`sm_signals`) records the pool liquidity at that moment (to check later which signals hold up at
    $100+ position sizes). Smart-wallet selling after our entry is an exit hint.
 3. FLOW: trade-by-trade buy vs sell SOL for the last `flow_window_s` seconds per coin (free from the same stream)."""
-import base64, collections, hashlib, json, logging, math, struct, threading, time
+import base64, collections, hashlib, json, logging, math, random, struct, threading, time
 
 log = logging.getLogger("desk.smartmoney")
 
@@ -27,7 +27,7 @@ AMM = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"
 _D = {hashlib.sha256(f"event:{n}".encode()).digest()[:8]: n for n in ("TradeEvent", "CreateEvent", "BuyEvent", "SellEvent")}
 _A = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
-DEFAULTS = {"enabled": True, "rpc_ws": "wss://api.mainnet-beta.solana.com", "min_buy_sol": 0.05, "horizon_min": 30,
+DEFAULTS = {"enabled": True, "rpc_ws": "wss://api.mainnet-beta.solana.com", "rpc_ws_fallbacks": ["wss://solana-rpc.publicnode.com"], "min_buy_sol": 0.05, "horizon_min": 30,
             "hit_ret": 0.30, "min_n": 3.0, "min_hit": 0.45, "min_avg": 0.15, "max_tracked": 60, "half_life_days": 3.0,
             "flow_window_s": 180, "in_window_min": 30, "out_window_min": 15, "exit_min_sellers": 2, "scout_max": 10,
             "bundle_s": 2, "bot_trades_per_coin": 15, "fast_flip_s": 10, "big_sol": 0.5, "scout_min_liq_usd": 15000,
@@ -262,6 +262,7 @@ class SmartMoney:
         self.signals = collections.deque(maxlen=5000)     # (ts, wallet, mint, buy, sol, score, liq_usd)
         self.pending = []
         self.connected, self.error, self.last_msg, self.msgs = False, None, None, 0
+        self.reconnects, self.endpoint = 0, self.cfg["rpc_ws"]
         self.started = False
         self._stop = threading.Event()
         self.today = {"day": None, "buys": 0, "sells": 0, "coins": set()}
@@ -385,16 +386,21 @@ class SmartMoney:
         except ImportError:
             self.error = "websockets not installed"
             return
-        backoff = 5
+        backoff, fails = 5, 0
+        urls = [self.cfg["rpc_ws"]] + list(self.cfg.get("rpc_ws_fallbacks") or [])
         while not self._stop.is_set():
+            # rotate to a fallback public endpoint after 3 consecutive failed connects; retry the primary after that
+            url = urls[(fails // 3) % len(urls)]
+            self.endpoint = url
             try:
-                with connect(self.cfg["rpc_ws"], open_timeout=20, close_timeout=5, max_size=2 ** 22, ping_interval=30) as ws:
+                with connect(url, open_timeout=20, close_timeout=5, max_size=2 ** 22, ping_interval=30) as ws:
                     for i, prog in enumerate((PUMP, AMM)):
                         ws.send(json.dumps({"jsonrpc": "2.0", "id": i + 1, "method": "logsSubscribe",
                                             "params": [{"mentions": [prog]}, {"commitment": "confirmed"}]}))
-                    self.connected, self.error, backoff = True, None, 5
+                    self.connected, self.error, backoff, fails = True, None, 5, 0
+                    self.reconnects += 1
                     while not self._stop.is_set():
-                        raw = ws.recv(timeout=90)
+                        raw = ws.recv(timeout=45)   # watchdog: a silent socket (busy stream normally sends many/s) is reconnected
                         self.last_msg = time.time()
                         self.msgs += 1
                         # CPU saver: most notifications are failed txs or carry no event -> skip before JSON parsing
@@ -406,9 +412,11 @@ class SmartMoney:
                             self.handle(parse_logs(v.get("logs")))
             except Exception as e:
                 self.connected, self.error = False, str(e)[:120]
-                log.warning("smart-money stream down (%s); retry in %ss", self.error, backoff)
-                self._stop.wait(backoff)
-                backoff = min(backoff * 2, 300)
+                fails += 1
+                wait = backoff * (0.8 + 0.4 * random.random())
+                log.warning("smart-money stream down (%s); retry in %.0fs (%s)", self.error, wait, url.split("//")[1])
+                self._stop.wait(wait)
+                backoff = min(backoff * 2, 60) if fails > 1 else 5
 
     def handle(self, events, now=None):
         now = now or time.time()
@@ -556,7 +564,7 @@ class SmartMoney:
         with self.lock:
             sig = [s for s in self.signals if now - s[0] <= 86400]
             return {"enabled": self.cfg["enabled"], "stream_connected": self.connected, "stream_error": self.error,
-                    "last_msg_age_s": round(now - self.last_msg) if self.last_msg else None, "stream_msgs": self.msgs,
+                    "last_msg_age_s": round(now - self.last_msg) if self.last_msg else None, "stream_msgs": self.msgs, "stream_reconnects": self.reconnects, "stream_endpoint": self.endpoint.split("//")[1],
                     "trade_events": self.led.events, "tracked_wallets": len(self.led.tracked), "wallets_scored": len(self.led.wallets),
                     "open_positions_watched": len(self.led.pos), "coins_watched": len(self.led.mints),
                     "signals_today": {"buys": self.today["buys"], "sells": self.today["sells"], "coins": len(self.today["coins"])},
