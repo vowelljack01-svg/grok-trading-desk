@@ -417,6 +417,13 @@ class R5:
                 continue
             self.cov["live"] += 1
             mins = clock.minutes_since(t["opened_at"])
+            if self.flags.get("rt_exits") and px > (t.get("high_water") or t["entry_ref"]):
+                # live highs move the REAL position (Dec 8 10:20 AM CT): before, the trail / profit locks only saw the
+                # 25-30 s DexScreener marks, so a spike and dump between two marks never raised the stop
+                # (ONEGIF MFE +112% -> +38%, EOM +49% -> +15%, MIM +21% -> -0.3%).
+                with book.lock:
+                    if t["id"] in book.open:
+                        strategy.update_marks(t, px)
             # shadow only (Dec 8): the same sell-flow rule at a smaller drawdown. Live sell-flow exits fire after ~-9% and
             # close at -16..-22% net; record what selling at the first heavy sell flow (-3%) would have paid, graded on close.
             early = self._flow_rule(t, flow, px, now, dd_pct=self.cfg["early_flow_dd_pct"])

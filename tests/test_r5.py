@@ -229,3 +229,17 @@ def test_second_wave_live_pick_and_brain_plan(desk):
     assert r5.sw_picks == []
     d = desk.brain.decide(t, {"source": "second_wave", "text": "test", "strength": 50.0})
     assert d["playbook"] == "second_wave" and d["action"] == "enter" and d["plan"]["partial_frac"] == 1.0
+
+
+def test_rt_live_highs_raise_the_real_stop(desk):
+    t = open_trade(desk, 0.01)
+    sm = desk.smart = FakeSmart()
+    desk.r5.set_flag("rt_exits", True)
+    t["profit_locks"] = [[10.0, 5.0], [20.0, 12.0]]
+    for px in (0.0100,) * 8 + (0.0105, 0.0110, 0.0118, 0.0124):   # steady (anchor ~1.0), then a live spike to +24% between two DexScreener marks
+        sm.set(MINT, px)
+        desk.r5.tick()
+    assert t["id"] in desk.book.open and t["high_water"] >= 0.0123 and t["stop"] >= 0.0111   # +12% lock on the real position
+    sm.set(MINT, 0.0110)                                    # dump: closes on the live price at the lock, not at the next mark
+    desk.r5.tick()
+    assert t["id"] not in desk.book.open and "profit lock" in t["exit_reason"] and t["pnl_pct"] > 0
