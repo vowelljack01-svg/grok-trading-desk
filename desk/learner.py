@@ -78,8 +78,14 @@ class Learner:
     def closed_pump(self):
         return [t for t in self.desk.tuner._closed() if is_pump(t) and t.get("pnl_pct") is not None]
 
-    def maybe_run(self, force=False):
+    def day_end_only(self):
+        """learner.schedule "day_end" (Dec 8): no brain changes during the trading day; one pass at the day's end."""
+        return self.cfg.get("schedule") == "day_end"
+
+    def maybe_run(self, force=False, day_end=False):
         if not self.cfg["enabled"]:
+            return None
+        if self.day_end_only() and not day_end:
             return None
         with self.lock:
             trades = self.closed_pump()
@@ -115,6 +121,8 @@ class Learner:
 
     def maybe_starvation_check(self):
         """Wall-clock check every 20 min (not tied to trade count, which picky mode itself slows down)."""
+        if self.day_end_only():
+            return None
         with self.lock:
             st = self.lstate()
             last = st.get("last_starve_check") or 0

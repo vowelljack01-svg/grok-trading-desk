@@ -5,7 +5,9 @@ from conftest import MINT, GOOD_HOLDERS, tok
 def test_learning_config_values(learning_cfg):
     c = learning_cfg
     assert c["profile"] == "learning"
-    assert c["strategy"]["trade_stages"] == ["graduated"]   # Dec 8: curve coins off (-20.8% net over 225 trades)
+    assert c["strategy"]["trade_stages"] == ["graduated", "bonding_curve"]   # Dec 8: trade everything to learn
+    assert c["brain"]["trade_all"] is True and c["brain"]["picky"] is False
+    assert c["rounds"]["mode"] == "daily" and c["learner"]["schedule"] == "day_end"
     assert c["risk"]["per_trade_pct_of_equity"] == 5 and c["risk"]["max_total_exposure_pct"] == 100
     assert c["conviction"]["sizing"] is False and c["convrun"]["live"] is False
     assert c["risk"]["risk_per_trade_check_enabled"] is False
@@ -47,17 +49,15 @@ def test_ten_concurrent_positions_at_ten_percent(ldesk):
     assert ldesk.book.exposure() <= 101
 
 
-def test_curve_coins_not_traded_in_live_config(ldesk):
+def test_trade_all_ignores_switched_off_playbooks(ldesk):
     add_coins(ldesk, 2, stage="bonding_curve")
-    ldesk.brain.state["disabled_playbooks"] = ["fresh_launch"]
-    from desk import clock
-    for _ in range(2):
-        assert ldesk.scan_cycle()["opened"] == []
-        clock.set_now(clock.now() + __import__("datetime").timedelta(minutes=5))
+    ldesk.brain.state["disabled_playbooks"] = ["fresh_launch", "curve_momentum", "graduated_trend"]
+    ldesk.brain.state.setdefault("mode", {})["picky"] = True     # saved learner state can't stop trading
+    assert len(ldesk.scan_cycle()["opened"]) == 2
 
 
 def test_curve_coins_traded_and_tagged(ldesk):
-    ldesk.cfg["strategy"]["trade_stages"] = ["graduated", "bonding_curve"]   # the curve path still works when switched on
+    ldesk.brain.cfg["trade_all"] = False   # the switched-off-playbook mechanic itself
     add_coins(ldesk, 2, stage="bonding_curve")
     r = ldesk.scan_cycle()
     assert r["opened"] == []   # wins pass: curve_momentum direct entries are off (they wait for a confirmed pullback)

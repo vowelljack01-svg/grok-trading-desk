@@ -158,7 +158,7 @@ def test_pump_max_new_entries_per_cycle(learning_cfg, tmp_path, monkeypatch):
     from conftest import FakeMD, Recorder
     from desk.agents import Candidate
     from desk import clock
-    assert learning_cfg["scout"]["max_new_entries_per_cycle"] == 2
+    assert learning_cfg["scout"]["max_new_entries_per_cycle"] == 4
     md = FakeMD()
     md.toks = {}
     for i in range(5):
@@ -174,4 +174,4 @@ def test_pump_max_new_entries_per_cycle(learning_cfg, tmp_path, monkeypatch):
         return cands, rows
     monkeypatch.setattr(d.scout, "scan", scan)
     res = d.scan_cycle()
-    assert len(res["opened"]) <= 2
+    assert len(res["opened"]) <= 4

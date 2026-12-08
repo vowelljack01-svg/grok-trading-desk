@@ -13,6 +13,7 @@ def ldesk():
     fd, path = tempfile.mkstemp(suffix=".db")
     os.close(fd)
     d = Desk(db=DB(url="", sqlite_path=path))
+    d.rounds.mode = "trades"   # these tests cover the 100-trade round mechanics (daily mode: test_daily_rounds)
     d.msgs = []
     d.tuner_notify = d.msgs.append
     yield d
@@ -65,6 +66,7 @@ def test_tuner_cuts_negative_stage_bounded(ldesk):
 
 
 def test_disable_then_explore(ldesk):
+    ldesk.tuner.cfg["explore_pct"] = 0.15   # the exploration mechanic itself (live config explores 100%)
     ldesk.tuner.state["mult"]["stage:bonding_curve"] = 0.25
     rows = [_closed(ldesk, i, pct=-30) for i in range(20)] + [_closed(ldesk, 100 + i, stage="graduated", pct=4) for i in range(10)]
     ldesk.tuner.run_round(1, rows)
