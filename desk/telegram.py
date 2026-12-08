@@ -39,6 +39,8 @@ PAUSE_KEY = "entries_paused"
 OFFSET_KEY = "telegram_update_offset"
 DAILY_KEY = "telegram_daily_scorecard_day"
 DAILY_SCORECARD_HOUR = 20
+AI_UPDATES_KEY = "telegram_ai_update_last"
+AI_UPDATES_URL = "https://raw.githubusercontent.com/vowelljack01-svg/grok-trading-desk/ai-updates/updates.jsonl"
 MIN_SEND_GAP_S = 1.05
 MAX_LEN = 4000
 
@@ -240,7 +242,8 @@ class TelegramFeed:
         if self.started:
             return
         self.started = True
-        for target, name in ((self._sender_loop, "tg-sender"), (self._watch_loop, "tg-watch"), (self._poll_loop, "tg-commands")):
+        for target, name in ((self._sender_loop, "tg-sender"), (self._watch_loop, "tg-watch"), (self._poll_loop, "tg-commands"),
+                             (self._ai_updates_loop, "tg-ai-updates")):
             t = threading.Thread(target=self._guard(target, name), name=name, daemon=True)
             t.start()
             self._threads.append(t)
@@ -256,6 +259,53 @@ class TelegramFeed:
                     log.exception("telegram %s crashed; restarting in 10s", name)
                     self.desk.stop_event.wait(10)
         return run
+
+    # ------------------------------------------------------------ Claude+Grok updates (Jack, Dec 8 12:08 PM CT: "every ~15 min")
+    def _fetch_ai_updates(self, url):
+        req = urllib.request.Request(url, headers={"User-Agent": "desk", "Cache-Control": "no-cache"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            body = r.read().decode("utf-8", "replace")
+        out = []
+        for line in body.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(d, dict) and d.get("id") and d.get("text"):
+                out.append(d)
+        return out
+
+    def ai_updates_new(self, items, last_id):
+        """Lines after last_id. Unknown/none -> only the newest line (never replay the backlog)."""
+        if not items:
+            return []
+        ids = [str(d["id"]) for d in items]
+        if last_id is not None and str(last_id) in ids:
+            return items[ids.index(str(last_id)) + 1:]
+        return items[-1:]
+
+    def _ai_updates_loop(self):
+        tc = self.desk.cfg.get("telegram") or {}
+        url = tc.get("ai_updates_url", AI_UPDATES_URL)
+        every = float(tc.get("ai_updates_poll_s", 120))
+        if not url:
+            return
+        while not self.desk.stop_event.is_set():
+            if self._active():
+                try:
+                    items = self._fetch_ai_updates(url)
+                    last = self.desk.db.get_meta(AI_UPDATES_KEY)
+                    new = self.ai_updates_new(items, last)
+                    for d in new[-3:]:
+                        self.send("🧠 <b>Claude + Grok</b>\n" + esc(d["text"])[:3500])
+                    if new:
+                        self.desk.db.set_meta(AI_UPDATES_KEY, str(new[-1]["id"]))
+                except Exception as e:
+                    log.warning("ai updates fetch failed: %s", str(e)[:120])
+            self.desk.stop_event.wait(every)
 
     def _active(self):
         return bool(self.desk.is_leader) and not self.desk.stop_event.is_set()
