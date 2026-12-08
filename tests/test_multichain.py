@@ -75,6 +75,9 @@ def test_honeypot_and_tax_skip_and_copy_setup():
             return {"ok": True}
     w = W()
     m.copy_setup(api=w)
+    assert w.calls == []                     # HL copy off by default (US geo-block, Jack Dec 8)
+    m.cfg["copy_on"] = True
+    m.copy_setup(api=w)
     m.copy_setup(api=w)
     assert len(w.calls) == 3 and w.calls[0][1:] == (10.0, 5.0)
 

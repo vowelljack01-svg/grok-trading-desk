@@ -82,6 +82,18 @@ def start_trader(desk, tg=None):
         log.warning("trader: not started: %s", e)
         return None
     api.install(eng)
+    if eng.perps is not None and not eng.hl_trading:   # HL is data-only now: flatten paper perps, stop copying wallets
+        try:
+            with eng.lock:
+                for coin in list(eng.perps.book):
+                    r = eng.perps.close(coin, 1.0, "HL off: not tradable live from the US")
+                    log.info("TRADER hl flatten %s: %s", coin, (r or {}).get("ok"))
+                if eng.copier is not None:
+                    for addr in list(eng.copier.wallets):
+                        eng.copier.unwatch(addr)
+                        log.info("TRADER hl copy unwatch %s", addr)
+        except Exception as e:
+            log.warning("trader: hl flatten failed: %s", e)
     every = float(os.environ.get("TRADER_TICK_S", "5"))
 
     def loop():

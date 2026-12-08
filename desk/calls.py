@@ -180,7 +180,7 @@ class Calls:
         self.desk.db.set_meta(META_KEY, json.dumps(sorted(seen)[-500:]))
         now = self.clock()
         for d in fresh:
-            if is_perp(d):   # macro desk: straight to the paper perps engine (no Solana pipeline, no arming)
+            if is_perp(d):   # macro desk: paper perps engine; HL is data-only now (US), so the engine refuses opens
                 try:
                     from trader import api
                     res = api.submit(perp_order(d))
