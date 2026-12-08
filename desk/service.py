@@ -58,6 +58,8 @@ class Desk:
         self.lab = ShadowLab(self, self.cfg)
         from .r5 import R5
         self.r5 = R5(self, self.cfg)
+        from .postexit import PostExit
+        self.postexit = PostExit(self, self.cfg)   # 'sold too early' watch: 30 min after every exit
         from .roundguard import RoundGuard
         self.guard = RoundGuard(self, self.cfg)   # round-level capital protection (drawdown brake, cooldown, profit floor)
         from .convrun import ConvRun
@@ -135,6 +137,10 @@ class Desk:
             self.lab.update(toks, allow_lookup=self.cycle_no % 4 == 2)
         except Exception:
             log.exception("shadow lab update failed")
+        try:
+            self.postexit.update(toks, allow_lookup=self.cycle_no % 4 == 1)
+        except Exception:
+            log.exception("post-exit watch failed")
         wtoks = dict(toks)
         need = [m for m in list(self.brain.waitlist) if m not in wtoks]
         if need:
