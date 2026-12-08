@@ -79,6 +79,13 @@ class Calls:
         except Exception:
             return False
 
+    def disarm(self, mint, reason):
+        """Hard gate fired on a call (rug/honeypot/copycat): stop retrying. True if it was armed."""
+        a = self.armed.pop(mint, None)
+        if a:
+            log.info("DESK_CALL_EXPIRED %s", json.dumps({"id": a["id"], "mint": mint, "reason": reason[:120]}))
+        return bool(a)
+
     def rearm(self):
         now = self.clock()
         for mint, a in list(self.armed.items()):

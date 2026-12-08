@@ -269,6 +269,9 @@ class Desk:
                 is_manual = (c.signal or {}).get("source") == "manual"
                 if sk.verdict == "REJECTED" or a.verdict != "SUPPORTED":
                     if is_manual:
+                        calls = getattr(self, "calls", None)
+                        if sk.hard and calls is not None and calls.disarm(c.mint, "hard:" + str(sk.hard[0])):
+                            pass   # a hard gate (rug/honeypot/copycat...) ends a desk call: no 60-min retry spam
                         self._manual_report(c, "not bought: " + "; ".join((sk.hard or [])[:2] + (a.reasons if a.verdict != "SUPPORTED" else [])[:2]))
                     continue
                 with self.book.lock:
