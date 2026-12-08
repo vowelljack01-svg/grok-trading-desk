@@ -26,7 +26,7 @@ from . import clock, strategy
 log = logging.getLogger("desk.r5")
 
 DEFAULTS = {"enabled": True, "rt_interval_s": 1.0, "rt_fresh_s": 15, "rt_max_dev": 0.5, "flow_window_s": 20,
-            "flow_ratio": 3.0, "rt_anchor_n": 15, "flow_min_sol": 0.5, "flow_dd_pct": 6.0, "early_flow_dd_pct": 3.0, "rt_min_n": 8, "rt_min_gain_pct": 2.0,
+            "flow_ratio": 3.0, "rt_anchor_n": 15, "rt_anchor_fresh_s": 2.0, "flow_min_sol": 0.5, "flow_dd_pct": 6.0, "early_flow_dd_pct": 3.0, "rt_min_n": 8, "rt_min_gain_pct": 2.0,
             "ml_alpha": 300.0, "ml_min_trades": 100, "ml_skip_q": 0.25, "chase_cap_pct": 40.0,
             "sw_min_age_min": 60, "sw_dd_lo": -40.0, "sw_dd_hi": -15.0, "sw_min_bsp": 0.2, "sw_min_vol5": 2000,
             "sw_min_hist": 10, "sw_max_per_scan": 1, "sw_lab_room": 60,
@@ -394,7 +394,12 @@ class R5:
         raw = px
         if len(anc) >= 3:   # anchor from earlier samples only (a stale mark during a live drop must not move it)
             px = raw * sorted(anc)[len(anc) // 2]
-        if ref and raw and len(anc) < self.cfg["rt_anchor_n"]:
+        try:   # learn only right after a mark refresh (Grok, #8): a stale entry mark would freeze a biased offset
+            mark_age = now - clock.parse(t["last_mark_at"]).timestamp() if t.get("last_mark_at") else None
+        except Exception:
+            mark_age = None
+        fresh = mark_age is not None and mark_age <= self.cfg["rt_anchor_fresh_s"]
+        if ref and raw and fresh and len(anc) < self.cfg["rt_anchor_n"]:
             # learn the offset only from the first samples near entry, then freeze it (Grok, Dec 8: during a run the
             # DexScreener mark is up to ~30 s stale, so mark/live ratios learned mid-run pulled the anchored live price
             # 3-6% under the truth and under-raised the trail; the SOL/USD offset does not change mid-trade)
