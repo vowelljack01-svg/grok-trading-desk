@@ -553,6 +553,8 @@ def main():
         feed = PumpPortalFeed(cfg["universe"].get("pumpportal_recent_migrations", 60)).start()
     desk = Desk(cfg, feed=feed)
     log.info("PAPER desk up: db=%s balance=$%.2f open=%d", desk.db.kind, desk.book.equity(), len(desk.book.open))
+    from . import tradelog   # one-time dump of closed trades to the logs (study data without dashboard access)
+    tradelog.dump_history_once(desk.db)
     from .progress import install_summary_hook, install_version_tag  # progress scorecard + per-trade config version
     install_version_tag(desk)
     install_summary_hook(desk)

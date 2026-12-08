@@ -1,6 +1,6 @@
 """Paper book: cash, open positions, daily P&L, daily-loss lock. State lives in the DB, so a restart recovers it."""
 import os, threading
-from . import clock
+from . import clock, tradelog
 
 
 class Book:
@@ -154,6 +154,7 @@ class Book:
             self.open.pop(t["id"], None)
             self.db.upsert_trade(t)
             self.save_cash()
+            tradelog.closed(t)
             return t
 
     def record_equity(self, source="mark"):

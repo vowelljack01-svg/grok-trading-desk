@@ -42,7 +42,7 @@
     "max_entry_drift_pct": 25,
     "stale_close_minutes": 30,
     "collapse_liq_pct_of_entry": 25,
-    "collapse_haircut_pct": 90
+    "collapse_haircut_pct": 99
   },
   "scout": {
     "min_chg_1h_pct": 3,

@@ -47,6 +47,16 @@ def mean(xs):
     return sum(xs) / len(xs) if xs else 0.0
 
 
+def wpct(trades):
+    """Dollar-weighted net return of a set of closed trades: total P&L $ / total $ put in, in %.
+    A plain mean of per-trade % counts a $2 trade the same as a $100 one, so it can read +48%/trade while the wallet
+    loses half (round 6, Dec 8). Every learner keep/revert decision is judged on this number instead."""
+    size = sum(float(t.get("size_usd") or 0) for t in trades)
+    if size <= 0:
+        return mean([t.get("pnl_pct") or 0 for t in trades])
+    return sum(float(t.get("pnl_usd") or 0) for t in trades) / size * 100
+
+
 class Learner:
     def __init__(self, desk, cfg):
         self.desk, self.db = desk, desk.db
@@ -143,16 +153,16 @@ class Learner:
             if n - p["n_at"] < w:
                 keep.append(p)
                 continue
-            after = [t["pnl_pct"] for t in trades[p["n_at"]:p["n_at"] + w]]
-            m = mean(after)
+            after = trades[p["n_at"]:p["n_at"] + w]
+            m = wpct(after)
             if m <= p["baseline_mean"] - self.cfg["revert_gap_pct"]:
                 self._restore(p)
                 out.append(self._decide(p["kind"], "revert",
-                                        f"reverted {p['kind']} {p['key']}: next {len(after)} trades {m:+.1f}%/trade vs "
+                                        f"reverted {p['kind']} {p['key']}: next {len(after)} trades {m:+.1f}% net on $ in vs "
                                         f"{p['baseline_mean']:+.1f}% before", {"key": p["key"]}))
             else:
                 out.append(self._decide(p["kind"], "confirm",
-                                        f"kept {p['kind']} {p['key']}: next {len(after)} trades {m:+.1f}%/trade vs "
+                                        f"kept {p['kind']} {p['key']}: next {len(after)} trades {m:+.1f}% net on $ in vs "
                                         f"{p['baseline_mean']:+.1f}% before", {"key": p["key"]}, notify=False))
         st["pending"] = keep
         return out
@@ -207,7 +217,7 @@ class Learner:
                                  f"{', '.join(rep['promotable'])}", {}, notify=False)]
         name = live[0]
         v, b = VARIANTS[name], self.desk.brain
-        base = mean([t["pnl_pct"] for t in self.closed_pump()[-self.cfg["every_n"]:]])
+        base = wpct(self.closed_pump()[-self.cfg["every_n"]:])
         n = len(self.closed_pump())
         if v.get("gates"):
             before = copy.deepcopy(b.state.get("gate_overrides") or {})
@@ -298,7 +308,7 @@ class Learner:
         b.state["version"] += 1
         b.state["n_trained"] = rep["n"]
         b.save()
-        base = mean([t["pnl_pct"] for t in trades[-self.cfg["every_n"]:]])
+        base = wpct(trades[-self.cfg["every_n"]:])
         self._pending("brain_weights", "entry_model", before, new, len(trades), base)
         mv = ", ".join(f"{k} {d:+.1f}" for k, d in moved)
         return [self._decide("brain_weights", "adopt",
@@ -350,7 +360,7 @@ class Learner:
             ov_all[pb] = newov
             b.state["version"] += 1
             b.save()
-            self._pending("exit_plan", pb, before, newov, len(trades), mean([t["pnl_pct"] for t in ts[-self.cfg["every_n"]:]]))
+            self._pending("exit_plan", pb, before, newov, len(trades), wpct(ts[-self.cfg["every_n"]:]))
             chg = ", ".join(f"{k}={v}" for k, v in g.items())
             out.append(self._decide("exit_plan", "adopt", f"{pb} exits -> {chg} (replay {g1:+.1f} pts on older trades, "
                                     f"{g2:+.1f} pts on newest {len(ho)} held out)", {"key": pb, "plan": newov}))
@@ -481,7 +491,7 @@ class Learner:
         b.state["version"] += 1
         b.save()
         trades = self.closed_pump()
-        self._pending("bands", "q_full", before, nq, len(trades), mean([t["pnl_pct"] for t in trades[-c["every_n"]:]]))
+        self._pending("bands", "q_full", before, nq, len(trades), wpct(trades[-c["every_n"]:]))
         return [self._decide("bands", "adopt", f"pickiness loosened: only {rate:.1f} trades/hour over the last "
                              f"{c['starve_window_h']}h (target >= {c['starve_per_hour']}) -> top-score bar quantile {qf:.2f} -> {nq:.2f}",
                              {"key": "q_full", "value": nq})]
@@ -507,7 +517,7 @@ class Learner:
         cm.state["version"] += 1
         cm.save()
         self._pending("conviction_weights", "conviction_model", before, new, len(trades),
-                      mean([t["pnl_pct"] for t in trades[-self.cfg["every_n"]:]]))
+                      wpct(trades[-self.cfg["every_n"]:]))
         return [self._decide("conviction_weights", "adopt", f"conviction model v{cm.state['version']} adopted (holdout MSE "
                              f"{rep['mse_new']} vs {rep['mse_current']}, spread {rep['spread_new']:+.1f} pts)", {"report": rep})]
 
@@ -535,7 +545,7 @@ class Learner:
                 ov[k] = want
                 cm.save()
                 trades = self.closed_pump()
-                self._pending("style", k, cur, want, len(trades), mean([t["pnl_pct"] for t in trades[-self.cfg["every_n"]:]]))
+                self._pending("style", k, cur, want, len(trades), wpct(trades[-self.cfg["every_n"]:]))
                 out.append(self._decide("style", "adopt", f"{k.replace('|', ' / ')} -> {want.upper()}: of {len(rs)} trades that "
                                         f"reached +15%, {ran:.0%} ran to +50%, {faded:.0%} ended negative", {"key": k}))
         return out
