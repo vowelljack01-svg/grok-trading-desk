@@ -121,3 +121,27 @@ def test_learner_tunes_regime_bands(desk):
     out = desk.learner.check_regime(trades)
     assert out and desk.regime.cfg["mult_cold"] == 0.8
     assert (desk.db.get_meta("regime_overrides") or {}).get("mult_cold") == 0.8
+
+
+def test_shadow_lab_inflight_survives_restart(desk):
+    """In-flight shadow observations are saved (SIGTERM / every 5 min) and restored by the next leader, so redeploys
+    closer together than the 45-minute horizon no longer wipe the shadow lab."""
+    from desk.shadowlab import ShadowLab, VARIANTS
+    lab = desk.lab
+    t = tok(mint="PERSISTmint" + "x" * 30, buys_5m=50, sells_5m=10)
+    d = {"pre_gate": "enter", "bsp": math.log(51 / 11), "confirmed": False, "inputs": {"stage": "graduated"},
+         "playbook": "post_migration", "plan": {"stop_pct": 12, "activation_pct": 25, "trail_pct": 10, "time_stop_minutes": 45,
+                                                "partial_tp_pct": 10, "partial_frac": 1.0}}
+    oid = lab.observe(t, d)
+    assert oid and len(lab.active) == 1
+    lab.update({t["mint"]: {**t, "price_usd": t["price_usd"] * 1.05}})
+    lab.save_state()
+    lab2 = ShadowLab(desk, desk.cfg)          # the next instance after a redeploy
+    assert not lab2.active
+    assert lab2.load_state() == 1
+    assert oid in lab2.active and len(lab2.active[oid]["path"]) == 2
+    assert t["mint"] in lab2.last_by_mint      # dedupe survives too
+    lab2.active[oid]["t0"] -= 46 * 60          # horizon reached -> row written
+    lab2.update({t["mint"]: {**t, "price_usd": t["price_usd"] * 1.05}})
+    rows = [dict(r) for r in desk.db.query("SELECT oid, variant FROM shadow_lab WHERE oid=?", (oid,))]
+    assert rows and {r["variant"] for r in rows} <= set(VARIANTS)

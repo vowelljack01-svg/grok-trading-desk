@@ -475,6 +475,10 @@ class Desk:
         if self.smart is not None and os.environ.get("SMART_MONEY_STREAM", "1") != "0":
             self.smart.start()
         self.r5.start()
+        try:
+            self.lab.load_state()   # in-flight shadow-lab observations from the previous instance
+        except Exception:
+            log.exception("shadow lab restore failed")
 
     # ---------------------------------------------------------------- single writer (leader) lock
     def _leader_loop(self):

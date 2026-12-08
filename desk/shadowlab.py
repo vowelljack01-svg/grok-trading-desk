@@ -58,6 +58,8 @@ class ShadowLab:
         self.root_cfg = cfg
         self.active, self.last_by_mint = {}, {}
         self.lock = threading.RLock()
+        self._last_save = 0.0
+        self.restored = 0
 
     def observe(self, tok, d):
         if not self.cfg["enabled"] or not d or not tok.get("price_usd"):
@@ -82,6 +84,7 @@ class ShadowLab:
             return oid
 
     def update(self, toks, allow_lookup=False):
+        self.maybe_save()
         if not self.active:
             return
         need = [o["mint"] for o in self.active.values() if o["mint"] not in toks]

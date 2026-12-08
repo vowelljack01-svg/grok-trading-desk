@@ -190,4 +190,7 @@ def serve(desk, port):
     sm = getattr(desk, "smart", None)
     if sm is not None and sm.started:   # leader only: hand the smart-money ledger to the next instance
         sm.save_state()
+    lab = getattr(desk, "lab", None)
+    if lab is not None and getattr(desk, "is_leader", False):   # leader only: hand in-flight shadow observations on
+        lab.save_state()
     desk.db.close()
