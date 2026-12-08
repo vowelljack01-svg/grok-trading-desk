@@ -93,3 +93,23 @@ def test_dip_buyers_after_first_hit():
     holdreason.decide(t, GOOD, 0.86, flow, {}, now=now + 15, sol_usd=200.0)
     st = t["hold_reason"]["last_stream"]
     assert st["dip_buyers_after"] == 2 and st["dip_buy_sol_after"] == 3.0
+
+
+def test_full_trade_key_holder_counter():
+    t = dict(T)
+    now = time.time()
+    watch = {"whale": [2, 14.0], "b2": [0, 0.0]}
+    holdreason.decide(t, GOOD, 0.87, [(now - 5, False, 7.0, "x")], {}, now=now, watch=watch, liq_sol=70.0)
+    st = t["hold_reason"]["first_stream"]
+    assert st["top_sold_full"] == 1 and st["top_sold_sol"] == 14.0 and st["max_sell_pct_pool"] == 10.0
+
+
+def test_ledger_counts_watched_sells_beyond_flow_window():
+    from desk.smartmoney import Ledger, DEFAULTS
+    led = Ledger(dict(DEFAULTS))
+    st = led.mint("M", 1.0)
+    st["watch"] = {"whale": [0, 0.0]}
+    led.on_trade({"mint": "M", "user": "whale", "buy": False, "sol": 5.0, "tok": 1, "ts": 2.0, "px": 1e-6})
+    for i in range(300):   # flow deque (150) rolls over; the counter keeps it
+        led.on_trade({"mint": "M", "user": f"u{i}", "buy": True, "sol": 0.1, "tok": 1, "ts": 3.0 + i, "px": 1e-6})
+    assert st["watch"]["whale"] == [1, 5.0] and all(x[3] != "whale" for x in st["flow"])

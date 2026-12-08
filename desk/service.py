@@ -298,13 +298,18 @@ class Desk:
                 if reason and reason.startswith("stop loss") and (t.get("strategy") or "pump") == "pump":
                     # REASON TO HOLD (desk/holdreason.py): a dip with the evidence intact is held instead of sold
                     from . import holdreason
-                    flow = None
+                    flow, watch, liq_sol = None, None, None
                     try:
                         _, fl = self.r5.live_price(t)
                         flow = fl if isinstance(fl, list) else None
+                        st_ = self.smart.led.mints.get(t["mint"]) if self.smart is not None else None
+                        if st_:
+                            watch = {w: list(v) for w, v in (st_.get("watch") or {}).items()}
+                            liq_sol = st_.get("liq_sol")
                     except Exception:
-                        flow = None
-                    hold, note = holdreason.decide(t, tok, mid, flow, self.cfg, sol_usd=getattr(self.smart, "sol_usd", None))
+                        pass
+                    hold, note = holdreason.decide(t, tok, mid, flow, self.cfg, sol_usd=getattr(self.smart, "sol_usd", None),
+                                                   watch=watch, liq_sol=liq_sol)
                     if hold:
                         reason = None
                         log.info("HOLD %s at %+.1f%%: %s", t.get("symbol"), (mid / (t.get("fill_price") or t["entry_ref"]) - 1) * 100, note)

@@ -544,6 +544,15 @@ class Executor(_Agent):
                          entry_flow=dec.get("flow"))
         trade["entry_vol_5m"] = tok.get("vol_5m")
         trade["entry_tape"] = tape_info
+        sm_ = getattr(self.desk, "smart", None)
+        if sm_ is not None and tape_info.get("top_buyers"):
+            try:   # watch the entry's top buyers for the life of the trade (desk/holdreason.py key-holder signal)
+                with (getattr(sm_, "lock", None) or __import__("threading").RLock()):
+                    st_ = sm_.led.mints.get(c.mint)
+                    if st_ is not None:
+                        st_["watch"] = {w: [0, 0.0] for w in tape_info["top_buyers"]}
+            except Exception:
+                pass
         if dec and dec["plan"].get("profit_locks") and not trade.get("profit_locks"):
             trade["profit_locks"] = dec["plan"]["profit_locks"]   # ride winners: stop ratchets up once a trade is green
         cv = (dec or {}).get("conviction")
