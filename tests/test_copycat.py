@@ -34,3 +34,8 @@ def test_needs_bigger_and_older_original():
     copycat.reset()
     copycat.observe({"O": tok("Shitcoin", "Shitcoin", 300_000, 20)}, now=10_000)
     assert copycat.check("c", tok("Shitcoin", "Shitcoin", 20_000, 10), now=10_000) is None   # not older by 30 min
+
+
+def test_copy_that_caught_up_is_still_a_copy():
+    copycat.observe({"O": tok("Shitcoin", "Shitcoin", 255_000, 300)}, now=10_000)
+    assert copycat.check("FD55", tok("STC", "Shitcoin", 215_700, 10), now=10_000)

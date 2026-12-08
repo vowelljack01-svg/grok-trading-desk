@@ -1,14 +1,15 @@
 """Copycat filter (Jack, Dec 8 12:08 PM CT: "you just bought STC when there's already a coin called Shitcoin. You don't buy copies. Day one stuff.").
 
 Every scan feeds the registry with the coins it saw. A candidate is a copycat when its name or ticker copies a coin that is
-already bigger and older (the original runner): same name/ticker, the original's name inside its name ("Baby Shitcoin",
+$100k+ and older (the original runner). Size vs the copy does not matter (Grok, Dec 8 18:14Z: the second STC was
+$215k vs Shitcoin $255k; a copy is most dangerous once it has caught up): same name/ticker, the original's name inside its name ("Baby Shitcoin",
 "Shitcoin 2.0"), or a short ticker that abbreviates the original's name (STC -> SHiTCoin).
 """
 import re
 import threading
 import time
 
-DEFAULTS = {"enabled": True, "min_orig_mcap": 100_000, "min_ratio": 3.0, "min_older_min": 30,
+DEFAULTS = {"enabled": True, "min_orig_mcap": 100_000, "min_ratio": 0.0, "min_older_min": 30,
             "keep_hours": 6, "max_entries": 5000, "min_contain_len": 4}
 _lock = threading.Lock()
 _reg = {}   # mint -> {"sym", "name", "mcap", "born", "seen", "label"}
