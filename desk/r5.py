@@ -186,6 +186,7 @@ class R5:
                 self.trig[k].update(v)
         self.cov = collections.Counter()
         self.anchor, self.devs = {}, collections.deque(maxlen=500)
+        self.last_live = {}   # trade id -> previous live price (two-tick high confirmation)
         self.model, self.model_n, self.model_thr = None, 0, None
         self.hist = {}     # mint -> deque[(ts, price)] for second_wave
         self.sw_picks = []  # live second_wave candidates from the last scan: [(tok, signal)]
@@ -474,6 +475,8 @@ class R5:
                 log.exception("r5 tick failed for %s", t.get("symbol"))
         for tid in [k for k in self.anchor if k not in open_ids]:
             self.anchor.pop(tid, None)
+        for tid in [k for k in self.last_live if k not in open_ids]:
+            self.last_live.pop(tid, None)
         done = False
         for rule, d in self.trig.items():
             for tid in [k for k in d if k not in open_ids]:
@@ -507,7 +510,14 @@ class R5:
         self.cov["live"] += 1
         rc["live"] = rc.get("live", 0) + 1
         mins = clock.minutes_since(t["opened_at"])
-        if px > (t.get("high_water") or t["entry_ref"]):
+        # a new high must hold for two live ticks (SHITCAT 13:55 CT: one +68% tick 3 s after entry raised the core lock to
+        # +20%, the next normal tick "broke" it and closed the trade at -7.6% in 11 s). The confirmed high is the lower of
+        # this tick and the previous one, so a one-tick spike never moves the stop; a real run lags by one tick (~1 s).
+        prev = self.last_live.get(t["id"])
+        self.last_live[t["id"]] = px
+        conf = min(px, prev) if prev else None
+        if conf and conf > (t.get("high_water") or t["entry_ref"]):
+            px_hi, px = px, conf
             # live highs move the REAL position (Dec 8 10:20 AM CT, un-gated 11:15 AM CT: it sat behind the rt_exits
             # flag, which is off, so it never ran live): before, the trail / profit locks only saw the
             # 25-30 s DexScreener marks, so a spike and dump between two marks never raised the stop
@@ -524,6 +534,7 @@ class R5:
                                       watch=(st_ or {}).get("watch"), crowd=list(((st_ or {}).get("crowd") or {}).get("new") or ()))
             except Exception:
                 log.exception("exit tells failed")
+            px = px_hi
         # shadow only (Dec 8): the same sell-flow rule at a smaller drawdown. Live sell-flow exits fire after ~-9% and
         # close at -16..-22% net; record what selling at the first heavy sell flow (-3%) would have paid, graded on close.
         early = self._flow_rule(t, flow, px, now, dd_pct=self.cfg["early_flow_dd_pct"])

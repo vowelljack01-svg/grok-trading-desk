@@ -239,7 +239,7 @@ def test_rt_live_highs_raise_the_real_stop(desk):
     sm = desk.smart = FakeSmart()
     assert not desk.r5.flags.get("rt_exits")     # must work with rt_exits OFF (as live)
     t["profit_locks"] = [[10.0, 5.0], [20.0, 12.0]]
-    for px in (0.0100,) * 8 + (0.0105, 0.0110, 0.0118, 0.0124):   # steady (anchor ~1.0), then a live spike to +24% between two DexScreener marks
+    for px in (0.0100,) * 8 + (0.0105, 0.0110, 0.0118, 0.0124, 0.0124):   # steady (anchor ~1.0), then a live spike to +24% between two DexScreener marks
         sm.set(MINT, px)
         desk.r5.tick()
     assert t["id"] in desk.book.open and t["high_water"] >= 0.0123 and t["stop"] >= 0.0111   # +12% lock on the real position
@@ -279,8 +279,9 @@ def test_rt_big_spike_vs_stale_mark_raises_high_water(desk):
         desk.r5.tick(now=clock.now().timestamp())
     assert len(desk.r5.anchor[t["id"]]) >= 3
     t["last_mark_at"] = clock.iso(clock.now() - datetime.timedelta(seconds=25))   # mark goes stale
-    sm.set(MINT, 0.0180)                     # +80% live between two marks
-    desk.r5.tick(now=clock.now().timestamp())
+    for _ in range(2):                       # +80% live between two marks, held for two ticks
+        sm.set(MINT, 0.0180)
+        desk.r5.tick(now=clock.now().timestamp())
     assert t["high_water"] >= 0.0179 and t["id"] in desk.book.open
 
 
@@ -318,7 +319,7 @@ def test_rt_lock_gap_below_fill_closes_at_live(desk):
     t = open_trade(desk, 0.01)
     sm = desk.smart = FakeSmart()
     t["profit_locks"] = [[10.0, 5.0]]
-    for px in (0.0100,) * 8 + (0.0112,):        # +12%: lock arms at +5%
+    for px in (0.0100,) * 8 + (0.0112, 0.0112):  # +12% held two ticks: lock arms at +5%
         sm.set(MINT, px)
         desk.r5.tick()
     assert t["stop"] > t["fill_price"]
@@ -375,3 +376,14 @@ def test_rt_flow_early_grace_holds_shakeout_but_not_rug(desk):
     sm.set(MINT, 0.0093, flow=[(now - 5, False, 30.0, "w1"), (now - 3, True, 0.3, "w2")])  # 30 SOL: 1.5 per $1k = rug
     desk.r5.tick(now)
     assert t["id"] not in desk.book.open and "sell flow" in t["exit_reason"]
+
+
+def test_rt_one_tick_spike_does_not_raise_stop(desk):
+    """SHITCAT Dec 8 13:55 CT: one +68% tick raised the lock to +20% and the next normal tick closed the trade at -7.6%."""
+    t = open_trade(desk, 0.01)
+    sm = desk.smart = FakeSmart()
+    t["profit_locks"] = [[50.0, 20.0]]
+    for px in (0.0100,) * 8 + (0.0168, 0.0100):
+        sm.set(MINT, px)
+        desk.r5.tick()
+    assert t["id"] in desk.book.open and (t.get("high_water") or 0) < 0.0105
