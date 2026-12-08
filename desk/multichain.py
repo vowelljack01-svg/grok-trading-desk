@@ -25,7 +25,7 @@ PAPER = {"enabled": True, "size_usd": 10.0, "min_liq": 15000, "min_vol_1h": 2000
 COPY_WALLETS = [["0x6859da14835424957a1e6b397d8026b1d9ff7e1e", "hl_6859 20/32 green months"],
                 ["0x7a6d5fc57f6906f337c48fe2763c3a501304f79c", "hl_7a6d calm book 17/25"],
                 ["0xfeec88b13fc0be31695069f02bac18538a154e9c", "hl_feec BTC 13/17"]]
-HP_CHAIN = {"eth": 1, "bsc": 56, "base": 8453, "arb": 42161}
+HP_CHAIN = {"eth": 1, "bsc": 56, "base": 8453}   # honeypot.is has no Arbitrum (400 Invalid chain, Grok 19:02Z)
 DEFAULTS = {"enabled": True, "copy_wallets": COPY_WALLETS, "copy_usd": 10.0, "copy_max_lev": 5.0, "max_tax_pct": 10.0, "interval_s": 600, "follow_h": 3.0, "max_follow": 400, "top_n": 5, "paper": PAPER,
             "feeds": ["token-profiles/latest/v1", "token-boosts/latest/v1", "token-boosts/top/v1"]}
 META_KEY = "multichain_follow"
@@ -104,7 +104,7 @@ def honeypot(chain, token, timeout=10):
     import urllib.request
     cid = HP_CHAIN.get(chain)
     if not cid:
-        return True, {"note": "no honeypot check for this chain"}
+        return True, {"unchecked": True}
     url = f"https://api.honeypot.is/v2/IsHoneypot?address={token}&chainID={cid}"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (desk)"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -237,16 +237,20 @@ class MultiChain:
                 continue
             try:
                 ok, hpi = self.hp_check(chain, r["token"])
-            except Exception as e:
-                ok, hpi = False, {"error": str(e)[:80]}
+                why = "honeypot" if not ok else None
+            except Exception as e:   # fail closed on checked chains, but count it as an error, not a honeypot
+                ok, hpi, why = False, {"error": str(e)[:80]}, "hp_error"
             tax = (hpi.get("buy_tax") or 0) + (hpi.get("sell_tax") or 0)
-            if not ok or tax > self.cfg["max_tax_pct"]:
-                log.info("MULTICHAIN_SKIP %s %s: honeypot/tax %s", r["chain"], r.get("symbol"), json.dumps(hpi, default=str))
+            if ok and tax > self.cfg["max_tax_pct"]:
+                ok, why = False, "tax"
+            if not ok:
+                log.info("MULTICHAIN_SKIP %s %s: %s %s", r["chain"], r.get("symbol"), why, json.dumps(hpi, default=str))
                 continue
             r = {**r, "honeypot": hpi}
             res = api.submit({"side": "buy", "chain": chain, "token": r["token"], "size_usd": pc["size_usd"], "kind": "market",
                               "exits": pc["exits"], "symbol": (r.get("symbol") or "").strip(), "source": "brain:mc_runner",
-                              "tag": "mc_runner"})
+                              # tax and check status ride on the tag: day-end grade subtracts buy+sell tax from paper PnL
+                              "tag": f"mc_runner;tax={tax:g};hp={'unchecked' if hpi.get('unchecked') else 'ok'}"})
             log.info("MULTICHAIN_BUY %s", json.dumps({"row": r, "result": res}, default=str))
             if res and res.get("ok"):
                 open_n += 1

@@ -54,7 +54,7 @@ def test_paper_pick_rule_and_submit():
     rows = [good(), good(addr="0xdef", liq=1000), good(chain="elysium", addr="0x1"), good(chain="ethereum", addr="0x2", sells_1h=290)]
     assert m.paper_trade(rows, api=api) == ["0xabc"]
     o = api.orders[0]
-    assert o["chain"] == "base" and o["tag"] == "mc_runner" and o["exits"]["sl_pct"] == 15
+    assert o["chain"] == "base" and o["tag"].startswith("mc_runner;") and o["exits"]["sl_pct"] == 15
     api2 = FakeAPI(positions=[{"chain": "base", "token": "0xABC", "source": "brain:mc_runner"}])
     assert m.paper_trade([good()], api=api2) == []          # already held
     assert mc.paper_pick(good(chg_1h=900), mc.PAPER) == "1h move"
@@ -77,3 +77,13 @@ def test_honeypot_and_tax_skip_and_copy_setup():
     m.copy_setup(api=w)
     m.copy_setup(api=w)
     assert len(w.calls) == 3 and w.calls[0][1:] == (10.0, 5.0)
+
+
+def test_arb_unchecked_still_trades():
+    from desk import copycat
+    copycat.reset()
+    assert mc.honeypot("arb", "0x1") == (True, {"unchecked": True})
+    m = mc.MultiChain(desk=None)
+    api = FakeAPI()
+    assert m.paper_trade([good(chain="arbitrum", addr="0xarb")], api=api) == ["0xarb"]
+    assert api.orders[0]["tag"] == "mc_runner;tax=0;hp=unchecked"
