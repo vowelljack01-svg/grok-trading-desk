@@ -117,3 +117,17 @@ def test_size_capped_at_3pct_of_market_cap(desk):
     assert t2 is None
     t3, _ = _review(desk, 300000.0)
     assert t3.binding == "per_coin_cap" and t3.caps["mcap_cap"] == pytest.approx(9000.0)
+
+
+def test_inflight_positions_survive_restart(tmp_path):
+    from desk.db import DB
+    db = DB(url="", sqlite_path=str(tmp_path / "r.sqlite3"))
+    d = types.SimpleNamespace(db=db)
+    sm = SmartMoney(d, {})
+    now = time.time()
+    sm.handle([{"ev": "create", "mint": "M", "user": "DEV"}], now - 120)
+    sm.handle([{"ev": "trade", "venue": "curve", "mint": "M", "user": "A", "buy": True, "sol": 1.0, "tok": 100.0, "px": 0.01}], now - 60)
+    sm.save_state()
+    sm2 = SmartMoney(d, {})
+    sm2.load_state()
+    assert ("A", "M") in sm2.led.pos and sm2.led.mints["M"]["dev"] == "DEV" and sm2.led.mints["M"]["px"] == 0.01

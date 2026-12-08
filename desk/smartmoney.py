@@ -290,7 +290,8 @@ class SmartMoney:
     def _persist(self, now):
         from . import clock
         # wallets with >= 2 scored positions, or at least one hit, survive restarts (every deploy restarts the desk)
-        rows = [(w, ws) for w, ws in self.led.wallets.items() if ws["n"] >= 1.5 or ws["hits"] >= 0.9 or w in self.led.tracked]
+        rows = [(w, ws) for w, ws in self.led.wallets.items()
+                if ws["n"] >= 1.5 or ws["hits"] >= 0.9 or ws["coins"] >= 2 or w in self.led.tracked]
         rows.sort(key=lambda x: -(x[1]["n"] + x[1]["hits"]))
         q = ("INSERT INTO sm_wallets (wallet, n, hits, ret, early, big, exits, bot, dev, bundle, wash, t, last, coins, score, tracked, "
              "updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (wallet) DO UPDATE SET n=excluded.n, hits=excluded.hits, "
@@ -317,11 +318,63 @@ class SmartMoney:
             except Exception as e:
                 log.warning("sm_signals insert failed: %s", e)
 
+    # ------------------------------------------------------------------ in-flight state across restarts
+    # Every push to main redeploys the desk; positions still inside the scoring horizon would be lost each time. The old
+    # leader saves them on SIGTERM (and every 10 min as a crash fallback); the new leader restores them in start().
+    def save_state(self):
+        try:
+            with self.lock:
+                self.led.finalize(time.time())   # score what is due first so nothing is counted twice after restore
+                pos = [[w, m, round(p["bs"], 6), p["bt"], round(p["ss"], 6), p["st"], p["t0"], p["n"], p["first_sell"],
+                        sorted(p["flags"]), p["early"]] for (w, m), p in self.led.pos.items()]
+                need = {m for _, m in self.led.pos}
+                mints = {m: [st["px"], st["create"], st["dev"], st["liq_sol"], st["last"], st["seen"]]
+                         for m, st in self.led.mints.items() if m in need or (st["create"] and time.time() - st["create"] < 1800)}
+            self.db.set_meta("smartmoney_state", {"saved": time.time(), "pos": pos, "mints": mints, "today": {
+                "day": self.today["day"], "buys": self.today["buys"], "sells": self.today["sells"], "coins": sorted(self.today["coins"])}})
+            self._persist(time.time())
+            self._flush_signals()
+            log.info("smart money state saved: %d positions, %d coins", len(pos), len(mints))
+        except Exception as e:
+            log.warning("smart money state save failed: %s", e)
+
+    def load_state(self):
+        try:
+            st = self.db.get_meta("smartmoney_state")
+            now = time.time()
+            if st and now - st.get("saved", 0) < 3 * 3600:
+                with self.lock:
+                    for m, (px, create, dev, liq, last, seen) in (st.get("mints") or {}).items():
+                        ms = self.led.mint(m, seen or now)
+                        ms.update(px=px, create=create, dev=dev, liq_sol=liq, last=last or now)
+                        if dev:
+                            self.led.devs.add(dev)
+                    for w, m, bs, bt, ss, st_, t0, n, fs, flags, early in st.get("pos") or []:
+                        self.led.pos.setdefault((w, m), {"bs": bs, "bt": bt, "ss": ss, "st": st_, "t0": t0, "n": n,
+                                                         "first_sell": fs, "flags": set(flags), "early": early})
+                    td = st.get("today") or {}
+                    if td.get("day") == time.strftime("%Y-%m-%d"):
+                        self.today = {"day": td["day"], "buys": td.get("buys", 0), "sells": td.get("sells", 0),
+                                      "coins": set(td.get("coins") or [])}
+                log.info("smart money state restored: %d positions, %d coins (saved %.0fs ago)", len(st.get("pos") or []),
+                         len(st.get("mints") or {}), now - st.get("saved", now))
+            from . import clock
+            import datetime
+            since = clock.iso(clock.now() - datetime.timedelta(minutes=self.cfg["in_window_min"]))
+            rows = self.db.query("SELECT ts, wallet, mint, side, sol, score, liq_usd FROM sm_signals WHERE ts >= ? ORDER BY id", (since,))
+            with self.lock:
+                for r in rows:
+                    self.signals.append((clock.parse(r["ts"]).timestamp(), r["wallet"], r["mint"], r["side"] == "buy",
+                                         r["sol"] or 0.0, r["score"] or 0.0, r["liq_usd"]))
+        except Exception as e:
+            log.warning("smart money state restore failed: %s", e)
+
     # ------------------------------------------------------------------ stream
     def start(self):
         if self.started or not self.cfg["enabled"]:
             return self
         self.started = True
+        self.load_state()
         threading.Thread(target=self._run, name="smartmoney-ws", daemon=True).start()
         threading.Thread(target=self._maint, name="smartmoney", daemon=True).start()
         return self
@@ -424,6 +477,9 @@ class SmartMoney:
                 if rescore:
                     last_score = now
                     self._persist(now)
+                    if now - getattr(self, "_last_save", 0) >= 600:
+                        self._last_save = now
+                        self.save_state()
                     log.info("smart money: %d tracked wallets, %d wallets scored, %d open positions, %d coins, %d events",
                              len(self.led.tracked), len(self.led.wallets), len(self.led.pos), len(self.led.mints), self.led.events)
             except Exception:

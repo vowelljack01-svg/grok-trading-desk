@@ -187,4 +187,7 @@ def serve(desk, port):
     signal.signal(signal.SIGINT, _term)
     srv.serve_forever()
     srv.server_close()
+    sm = getattr(desk, "smart", None)
+    if sm is not None and sm.started:   # leader only: hand the smart-money ledger to the next instance
+        sm.save_state()
     desk.db.close()
