@@ -304,7 +304,7 @@ class Desk:
                         flow = fl if isinstance(fl, list) else None
                     except Exception:
                         flow = None
-                    hold, note = holdreason.decide(t, tok, mid, flow, self.cfg)
+                    hold, note = holdreason.decide(t, tok, mid, flow, self.cfg, sol_usd=getattr(self.smart, "sol_usd", None))
                     if hold:
                         reason = None
                         log.info("HOLD %s at %+.1f%%: %s", t.get("symbol"), (mid / (t.get("fill_price") or t["entry_ref"]) - 1) * 100, note)
