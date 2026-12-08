@@ -2,7 +2,7 @@
 import collections, math, threading, time
 
 from conftest import tok, MINT, advance
-from desk import r5 as R5mod
+from desk import clock, r5 as R5mod
 from desk.shadowlab import VARIANTS
 from test_desk import open_trade
 
@@ -181,6 +181,7 @@ def test_rt_anchor_corrects_biased_sol_usd(desk):
     t = open_trade(desk, 0.01)
     sm = desk.smart = FakeSmart(sol=100.0)
     for _ in range(4):                      # stream thinks SOL is 6% higher than it is: raw USD price reads 0.0106
+        t["last_mark_at"] = clock.iso(__import__("datetime").datetime.fromtimestamp(time.time(), __import__("datetime").timezone.utc))
         sm.led.mints[MINT] = {"px": 0.0106 / 100.0, "last": time.time(), "flow": collections.deque()}
         desk.r5.tick()
     sm.led.mints[MINT] = {"px": 0.0094 / 100.0, "last": time.time(), "flow": collections.deque()}   # true -11.3%
@@ -250,8 +251,9 @@ def test_rt_anchor_freezes_after_entry_samples(desk):
     sm = desk.smart = FakeSmart()
     for _ in range(20):
         sm.set(MINT, 0.0100)
-        desk.r5.live_price(t)
+        t["last_mark_at"] = clock.iso(clock.now())   # mark just refreshed
+        desk.r5.live_price(t, now=clock.now().timestamp())
     sm.set(MINT, 0.0150)                     # +50% live while the mark is stale at 0.01
     for _ in range(30):
-        px, _ = desk.r5.live_price(t)
+        px, _ = desk.r5.live_price(t, now=clock.now().timestamp())
     assert len(desk.r5.anchor[t["id"]]) == 15 and abs(px - 0.015) < 1e-9   # no drift toward the stale mark
