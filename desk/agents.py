@@ -510,10 +510,14 @@ class Executor(_Agent):
             if cv0.get("style") == "hold":     # HOLD: wider trail, a third out at 2x, longer time stop
                 from .conviction import Conviction
                 vp = {**vp, **Conviction.HOLD_PLAN}
+        # levels key off the price actually paid (Grok, Dec 8: the fill averaged +2.8% over the quote, so a -12% stop on the
+        # quote was really ~-14.6% and +10% partials were ~+7%). Stop, targets, profit locks and %s all measure from the fill.
+        base = fill if (self.cfg.get("strategy") or {}).get("levels_from_fill", False) else px
+        tape_info = {**tape_info, "quote_px": px}
         trade = {"id": t.trade_id, "mint": c.mint, "symbol": c.symbol, "stage": tok["stage"], "pair": tok["pair"], "url": tok["url"],
-                 "status": "open", "opened_at": clock.iso(), "entry_ref": px, "fill_price": fill, "qty": t.size_usd / fill,
+                 "status": "open", "opened_at": clock.iso(), "entry_ref": base, "fill_price": fill, "qty": t.size_usd / fill,
                  "size_usd": t.size_usd, "slippage_pct": t.slippage_pct, "fee_pct": t.fee_pct,
-                 "entry_fee": t.size_usd * t.fee_pct / 100 + ffee, "fixed_fee_usd": ffee, "stop": px * (1 - vp["stop_pct"] / 100), "activation_price": px * (1 + vp["activation_pct"] / 100),
+                 "entry_fee": t.size_usd * t.fee_pct / 100 + ffee, "fixed_fee_usd": ffee, "stop": base * (1 - vp["stop_pct"] / 100), "activation_price": base * (1 + vp["activation_pct"] / 100),
                  "trail_pct": vp["trail_pct"],
                  "trail_armed": False, "trail_stop": None, "high_water": px, "low_water": px,
                  "last_mark": px, "last_mark_at": clock.iso(), "last_liq": tok.get("liq_usd"),
