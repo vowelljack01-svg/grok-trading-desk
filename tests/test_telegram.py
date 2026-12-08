@@ -173,3 +173,13 @@ def test_chart_png_and_photo_card(desk):
     f2 = mk(desk)   # api without photo support -> plain text card
     f2.send_card("hello")
     assert drain(f2) == ["hello"]
+
+
+def test_ai_updates_new_only_after_last():
+    from desk.telegram import TelegramFeed
+    items = [{"id": "1", "text": "a"}, {"id": "2", "text": "b"}, {"id": "3", "text": "c"}]
+    f = TelegramFeed.ai_updates_new
+    assert [d["id"] for d in f(None, items, "1")] == ["2", "3"]
+    assert [d["id"] for d in f(None, items, "3")] == []
+    assert [d["id"] for d in f(None, items, None)] == ["3"]
+    assert [d["id"] for d in f(None, items, "zz")] == ["3"]

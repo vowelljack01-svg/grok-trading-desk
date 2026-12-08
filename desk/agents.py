@@ -9,7 +9,7 @@
 """
 import datetime, re
 from dataclasses import dataclass, field
-from . import clock, costs, exits, strategy
+from . import clock, copycat, costs, exits, strategy
 
 _RISK_SEAL = object()  # only RiskAgent holds this; Executor refuses tickets without it
 
@@ -192,6 +192,9 @@ class Skeptic(_Agent):
     def review(self, a: Analysis):
         sk = self.cfg["skeptic"]
         hard = list(strategy.filters(a.token, self.cfg))
+        cc = copycat.check(a.candidate.mint, a.token, cfg=self.cfg.get("copycat"))
+        if cc:
+            hard.append(cc)
         soft = []
         if a.verdict != "SUPPORTED":
             hard.append("analyst called it noise")

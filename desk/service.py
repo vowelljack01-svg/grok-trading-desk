@@ -1,6 +1,6 @@
 """Long-running desk: scan loop (~45s), mark loop (~4s), equity snapshots, and the dashboard server."""
 import collections, datetime, json, logging, os, sys, threading, time
-from . import clock, config, data, strategy
+from . import clock, config, copycat, data, strategy
 from .agents import Analyst, Candidate, Executor, Risk, Scout, Skeptic
 from .alerts import Alerts
 from .book import Book
@@ -98,6 +98,10 @@ class Desk:
         except Exception as e:
             errs.append(f"dexscreener lookup: {str(e)[:80]}")
         self.scan_errors = errs
+        try:
+            copycat.observe(toks, cfg=self.cfg.get("copycat"))
+        except Exception:
+            log.exception("copycat observe failed")
         if self.smart is not None:
             self.smart.on_scan(toks)
         try:
