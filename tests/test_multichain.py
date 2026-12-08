@@ -49,6 +49,7 @@ def test_paper_pick_rule_and_submit():
     from desk import copycat
     copycat.reset()
     m = mc.MultiChain(desk=None)
+    m.hp_check = lambda chain, tok: (tok != "0xbad", {"buy_tax": 0, "sell_tax": 1})
     api = FakeAPI()
     rows = [good(), good(addr="0xdef", liq=1000), good(chain="elysium", addr="0x1"), good(chain="ethereum", addr="0x2", sells_1h=290)]
     assert m.paper_trade(rows, api=api) == ["0xabc"]
@@ -57,3 +58,22 @@ def test_paper_pick_rule_and_submit():
     api2 = FakeAPI(positions=[{"chain": "base", "token": "0xABC", "source": "brain:mc_runner"}])
     assert m.paper_trade([good()], api=api2) == []          # already held
     assert mc.paper_pick(good(chg_1h=900), mc.PAPER) == "1h move"
+
+
+def test_honeypot_and_tax_skip_and_copy_setup():
+    from desk import copycat
+    copycat.reset()
+    m = mc.MultiChain(desk=None)
+    m.hp_check = lambda chain, tok: (tok != "0xbad", {"buy_tax": 0, "sell_tax": 30 if tok == "0xtax" else 0})
+    api = FakeAPI()
+    assert m.paper_trade([good(addr="0xbad"), good(addr="0xtax", symbol="TAX", name="Tax"), good(addr="0xok", symbol="OK", name="Ok")], api=api) == ["0xok"]
+
+    class W:
+        calls = []
+        def watch(self, a, l, u, lev):
+            self.calls.append((a, u, lev))
+            return {"ok": True}
+    w = W()
+    m.copy_setup(api=w)
+    m.copy_setup(api=w)
+    assert len(w.calls) == 3 and w.calls[0][1:] == (10.0, 5.0)
