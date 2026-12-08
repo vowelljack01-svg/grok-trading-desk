@@ -26,7 +26,7 @@ def pkey(chain, token):
 
 
 class Engine:
-    def __init__(self, venues, prices, store=None, start_usd=500.0, max_impact_pct=25.0, clock=time.time, notify=None):
+    def __init__(self, venues, prices, store=None, start_usd=500.0, max_impact_pct=25.0, clock=time.time, notify=None, hl=None):
         self.venues = venues              # {"sol": Jupiter(), "base": Kyber("base"), ...}
         self.feed = prices                # DexPrices
         self.store = store                # anything with get_meta/set_meta (desk.db) or None
@@ -41,6 +41,10 @@ class Engine:
         self.last_tick = None
         self.state = self._load() or {"cash_usd": float(start_usd), "start_usd": float(start_usd), "positions": {},
                                       "orders": {}, "closed": [], "seq": 0, "fills": 0, "since": self.clock()}
+        self.perps = None
+        if hl is not None:
+            from .perps import Perps
+            self.perps = Perps(self, hl)
 
     # ------------------------------------------------------------ persistence
     def _load(self):
@@ -71,9 +75,17 @@ class Engine:
     # ------------------------------------------------------------ prices
     def refresh_prices(self, extra=()):
         want = {}
+        hl = set()
         for k in list(self.state["positions"]) + [pkey(w["order"]["chain"], w["order"]["token"]) for w in self.state["orders"].values()] + list(extra):
             c, t = k.split(":", 1)
+            if c == "hl":
+                hl.add(t)
+                continue
             want.setdefault(c, set()).add(t)
+        if self.perps is not None:
+            hl |= set(self.perps.book)
+            if hl:
+                self.perps.refresh(sorted(hl))
         for c in want:
             v = self.venues.get(c)
             wrapped = getattr(v, "wrapped", None) or getattr(v, "native", None)
@@ -183,11 +195,11 @@ class Engine:
         err = o.validate()
         if err:
             return {"ok": False, "error": err}
-        if o.chain not in self.venues:
+        if (o.chain == "hl" and self.perps is None) or (o.chain != "hl" and o.chain not in self.venues):
             return {"ok": False, "error": f"{o.chain} venue not switched on"}
         k = pkey(o.chain, o.token)
         with self.lock:
-            if o.side == "sell" and k not in self.state["positions"]:
+            if not o.adds() and k not in self.state["positions"] and not (o.chain == "hl" and o.token in self.perps.book):
                 return {"ok": False, "error": "no position"}
             try:
                 self.refresh_prices([k])
@@ -203,6 +215,10 @@ class Engine:
 
     def _market(self, o, why, size_usd=None, frac=None):
         try:
+            if o.chain == "hl":
+                if o.adds():
+                    return self.perps.open(o, size_usd if size_usd is not None else o.size_usd, why)
+                return self.perps.close(o.token, frac if frac is not None else (o.pct or 100) / 100.0, why)
             if o.side == "buy":
                 return self._fill_buy(o, size_usd if size_usd is not None else o.size_usd, why)
             return self._fill_sell(pkey(o.chain, o.token), frac if frac is not None else (o.pct or 100) / 100.0, why)
@@ -258,7 +274,7 @@ class Engine:
 
     def tick(self):
         with self.lock:
-            if not self.state["positions"] and not self.state["orders"]:
+            if not self.state["positions"] and not self.state["orders"] and not (self.perps and self.perps.book):
                 self.last_tick = self.clock()
                 return
             try:
@@ -281,6 +297,12 @@ class Engine:
                 except Exception as e:
                     self.errors += 1
                     log.warning("trader: exits %s failed: %s", k, e)
+            if self.perps is not None:
+                try:
+                    self.perps.tick(now)
+                except Exception as e:
+                    self.errors += 1
+                    log.warning("trader: perps failed: %s", e)
 
     def _work(self, oid, w, now):
         o = Order.from_dict(w["order"])
@@ -290,7 +312,7 @@ class Engine:
             done = True
         elif px is None:
             return
-        elif o.kind == "limit":
+        elif o.kind == "limit":   # buy side waits for the price to come down, sell side for it to go up
             if (px <= o.limit_usd) if o.side == "buy" else (px >= o.limit_usd):
                 r = self._market(o, why="limit")
                 done = r.get("ok") or r.get("error") == "no position"
@@ -300,7 +322,7 @@ class Engine:
         elif o.kind == "twap" and now >= w["next_at"]:
             left = w["left"]
             label = f"twap {o.slices - left + 1}/{o.slices}"
-            if o.side == "buy":
+            if o.adds():
                 r = self._market(o, why=label, size_usd=o.size_usd / o.slices)
             else:   # each slice sells an equal share of what's still planned
                 r = self._market(o, why=label, frac=1.0 / left if (o.pct or 100) >= 100 else (o.pct / 100.0) / o.slices)
@@ -311,7 +333,7 @@ class Engine:
             for i, lv in enumerate(w["levels"]):
                 if i in w["done"] or not ((o.side == "buy" and px <= lv) or (o.side == "sell" and px >= lv)):
                     continue
-                if o.side == "buy":
+                if o.adds():
                     r = self._market(o, why=f"scale {i + 1}/{o.levels}", size_usd=o.size_usd / o.levels)
                 else:
                     r = self._market(o, why=f"scale {i + 1}/{o.levels}", frac=1.0 / (o.levels - len(w["done"])))
@@ -361,6 +383,8 @@ class Engine:
                             "cost_usd": round(p["cost_usd"], 2),
                             "pnl_pct": round(100 * (v + p["sold_usd"] - p["cost_usd"]) / p["cost_usd"], 1) if p["cost_usd"] else 0.0,
                             "exits": p.get("exits"), "source": p["source"]})
+            perps, pval = self.perps.snapshot() if self.perps is not None else ([], 0.0)
+            value += pval
             closed = s["closed"]
             equity = s["cash_usd"] + value
             by_chain = {}
@@ -369,7 +393,7 @@ class Engine:
                 b["trades"] += 1
                 b["net_usd"] = round(b["net_usd"] + c["net_usd"], 4)
             return {"mode": "paper", "cash_usd": round(s["cash_usd"], 2), "equity_usd": round(equity, 2),
-                    "start_usd": s["start_usd"], "pnl_usd": round(equity - s["start_usd"], 2), "positions": pos,
+                    "start_usd": s["start_usd"], "pnl_usd": round(equity - s["start_usd"], 2), "positions": pos, "perps": perps,
                     "orders": len(s["orders"]), "closed": len(closed), "closed_net_usd": round(sum(c["net_usd"] for c in closed), 2),
                     "wins": sum(1 for c in closed if c["net_usd"] > 0), "by_chain": by_chain, "fills": s["fills"],
-                    "errors": self.errors, "last_tick": self.last_tick, "chains": sorted(self.venues)}
+                    "errors": self.errors, "last_tick": self.last_tick, "chains": sorted(self.venues) + (["hl"] if self.perps is not None else [])}
