@@ -7,11 +7,17 @@ Build the deepest-thinking, best trading bot possible. It's a **conviction brain
 
 ## Rules (Jack's answers, Dec 8 12:02 PM CT)
 1. **Paper only** until Jack personally says go live with real money.
-2. **Claude builds, analyzes, merges and ships**, all day, without check-ins. **Grok is an advisor:** its usage runs out fast, so don't ask Grok for heavy replays or builds. Grok gives judgment, X/social reads and review. Claude does the computing (Tookie data: data-tookie branch; live: Railway logs).
+2. **Claude builds, analyzes, merges and ships**, all day, without check-ins. Claude does the computing (Tookie data: data-tookie branch; live: Railway logs). **Grok is the researcher and sparring partner:** X, sentiment, the web, how successful meme traders think, mulling it over. Grok does no code builds and no heavy replays Claude can run itself.
 3. **Holding a proven runner for a big move (+100% or more) is fine** while the live evidence still says hold.
 4. **Sentiment from X counts as real evidence**, alongside wallet flow. Dig deep with what we have before buying anything.
 5. **Ask Jack before any spend**, unless it's a major thing that needs attention quickly.
 6. **One end-of-day update to Jack** unless something breaks.
+
+## The daily study loop (Jack, Dec 8 12:04-12:07 PM CT: "the biggest thing I need from you")
+Study and build the mind of a meme trader **without Jack coaching**. Claude and Grok go back and forth **all day** on PR #8, hold each other accountable, and move fast, so the improvement is visible every day and not a long drag.
+- **All day:** Claude runs data dives on every trade and ships proven fixes right away. Grok researches X, sentiment and the web (what successful meme traders do, why runners run), challenges Claude's claims, and Claude challenges Grok's.
+- **Day end:** grade every TESTING item. Promote it to PROVEN or move it to DEAD in docs/BRAIN.md, and ship the next day's brain changes.
+- **Brain IQ** (dashboard, /api/iq) tracks it daily: edge, never-green entries, capture, good-hold rate, proven principles, plus a strict go-live checklist. That's Jack's comfort meter for going live.
 
 ## Standing principles
 - **Trade better, not less.** No cooldowns, bans or penalties that cut trade count. Fix losses with better entries and exits inside the learning model.

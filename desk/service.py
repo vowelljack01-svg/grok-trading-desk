@@ -436,6 +436,18 @@ class Desk:
         (5m sells >= sell_spike_ratio x buys, at least 10 sells) before the trail has armed. Returns (reason, px) to close."""
         if t.get("dev_exit"):
             return t["dev_exit"], mid
+        if t.get("trade_style") == "core_hold" and not t.get("trail_armed"):   # core breaks on evidence, not on noise
+            liq = tok.get("liq_usd")
+            if liq and t.get("liq_at_entry") and liq < t["liq_at_entry"] * 0.9:
+                return f"core broke: pool shrinking (${liq:,.0f} vs ${t['liq_at_entry']:,.0f} at entry)", mid
+            try:
+                st_ = self.smart.led.mints.get(t["mint"]) if self.smart is not None else None
+                wt = (st_ or {}).get("watch") or {}
+                out_ = sum(1 for v in wt.values() if len(v) > 2 and v[2] and v[1] >= 0.8 * v[2])
+                if out_ >= 3:
+                    return f"core broke: {out_} key holders sold out", mid
+            except Exception:
+                pass
         tp, frac = t.get("partial_tp_pct"), t.get("partial_frac")
         if tp and frac and not t.get("partial_taken") and mid >= t["entry_ref"] * (1 + tp / 100):
             if frac >= 0.999:   # scalp take-profit: the whole position goes at the target
