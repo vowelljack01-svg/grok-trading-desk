@@ -167,6 +167,15 @@ class Desk:
             copycat.observe(toks, cfg=self.cfg.get("copycat"))
         except Exception:
             log.exception("copycat observe failed")
+        try:
+            cb = getattr(self, "comeback", None)
+            if cb is None:
+                from .comeback import Watch
+                cb = self.comeback = Watch(self.db, self.cfg)
+            cb.observe(toks)
+            cb.maybe_log()
+        except Exception:
+            log.exception("comeback observe failed")
         if self.smart is not None:
             self.smart.on_scan(toks)
         try:
