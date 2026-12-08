@@ -1,3 +1,4 @@
+import datetime
 """Round-5 upgrades: real-time exits (shadow + live), entry model, narratives, second wave, round-start switch-on + revert."""
 import collections, math, threading, time
 
@@ -266,3 +267,25 @@ def test_rt_anchor_freezes_after_entry_samples(desk):
     for _ in range(30):
         px, _ = desk.r5.live_price(t, now=clock.now().timestamp())
     assert len(desk.r5.anchor[t["id"]]) == 15 and abs(px - 0.015) < 1e-9   # no drift toward the stale mark
+
+
+def test_rt_big_spike_vs_stale_mark_raises_high_water(desk):
+    t = open_trade(desk, 0.01)
+    sm = desk.smart = FakeSmart()
+    for _ in range(8):
+        sm.set(MINT, 0.0100)
+        t["last_mark_at"] = clock.iso(clock.now())
+        desk.r5.tick(now=clock.now().timestamp())
+    assert len(desk.r5.anchor[t["id"]]) >= 3
+    t["last_mark_at"] = clock.iso(clock.now() - datetime.timedelta(seconds=25))   # mark goes stale
+    sm.set(MINT, 0.0180)                     # +80% live between two marks
+    desk.r5.tick(now=clock.now().timestamp())
+    assert t["high_water"] >= 0.0179 and t["id"] in desk.book.open
+
+
+def test_rt_unanchored_spike_still_mismatch(desk):
+    t = open_trade(desk, 0.01)
+    sm = desk.smart = FakeSmart()
+    sm.set(MINT, 0.0180)
+    px, why = desk.r5.live_price(t, now=clock.now().timestamp())
+    assert px is None and why == "mismatch"
