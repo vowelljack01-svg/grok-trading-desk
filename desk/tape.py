@@ -20,10 +20,10 @@ import json, logging, threading, time
 log = logging.getLogger("desk.tape")
 
 DEFAULTS = {"enabled": True, "mode": "enforce", "fresh_s": 20, "max_below_pct": 6.0, "max_above_pct": 15.0,
-            "flow_s": 30, "min_flow_sol": 0.5, "max_sell_ratio": 1.5, "min_buyers": 2, "fill_at_worse": True,
+            "flow_s": 30, "min_flow_sol": 0.5, "max_sell_ratio": 1.5, "min_buyers": 2, "fill_at_worse": False, "max_dev_pct": 50.0,
             "require_live": True,
             # rules that block in enforce mode; the rest are recorded only (would_block) so they can be judged in $
-            "enforce_rules": ["no_live", "stale", "falling", "sellers", "buyers"]}
+            "enforce_rules": ["no_live", "mismatch", "stale", "falling", "sellers", "buyers"]}
 
 
 def cfg_of(cfg):
@@ -75,7 +75,12 @@ def check(desk, tok, cfg=None, now=None):
                     s += sol
         dev = (r["px_usd"] / ref - 1) * 100 if ref > 0 else 0.0
         info.update(dev_pct=round(dev, 2), buy_sol=round(b, 3), sell_sol=round(s, 3), buyers=len(buyers))
-        if r["age_s"] > c["fresh_s"]:
+        if abs(dev) > c["max_dev_pct"]:
+            # live vs quote this far apart = a wrong pool or price unit, not a real move (Dec 8: LONG +383%, BISONS +472%
+            # filled at the live price and marked at -96/-99% on the quote). Never trade on a mismatched price.
+            rule = "mismatch"
+            why = f"price mismatch: live {dev:+.0f}% vs quote"
+        elif r["age_s"] > c["fresh_s"]:
             rule = "stale"
             why = f"stale: last on-chain trade {r['age_s']:.0f}s ago"
         elif dev < -c["max_below_pct"]:

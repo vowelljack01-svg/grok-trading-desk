@@ -43,7 +43,7 @@ def run(px_sol, trades=GOOD, last_ago=1.0, quoted=0.01, smart=True, cfg=None):
 def test_clean_tape_passes_and_fills_at_worse_price():
     ok, why, info = run(0.0001025)   # live $0.01025 vs quoted $0.01: +2.5%
     assert ok and why == "tape ok" and info["buyers"] == 2
-    assert abs(tape.fill_ref(tok(price=0.01), info) - 0.01025) < 1e-12   # never better than the market showed
+    assert tape.fill_ref(tok(price=0.01), info) == 0.01   # fills on the quote (same source as the marks)
 
 
 def test_blocks_falling_chasing_stale_sellers_thin():
@@ -82,7 +82,7 @@ def test_executor_skips_on_bad_tape(desk, monkeypatch):
     r = desk.scan_cycle()
     assert r["opened"], "clean tape should buy"
     t = r["opened"][0]
-    assert t["entry_tape"]["live"] is True and abs(t["entry_ref"] - 0.0102) < 1e-12   # filled at the worse (live) price
+    assert t["entry_tape"]["live"] is True and abs(t["entry_ref"] - 0.01) < 1e-12   # fills on the quote (same source as the marks)
 
 
 def test_enforce_rules_block_only_listed_rules():
@@ -100,3 +100,8 @@ def test_enforce_rules_block_only_listed_rules():
     assert not ok and info["blocked"]
     ok, _, info = run(0.00009, cfg={"enforce_rules": ["chasing"]})
     assert ok and info["would_block"].startswith("already falling")
+
+
+def test_mismatched_live_price_blocks():
+    ok, why, info = run(0.0005)      # live 5x the quote: wrong pool/unit, not a move
+    assert not ok and info["rule"] == "mismatch"
