@@ -131,7 +131,15 @@ def decide(t, tok, mid, flow, cfg, now=None, sol_usd=None, watch=None, liq_sol=N
         h.update(first_hit_pct=round(pct, 2), first_hit_at=now or time.time(), first_score=score,
                  first_evidence={k: v for k, v in ev.items()}, first_stream=stream_features(t, flow, now, sol_usd=sol_usd, watch=watch, liq_sol=liq_sol, crowd=crowd),
                  first_vm=round(tok["vol_5m"] / tok["mcap"], 4) if tok.get("vol_5m") is not None and tok.get("mcap") else None,
-                 first_mcap=tok.get("mcap"))
+                 first_mcap=tok.get("mcap"),
+                 # Grok (C): Shitcoin was holdable because the crowd was broad and steady (>= 40 buyers, buys/h not
+                 # decaying, pool rising). Logged at the stop for the good-hold vs bad-hold grade.
+                 first_tok={"buys_1h": tok.get("buys_1h"), "sells_1h": tok.get("sells_1h"), "buys_5m": tok.get("buys_5m"),
+                            "sells_5m": tok.get("sells_5m"), "liq": tok.get("liq_usd"),
+                            "buy_rate_vs_1h": round(tok["buys_5m"] * 12 / tok["buys_1h"], 2)
+                            if tok.get("buys_5m") is not None and tok.get("buys_1h") else None,
+                            "liq_vs_entry": round(tok["liq_usd"] / t["liq_at_entry"], 3)
+                            if tok.get("liq_usd") and t.get("liq_at_entry") else None})
     h["last_stream"] = stream_features(t, flow, now, sol_usd=sol_usd, since=h.get("first_hit_at"), watch=watch, liq_sol=liq_sol, crowd=crowd)
     h.update(last_score=score, last_pct=round(pct, 2), marks=h.get("marks", 0) + 1, mode=c["mode"],
              would_hold=bool(h.get("would_hold")) or hold, low_pct=min(h.get("low_pct", 0.0), round(pct, 2)))
