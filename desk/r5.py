@@ -364,8 +364,6 @@ class R5:
     def _flow_rule(self, t, flow, px, now, dd_pct=None):
         c = self.cfg
         dd = c["flow_dd_pct"] if dd_pct is None else dd_pct
-        if t.get("trade_style") == "runner_hold" and dd_pct is None:   # hold through a runner's normal dips
-            dd = max(dd, c.get("runner_flow_dd_pct", 15.0))
         if t.get("trail_armed") or px > t["entry_ref"] * (1 - dd / 100):
             return None
         cut = now - c["flow_window_s"]
