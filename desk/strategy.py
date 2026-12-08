@@ -142,7 +142,10 @@ def check_exit(pos, mid, minutes_open, cfg, low=None):
         e_ = pos.get("entry_ref")
         lock_or_trail = kind == "trail" or (e_ and pos["stop"] >= e_ * 0.999 and pos.get("lock_level_pct") is not None)
         grace = float((cfg.get("strategy") or {}).get("lock_grace_min", 3.0) or 0)
-        if lock_or_trail and e_ and minutes_open < grace and px < e_:
+        keep = float((cfg.get("strategy") or {}).get("lock_grace_keep_pct", 5.0) or 0)
+        # #96: also hold a near-breakeven give-back in the grace window (BITCAT +17% -> sold +3% in 35 s, GME +17% ->
+        # sold +1% in 10 s): a lock/trail only sells early if it still banks >= keep% over fill.
+        if lock_or_trail and e_ and minutes_open < grace and px < e_ * (1 + keep / 100):
             # EARLY LOCK GUARD (Dec 8 4:19 PM CT, Jack: "You're still buying and instantly selling stuff"). In the first
             # minutes a one-tick spike raises the high, arms a lock/trail, and the next tick "locks" a LOSS: BUCK +20% ->
             # sold after 1 s, Clownflare +17% -> -9.8% in 52 s, SATINU +12% -> -5.4% in 62 s. A profit protector that would
