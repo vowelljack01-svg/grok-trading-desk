@@ -158,6 +158,29 @@ class TelegramAPI:
             return {"ok": False, "description": f"{type(e).__name__}: {str(e).replace(self._token, '***')[:150]}"}
 
 
+    def upload_photo(self, chat_id, png, caption=None, timeout=30):
+        """sendPhoto with the PNG bytes as multipart/form-data (the chart picture)."""
+        url = f"https://api.telegram.org/bot{self._token}/sendPhoto"
+        bnd = "deskchart" + str(int(time.time() * 1000))
+        parts = [("chat_id", str(chat_id))]
+        if caption:
+            parts += [("caption", caption), ("parse_mode", "HTML")]
+        body = b"".join(f'--{bnd}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in parts)
+        body += (f'--{bnd}\r\nContent-Disposition: form-data; name="photo"; filename="chart.png"\r\n'
+                 f'Content-Type: image/png\r\n\r\n').encode() + png + f"\r\n--{bnd}--\r\n".encode()
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": f"multipart/form-data; boundary={bnd}"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            try:
+                return json.load(e)
+            except Exception:
+                return {"ok": False, "error_code": e.code, "description": str(e.reason)}
+        except Exception as e:
+            return {"ok": False, "description": f"{type(e).__name__}: {str(e).replace(self._token, '***')[:150]}"}
+
+
 # ------------------------------------------------------------------ feed
 class TelegramFeed:
     def __init__(self, desk, token, chat_id, api=None, digest_s=None):
@@ -240,6 +263,18 @@ class TelegramFeed:
     def send(self, text, priority=False):
         self.out.put((0 if priority else 1, next(self._seq), text))
 
+    def send_card(self, text, priority=False):
+        """The simple card with the chart picture on top (Jack, Dec 8 9:19 AM CT). Falls back to text only."""
+        png = None
+        try:
+            from . import chart
+            png = chart.from_desk(self.desk)
+        except Exception:
+            log.exception("chart render failed")
+        if png is None or not hasattr(self.api, "upload_photo"):
+            return self.send(text, priority)
+        self.out.put((0 if priority else 1, next(self._seq), ("photo", png, text)))
+
     # ------------------------------------------------------------ sender (rate limited ~1 msg/s)
     def _sender_loop(self):
         last = 0.0
@@ -251,6 +286,10 @@ class TelegramFeed:
             wait = MIN_SEND_GAP_S - (time.monotonic() - last)
             if wait > 0:
                 time.sleep(wait)
+            if isinstance(text, tuple):   # ("photo", png, caption)
+                self._send_photo(text[1], text[2])
+                last = time.monotonic()
+                continue
             for chunk in self._chunks(text):
                 self._send_one(chunk)
                 last = time.monotonic()
@@ -268,6 +307,21 @@ class TelegramFeed:
         if cur.strip():
             out.append(cur)
         return out
+
+    def _send_photo(self, png, caption):
+        cap = caption if caption and len(caption) <= 1024 else None
+        r = self.api.upload_photo(self.chat_id, png, caption=cap)
+        if r.get("ok"):
+            self.sent += 1
+            if caption and cap is None:
+                for chunk in self._chunks(caption):
+                    self._send_one(chunk)
+            return True
+        log.warning("telegram sendPhoto failed (%s): %s", r.get("error_code"), str(r.get("description"))[:150])
+        for chunk in self._chunks(caption or ""):
+            if chunk.strip():
+                self._send_one(chunk)
+        return False
 
     def _send_one(self, text):
         for attempt in range(3):
@@ -314,7 +368,7 @@ class TelegramFeed:
             if time.time() >= next_digest:
                 next_digest = time.time() + self.digest_s
                 try:
-                    self.send(self.digest_text())
+                    self.send_card(self.digest_text())
                 except Exception:
                     log.exception("telegram digest failed")
             try:
@@ -687,7 +741,10 @@ class TelegramFeed:
                    "/progress": self.cmd_progress,
                    "/start": self.cmd_help, "/tuner": self.cmd_tuner, "/rounds": self.cmd_rounds, "/brain": self.cmd_brain}.get(cmd)
         reply = handler() if handler else f"Unknown command {esc(cmd)}. /help"
-        self.send(reply, priority=True)
+        if cmd == "/status":
+            self.send_card(reply, priority=True)
+        else:
+            self.send(reply, priority=True)
 
     def cmd_help(self):
         return ("<b>Commands</b>\n/status – this round's balance and P&amp;L, health\n/positions – open positions with live P&amp;L\n"

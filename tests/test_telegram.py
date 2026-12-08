@@ -147,3 +147,29 @@ def test_health_alert_on_change(desk):
                                    ("stale price (0 trades/5m)", "stale price")])
 def test_reason_bucket(r, exp):
     assert reason_bucket(r) == exp
+
+
+def test_chart_png_and_photo_card(desk):
+    from desk import chart
+    png = chart.render([1.0, -2.0, 3.5], [-2.0, 3.5], hour_labels=["8AM", "9AM"])
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 500
+    assert chart.render([], []) is None
+
+    class PhotoAPI(FakeAPI):
+        def __init__(self):
+            super().__init__()
+            self.photos = []
+
+        def upload_photo(self, chat_id, png, caption=None, timeout=30):
+            self.photos.append((png, caption))
+            return {"ok": True}
+    api = PhotoAPI()
+    f = mk(desk, api)
+    trade(desk, "c1", status="closed", closed_at=clock.iso(), pnl_usd=1.5, pnl_pct=15, exit_reason="trail")
+    f.send_card(f.digest_text())
+    item = drain(f)[0]
+    assert isinstance(item, tuple) and item[0] == "photo" and item[1][:4] == b"\x89PNG"
+    assert f._send_photo(item[1], item[2]) is True and api.photos and "Since reset" in api.photos[0][1]
+    f2 = mk(desk)   # api without photo support -> plain text card
+    f2.send_card("hello")
+    assert drain(f2) == ["hello"]
