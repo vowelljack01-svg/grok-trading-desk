@@ -20,7 +20,9 @@ def build_engine(store=None, notify=None):
         if c in CHAINS:
             venues[c] = Kyber(c)
     hl = None
-    if os.environ.get("TRADER_PERPS", "1") != "0":
+    # OFF by default (Jack Dec 8 2:18 PM CT: only paper-trade what we can really do live; Hyperliquid blocks US users).
+    # Code kept; TRADER_PERPS=1 turns perps + wallet copy back on.
+    if os.environ.get("TRADER_PERPS", "0") == "1":
         from .hl import Hyperliquid
         hl = Hyperliquid()
     return Engine(venues, DexPrices(), store=store, start_usd=float(os.environ.get("TRADER_START_USD", "500")),
