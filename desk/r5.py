@@ -488,6 +488,15 @@ class R5:
                 with book.lock:
                     if t["id"] in book.open:
                         strategy.update_marks(t, px)
+                try:   # Grok's exit tells, shadow (Dec 8): snapshot the flow at each new high
+                    if isinstance(flow, list):
+                        from . import exittells
+                        sm = getattr(self.desk, "smart", None)
+                        st_ = sm.led.mints.get(t["mint"]) if sm is not None else None
+                        exittells.on_high(t, flow, self._pct_at(t, px) or 0.0, now,
+                                          watch=(st_ or {}).get("watch"), crowd=list(((st_ or {}).get("crowd") or {}).get("new") or ()))
+                except Exception:
+                    log.exception("exit tells failed")
             # shadow only (Dec 8): the same sell-flow rule at a smaller drawdown. Live sell-flow exits fire after ~-9% and
             # close at -16..-22% net; record what selling at the first heavy sell flow (-3%) would have paid, graded on close.
             early = self._flow_rule(t, flow, px, now, dd_pct=self.cfg["early_flow_dd_pct"])
