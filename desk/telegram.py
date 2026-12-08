@@ -820,7 +820,7 @@ class TelegramFeed:
                 "/sellall – sell every open position\n/status – this round's balance and P&amp;L, health\n/positions – open positions with live P&amp;L\n"
                 "/trades – last 10 closed trades\n/progress – scorecard: is it getting better?\n/pause – stop NEW entries (exits keep running)\n/resume – allow new entries\n"
                 "/tuner – auto-tuner adjustments and segment results\n/rounds – trading rounds (100 closed trades each)\n"
-                "/live – Live ON/OFF switch (locked to paper for now)\n/engine – multi-chain engine wallet and positions\n/elong /eshort /eclose – Hyperliquid perps (paper)\n/ewatch /ewallets – track or copy a perps wallet\n"
+                "/live – Live ON/OFF switch (locked to paper for now)\n/engine – multi-chain engine wallet and positions\n/elong /eshort /eclose – Coinbase US perps (paper)\n/ewatch /ewallets – track or copy a perps wallet\n"
                 "/help – this list")
 
     def cmd_status(self):

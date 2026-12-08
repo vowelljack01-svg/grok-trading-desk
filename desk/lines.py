@@ -11,7 +11,7 @@ VENUES = [
     {"venue": "Solana spot (Jupiter, own wallet)", "live": True, "status": "paper now, live-capable"},
     {"venue": "Base / BSC / ETH / Arbitrum spot (Kyber, own wallet)", "live": True, "status": "paper now, live-capable"},
     {"venue": "Hyperliquid perps + stocks + copy", "live": False, "status": "OFF: blocked for US users, market data only"},
-    {"venue": "Coinbase (US perps/futures)", "live": None, "status": "being researched"},
+    {"venue": "Coinbase US perps (BTC/ETH/SOL/XRP + alts, up to ~10x)", "live": True, "status": "paper now, live-capable (needs trade-only API key)"},
 ]
 
 

@@ -4,7 +4,7 @@
 /engine          wallet, open positions, results by chain
 /ebuy <chain> <token> <usd> [tp=20 sl=12 trail=15]
 /esell <chain> <token> [pct]
-/elong <coin> <margin usd> [lev=5 tp=3 sl=2 trail=1.5]    Hyperliquid perps (BTC, HYPE, xyz:TSLA ...)
+/elong <coin> <margin usd> [lev=5 tp=3 sl=2 trail=1.5]    Coinbase US perps (BTC, ETH, SOL, XRP, DOGE ...)
 /eshort <coin> <margin usd> [lev=5 ...]
 /eclose <coin> [pct]
 /ewatch <0x wallet> [copy=20 lev=10 name=whale]   track a Hyperliquid wallet (copy=$ margin per position mirrors it)
@@ -13,6 +13,8 @@
 import html
 
 from . import api, live
+
+PERP_VENUE = "cb"   # Coinbase US perpetual-style futures (Hyperliquid is US-blocked: data only)
 
 CMDS = ("/live", "/engine", "/ebuy", "/esell", "/elong", "/eshort", "/eclose", "/ewatch", "/eunwatch", "/ewallets")
 
@@ -84,7 +86,7 @@ def handle(cmd, arg, store):
         except ValueError:
             return "margin must be a number"
         exits = {"tp": [[kv["tp"], 0.5]] if "tp" in kv else [], "sl_pct": kv.get("sl"), "trail_pct": kv.get("trail")}
-        r = api.submit({"side": "buy" if cmd == "/elong" else "sell", "chain": "hl", "token": _coin(a[0]), "size_usd": usd,
+        r = api.submit({"side": "buy" if cmd == "/elong" else "sell", "chain": PERP_VENUE, "token": _coin(a[0]), "size_usd": usd,
                         "lev": kv.get("lev", 3), "exits": exits, "source": "manual"})
         if r.get("ok"):
             return (f"Paper {r['side']} {html.escape(r['token'])} ${r['notional']:,.0f} at {r['lev']:.0f}x @ {r['fill_usd']:.6g}"
@@ -96,7 +98,7 @@ def handle(cmd, arg, store):
             pct = float(a[1]) if len(a) > 1 else 100.0
         except ValueError:
             return "pct must be a number"
-        r = api.submit({"side": "sell", "chain": "hl", "token": _coin(a[0]), "reduce": True, "pct": pct, "source": "manual"})
+        r = api.submit({"side": "sell", "chain": PERP_VENUE, "token": _coin(a[0]), "reduce": True, "pct": pct, "source": "manual"})
         if r.get("ok"):
             return f"Paper close {html.escape(r['token'])} @ {r['fill_usd']:.6g}, P&amp;L ${r['pnl_usd']:+.2f}"
     elif cmd == "/ewatch":

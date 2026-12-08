@@ -3,7 +3,8 @@ from dataclasses import dataclass, field, asdict
 from typing import Optional
 
 KINDS = ("market", "limit", "twap", "scale", "chase")
-CHAINS = ("sol", "base", "bsc", "eth", "arb", "hl")
+CHAINS = ("sol", "base", "bsc", "eth", "arb", "hl", "cb")
+PERP_CHAINS = ("hl", "cb")   # hl = Hyperliquid (off: US blocked), cb = Coinbase US perpetual-style futures
 
 
 @dataclass
@@ -39,8 +40,8 @@ class Order:
     max_slip_pct: float = 5.0                  # chase: fill only within this % of the price at placement
     max_impact_pct: Optional[float] = None     # refuse a fill whose quote moves price more than this
     exits: Optional[Exits] = None
-    lev: Optional[float] = None                # hl perps: leverage (capped at the market's max)
-    reduce: bool = False                       # hl perps: close/reduce the position instead of opening
+    lev: Optional[float] = None                # perps: leverage (capped at the market's max)
+    reduce: bool = False                       # perps: close/reduce the position instead of opening
     symbol: str = ""
     buy_tax_pct: Optional[float] = None        # token tax in % (honeypot.is): fewer tokens on the buy
     sell_tax_pct: Optional[float] = None       # ... and smaller proceeds on every sell leg (kept on the position)
@@ -49,7 +50,7 @@ class Order:
 
     def adds(self):
         """True when the order adds exposure: spot buys, or opening a perp long (buy) or short (sell)."""
-        return (not self.reduce) if self.chain == "hl" else self.side == "buy"
+        return (not self.reduce) if self.chain in PERP_CHAINS else self.side == "buy"
 
     def to_dict(self):
         d = asdict(self)
@@ -72,8 +73,8 @@ class Order:
             return f"kind must be one of {', '.join(KINDS)}"
         if self.chain not in CHAINS:
             return f"chain must be one of {', '.join(CHAINS)}"
-        if not self.token or (self.chain != "hl" and len(self.token) < 32):
-            return "need a token contract" if self.chain != "hl" else "need a market, e.g. BTC or xyz:TSLA"
+        if not self.token or (self.chain not in PERP_CHAINS and len(self.token) < 32):
+            return "need a token contract" if self.chain not in PERP_CHAINS else "need a market, e.g. BTC"
         if self.adds() and not (self.size_usd and self.size_usd > 0):
             return "need size_usd > 0" 
         if self.kind == "limit" and not self.limit_usd:

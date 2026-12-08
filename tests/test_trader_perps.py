@@ -134,8 +134,9 @@ def test_rejects(env):
     assert "opposite" in eng.submit({"side": "sell", "chain": "hl", "token": "BTC", "size_usd": 5})["error"]
 
 
-def test_tg_perps(env):
+def test_tg_perps(env, monkeypatch):
     eng, hl, clk = env
+    monkeypatch.setattr(tg, "PERP_VENUE", "hl")   # chat commands default to Coinbase; this test drives the HL path
     api.install(eng)
     try:
         assert "Paper long BTC" in tg.handle("/elong", "btc 50 lev=5 sl=2", None)
