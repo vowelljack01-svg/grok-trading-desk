@@ -470,10 +470,13 @@ class R5:
                 continue
             open_ids.add(t["id"])
             px, flow = self.live_price(t, now)
+            rc = t.setdefault("rt_cov", {})   # per-trade live-price coverage (Grok, Dec 8: grade locks/stops by coverage)
             if px is None:
                 self.cov[flow] += 1
+                rc[flow] = rc.get(flow, 0) + 1
                 continue
             self.cov["live"] += 1
+            rc["live"] = rc.get("live", 0) + 1
             mins = clock.minutes_since(t["opened_at"])
             if px > (t.get("high_water") or t["entry_ref"]):
                 # live highs move the REAL position (Dec 8 10:20 AM CT, un-gated 11:15 AM CT: it sat behind the rt_exits
