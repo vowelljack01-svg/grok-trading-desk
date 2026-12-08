@@ -93,3 +93,15 @@ def test_restart_rearms_calls_inside_window_but_not_filled_ones():
         assert len(d.q) == expect
         if expect:
             assert 29 <= (c.armed[MINT]["until"] - c.clock()) / 60 <= 31
+
+
+def test_hard_gate_disarms_call():
+    d = Desk()
+    c = Calls(d, {})
+    c.clock = lambda: 2e9
+    d.db.m["desk_calls_seen"] = "[]"
+    c.fetch = lambda: line("a")
+    c.poll()
+    assert c.disarm(MINT, "hard:rug: one wallet holds 90.0% of supply") and not c.armed
+    c.poll()
+    assert len(d.q) == 1                                  # no retries after the hard gate
