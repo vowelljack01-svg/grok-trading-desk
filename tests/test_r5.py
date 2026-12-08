@@ -174,3 +174,17 @@ def test_learner_does_not_claim_r5_variants(desk):
     assert desk.r5.lab_evidence("chase_cap_40")["ok"]
     rec = desk.r5.evaluate_round(5)
     assert rec["enabled"] == ["chase_cap"]
+
+
+def test_rt_anchor_corrects_biased_sol_usd(desk):
+    t = open_trade(desk, 0.01)
+    sm = desk.smart = FakeSmart(sol=100.0)
+    for _ in range(4):                      # stream thinks SOL is 6% higher than it is: raw USD price reads 0.0106
+        sm.led.mints[MINT] = {"px": 0.0106 / 100.0, "last": time.time(), "flow": collections.deque()}
+        desk.r5.tick()
+    sm.led.mints[MINT] = {"px": 0.0094 / 100.0, "last": time.time(), "flow": collections.deque()}   # true -11.3%
+    desk.r5.tick()
+    assert t["id"] not in desk.r5.trig["rt_exits"]          # raw would read -6%; anchored reads -11.3%: no stop yet
+    sm.led.mints[MINT] = {"px": 0.0092 / 100.0, "last": time.time(), "flow": collections.deque()}   # true -13.2%
+    desk.r5.tick()
+    assert t["id"] in desk.r5.trig["rt_exits"]               # raw (-2.5%) would have missed it

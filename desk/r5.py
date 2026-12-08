@@ -167,6 +167,7 @@ class R5:
         self.state = self.db.get_meta("r5_state") or {"evaluations": []}
         self.trig = {"rt_exits": {}, "rt_flow": {}}   # rule -> trade_id -> first trigger
         self.cov = collections.Counter()
+        self.anchor, self.devs = {}, collections.deque(maxlen=500)
         self.model, self.model_n, self.model_thr = None, 0, None
         self.hist = {}     # mint -> deque[(ts, price)] for second_wave
         self._eval_round = None
@@ -324,8 +325,19 @@ class R5:
                 return None, "stale"
             px, flow = st["px"] * sm.sol_usd, list(st.get("flow") or ())
         ref = t.get("last_mark") or t.get("entry_ref")
+        # per-trade anchor: median of (DexScreener mark / stream price) over this trade's samples, so a biased SOL/USD
+        # estimate or a pool-specific price unit cannot shift the stop; the median keeps one stale mark from moving it
+        anc = self.anchor.setdefault(t["id"], collections.deque(maxlen=60))
+        raw = px
+        if len(anc) >= 3:   # anchor from earlier samples only (a stale mark during a live drop must not move it)
+            px = raw * sorted(anc)[len(anc) // 2]
+        if ref and raw:
+            r = ref / raw
+            if 1 - self.cfg["rt_max_dev"] <= r <= 1 + self.cfg["rt_max_dev"]:
+                anc.append(r)
         if ref and not (1 - self.cfg["rt_max_dev"] <= px / ref <= 1 + self.cfg["rt_max_dev"]):
             return None, "mismatch"
+        self.devs.append(round(px / ref - 1, 3) if ref else 0.0)
         return px, flow
 
     def tick(self, now=None):
@@ -355,6 +367,8 @@ class R5:
                 if t["id"] not in self.trig[rule]:
                     self.trig[rule][t["id"]] = {"reason": reason, "at_min": round(mins, 2), "px": px,
                                                 "rt_pct": self._pct_at(t, px), "symbol": t.get("symbol"), "stage": t.get("stage")}
+        for tid in [k for k in self.anchor if k not in open_ids]:
+            self.anchor.pop(tid, None)
         for rule, d in self.trig.items():
             for tid in [k for k in d if k not in open_ids]:
                 tr = d.pop(tid)
@@ -454,6 +468,7 @@ class R5:
     def summary(self):
         out = {"flags": dict(self.flags), "replay_evidence": REPLAY, "rt_coverage": dict(self.cov),
                "rt_open_triggers": {k: len(v) for k, v in self.trig.items()},
+               "rt_vs_mark_median_dev": sorted(self.devs)[len(self.devs) // 2] if self.devs else None,
                "model": {"trained_on": self.model_n, "skip_below_pct": round(self.model_thr, 2) if self.model_thr is not None else None},
                "last_evaluation": (self.state.get("evaluations") or [None])[-1],
                "rule": "switched on at a round start only when its evidence is positive; learner revert watch (r5_flag)"}

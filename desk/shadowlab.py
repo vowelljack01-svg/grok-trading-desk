@@ -131,6 +131,42 @@ class ShadowLab:
             log.warning("shadow_lab insert failed: %s", e)
         self.active.pop(oid, None)
 
+    # ---- in-flight observations across restarts
+    # Rows are only written when an observation reaches `minutes` (45). Every push to main redeploys the desk (7 deploys
+    # between 7:12 and 8:37 PM CT on Dec 7), so in-memory observations kept dying before they finished: shadow_lab stayed
+    # empty. The old leader saves in-flight observations on SIGTERM (and every save_every_s as a crash fallback); the new
+    # leader restores them. Wall-clock t0 is kept, so time spent down still counts toward the 45 minutes.
+    def save_state(self):
+        try:
+            with self.lock:
+                data = {"saved": time.time(), "active": list(self.active.values()),
+                        "last_by_mint": {m: ts for m, ts in self.last_by_mint.items() if time.time() - ts < 3600}}
+            self.db.set_meta("shadow_lab_state", data)
+            self._last_save = time.time()
+        except Exception as e:
+            log.warning("shadow lab state save failed: %s", e)
+
+    def load_state(self):
+        try:
+            st = self.db.get_meta("shadow_lab_state")
+            if not st or time.time() - st.get("saved", 0) > 3 * 3600:
+                return 0
+            with self.lock:
+                for o in st.get("active") or []:
+                    self.active.setdefault(o["oid"], o)
+                for m, ts in (st.get("last_by_mint") or {}).items():
+                    self.last_by_mint.setdefault(m, ts)
+                self.restored = len(st.get("active") or [])
+            log.info("shadow lab restored %d in-flight observations", self.restored)
+            return self.restored
+        except Exception as e:
+            log.warning("shadow lab state restore failed: %s", e)
+            return 0
+
+    def maybe_save(self):
+        if time.time() - self._last_save >= self.cfg.get("save_every_s", 300):
+            self.save_state()
+
     # ---- comparison
     def _rows(self, since=None):
         q = "SELECT oid, ts, variant, entered, sim_pct, sim_usd FROM shadow_lab"
