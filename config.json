@@ -117,6 +117,7 @@
       "bonding_curve": 0.5
     },
     "max_pct_of_mcap": 3.0,
+    "max_pct_of_liq": 2.5,
     "round_guard": {
       "enabled": false,
       "_note": "Dec 8 (Jack): paper trades as much as possible to learn; the guard's defensive mode only allowed P(runner) >= 0.45 setups. Back on for real money."

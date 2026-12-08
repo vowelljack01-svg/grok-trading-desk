@@ -289,6 +289,11 @@ class Risk(_Agent):
         mult = st.get("min_liq_multiple_of_size") or 0
         if mult:
             caps["liquidity"] = (tok.get("liq_usd") or 0) / mult
+        # pool cap (Dec 8, old-bot rule + Grok): never more than max_pct_of_liq % of the pool, so a fill and an exit stay
+        # realistic as sizes grow (round 6: 17 trades of $40+ in thin pools, 1 win, -$170). Applies when a pool is known.
+        liq_pct = float(r.get("max_pct_of_liq", 2.5) or 0)
+        if liq_pct and (tok.get("liq_usd") or 0) > 0:
+            caps["pool_cap"] = tok["liq_usd"] * liq_pct / 100
         tuner_info = {}
         tuner = getattr(self.desk, "tuner", None)
         if tuner is not None:
