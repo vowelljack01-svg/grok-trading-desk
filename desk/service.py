@@ -151,6 +151,14 @@ class Desk:
                            f"(waited from {w['ref']:.4g}, high {w['high']:.4g}, low {w['low']:.4g})"}
             self.scout.log(tok["mint"], tok["symbol"], "PROPOSE", [sig["text"]], {"signal": sig})
             cands.insert(0, Candidate(tok["mint"], tok["symbol"], tok["stage"], tok, sig, clock.iso()))
+        recent = None
+        for tok, sig in list(getattr(self.r5, "sw_picks", None) or []):   # second_wave live paper test (r5.sw_live)
+            if recent is None:
+                recent = self.recent_mints()
+            if tok["mint"] in held or tok["mint"] in recent or any(c.mint == tok["mint"] for c in cands):
+                continue
+            self.scout.log(tok["mint"], tok["symbol"], "PROPOSE", [sig["text"]], {"signal": sig})
+            cands.append(Candidate(tok["mint"], tok["symbol"], tok["stage"], tok, sig, clock.iso()))
         opened = []
         locked, why = self.book.lock_state()
         max_new = int(self.cfg["scout"].get("max_new_entries_per_cycle", 0) or 0)   # 0 = unlimited

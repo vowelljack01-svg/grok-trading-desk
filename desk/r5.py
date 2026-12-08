@@ -29,7 +29,9 @@ DEFAULTS = {"enabled": True, "rt_interval_s": 1.0, "rt_fresh_s": 15, "rt_max_dev
             "flow_ratio": 3.0, "flow_min_sol": 0.5, "flow_dd_pct": 6.0, "early_flow_dd_pct": 3.0, "rt_min_n": 8, "rt_min_gain_pct": 2.0,
             "ml_alpha": 300.0, "ml_min_trades": 100, "ml_skip_q": 0.25, "chase_cap_pct": 40.0,
             "sw_min_age_min": 60, "sw_dd_lo": -40.0, "sw_dd_hi": -15.0, "sw_min_bsp": 0.2, "sw_min_vol5": 2000,
-            "sw_min_hist": 10, "sw_max_per_scan": 1, "sw_lab_room": 60, "gt_max_age_min": 1440}
+            "sw_min_hist": 10, "sw_max_per_scan": 1, "sw_lab_room": 60,
+            # live paper test (Dec 8): the in-sample best slice goes live; everything else stays shadow-only
+            "sw_live": False, "sw_live_min_bsp": 0.62, "sw_live_max_vol5": 6250.0, "sw_live_per_scan": 1, "gt_max_age_min": 1440}
 FLAGS = ("rt_exits", "rt_flow", "ml_gate", "chase_cap", "gt_young")
 # the replay / held-out evidence behind each upgrade (research in /workspace/r5-research; shown in /api/summary)
 REPLAY = {
@@ -181,6 +183,7 @@ class R5:
         self.anchor, self.devs = {}, collections.deque(maxlen=500)
         self.model, self.model_n, self.model_thr = None, 0, None
         self.hist = {}     # mint -> deque[(ts, price)] for second_wave
+        self.sw_picks = []  # live second_wave candidates from the last scan: [(tok, signal)]
         self._eval_round = None
         self._stop = threading.Event()
         self.lock = threading.RLock()
@@ -246,6 +249,7 @@ class R5:
         lab = getattr(self.desk, "lab", None)
         held = {t["mint"] for t in self.desk.book.open.values()}
         sent = 0
+        self.sw_picks = []
         for m, tok in toks.items():
             px = tok.get("price_usd")
             if not px:
@@ -261,6 +265,11 @@ class R5:
                 continue
             dd = (px / max(p for _, p in h) - 1) * 100
             bsp = math.log(((tok.get("buys_5m") or 0) + 1) / ((tok.get("sells_5m") or 0) + 1))
+            if (c["sw_live"] and m not in held and len(self.sw_picks) < c["sw_live_per_scan"] and c["sw_dd_lo"] <= dd <= c["sw_dd_hi"]
+                    and bsp > c["sw_live_min_bsp"] and (tok.get("vol_5m") or 0) <= c["sw_live_max_vol5"]):
+                self.sw_picks.append((tok, {"strength": 50.0, "source": "second_wave", "playbook": "second_wave",
+                                            "text": f"{dd:+.0f}% off the 1h high, buyers back (bsp {bsp:.2f}), 5m vol "
+                                                    f"${tok.get('vol_5m') or 0:,.0f}"}))
             if c["sw_dd_lo"] <= dd <= c["sw_dd_hi"] and bsp >= c["sw_min_bsp"]:
                 d = {"pre_gate": "enter", "playbook": "second_wave", "plan": dict(SW_PLAN), "bsp": bsp,
                      "inputs": {"stage": tok.get("stage")}, "only": ["second_wave"]}

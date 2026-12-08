@@ -86,6 +86,12 @@ PLAYBOOKS = {
     "graduated_trend": {"stop_pct": 12, "activation_pct": 25, "trail_pct": 10, "time_stop_minutes": 45, "no_green_minutes": None,
                         "partial_tp_pct": 25, "partial_frac": 0.5, "sell_spike_ratio": 3.0, "vol_fade_frac": 0.3},
 }
+# second_wave (Dec 8, Grok + Claude): older coins that already ran, pulled back 15-40% from the 1h high, buyers back.
+# Live paper TEST on the in-sample best slice (bsp > 0.62 and 5m volume <= $6,250: n44, +4.76% older / -3.65% newer half);
+# rides winners like every playbook (half at +10%, trail the rest). The shadow lab keeps grading the sell-all-at-+10% plan.
+PLAYBOOKS["second_wave"] = {"stop_pct": 12, "activation_pct": 15, "trail_pct": 10, "time_stop_minutes": 45,
+                            "no_green_minutes": None, "partial_tp_pct": 10, "partial_frac": 0.5, "sell_spike_ratio": 3.0,
+                            "vol_fade_frac": 0.3}
 for _pb in PLAYBOOKS.values():
     _pb.update(RIDE)
 
@@ -434,6 +440,12 @@ class Brain:
                        f"need buyers ahead first")
             if confirmed and rule not in ("R5", "R6"):
                 why = f"confirmed after waiting ({(signal or {}).get('wait_kind', 'wait')}; {(signal or {}).get('confirm_how') or 'price'})"
+            if (signal or {}).get("source") == "second_wave":   # r5 second_wave live test: its own playbook, always a full try
+                pb, cell = "second_wave", "second_wave|direct"
+                plan = {**PLAYBOOKS[pb], **(self.state.get("exit_overrides") or {}).get(pb, {})}
+                action, mult, rule, explore = "enter", 1.0, None, False
+                cmult = float((self.state.get("cell_mult") or {}).get(cell, 1.0))
+                why = f"second wave: {(signal or {}).get('text', '')}"
             if mult > 0 and not explore:
                 mult = round(mult * cmult, 3)     # learner: playbook x entry-kind size multiplier
             return {"action": action, "size_mult": mult, "cell": cell, "cell_mult": cmult, "playbook": pb, "plan": plan, "ev": round(ev, 2),

@@ -211,3 +211,21 @@ def test_gt_young_blocks_old_graduated_trend_only_when_on(desk):
     assert "graduated_trend" in desk.r5.entry_block(d)
     assert desk.r5.entry_block(young) is None and desk.r5.entry_block(pm) is None
     assert VARIANTS["gt_young"]["require"](d) is False and VARIANTS["gt_young"]["require"](young) is True
+
+
+def test_second_wave_live_pick_and_brain_plan(desk):
+    m = "SWlive" + "x" * 38
+    r5 = desk.r5
+    for i in range(12):
+        r5.hist.setdefault(m, collections.deque()).append((time.time() - 1800 + i * 60, 1.0 if i == 3 else 0.9))
+    t = tok(mint=m, price=0.75, pair_age_min=200.0, vol_5m=5000.0, buys_5m=60, sells_5m=20)   # bsp ln(61/21)=1.07
+    r5.cfg["sw_live"] = False
+    r5.on_scan({m: t})
+    assert r5.sw_picks == []
+    r5.cfg["sw_live"] = True
+    r5.on_scan({m: t})
+    assert len(r5.sw_picks) == 1 and r5.sw_picks[0][1]["source"] == "second_wave"
+    r5.on_scan({m: {**t, "vol_5m": 9000.0}})     # outside the tested slice: shadow only
+    assert r5.sw_picks == []
+    d = desk.brain.decide(t, {"source": "second_wave", "text": "test", "strength": 50.0})
+    assert d["playbook"] == "second_wave" and d["action"] == "enter" and d["plan"]["partial_frac"] == 0.5
