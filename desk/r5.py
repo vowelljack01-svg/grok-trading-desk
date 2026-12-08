@@ -26,7 +26,7 @@ from . import clock, strategy
 log = logging.getLogger("desk.r5")
 
 DEFAULTS = {"enabled": True, "rt_interval_s": 1.0, "rt_fresh_s": 15, "rt_max_dev": 0.5, "flow_window_s": 20,
-            "flow_ratio": 3.0, "flow_min_sol": 0.5, "flow_dd_pct": 6.0, "rt_min_n": 8, "rt_min_gain_pct": 2.0,
+            "flow_ratio": 3.0, "flow_min_sol": 0.5, "flow_dd_pct": 6.0, "early_flow_dd_pct": 3.0, "rt_min_n": 8, "rt_min_gain_pct": 2.0,
             "ml_alpha": 300.0, "ml_min_trades": 100, "ml_skip_q": 0.25, "chase_cap_pct": 40.0,
             "sw_min_age_min": 60, "sw_dd_lo": -40.0, "sw_dd_hi": -15.0, "sw_min_bsp": 0.2, "sw_min_vol5": 2000,
             "sw_min_hist": 10, "sw_max_per_scan": 1, "sw_lab_room": 60, "gt_max_age_min": 1440}
@@ -173,7 +173,7 @@ class R5:
         self.flags = {k: False for k in FLAGS}
         self.flags.update({k: bool(v) for k, v in (self.db.get_meta("r5_flags") or {}).items() if k in FLAGS})
         self.state = self.db.get_meta("r5_state") or {"evaluations": []}
-        self.trig = {"rt_exits": {}, "rt_flow": {}}   # rule -> trade_id -> first trigger (persisted: deploys are frequent)
+        self.trig = {"rt_exits": {}, "rt_flow": {}, "rt_flow_early": {}}   # rule -> trade_id -> first trigger (persisted: deploys are frequent)
         for k, v in (self.db.get_meta("r5_trig") or {}).items():
             if k in self.trig and isinstance(v, dict):
                 self.trig[k].update(v)
@@ -352,9 +352,10 @@ class R5:
             return f"runner target (+{rtp:.0f}% hit)"
         return None
 
-    def _flow_rule(self, t, flow, px, now):
+    def _flow_rule(self, t, flow, px, now, dd_pct=None):
         c = self.cfg
-        if t.get("trail_armed") or px > t["entry_ref"] * (1 - c["flow_dd_pct"] / 100):
+        dd = c["flow_dd_pct"] if dd_pct is None else dd_pct
+        if t.get("trail_armed") or px > t["entry_ref"] * (1 - dd / 100):
             return None
         cut = now - c["flow_window_s"]
         buy = sum(s for ts, b, s, _ in flow if ts >= cut and b)
@@ -407,6 +408,14 @@ class R5:
                 continue
             self.cov["live"] += 1
             mins = clock.minutes_since(t["opened_at"])
+            # shadow only (Dec 8): the same sell-flow rule at a smaller drawdown. Live sell-flow exits fire after ~-9% and
+            # close at -16..-22% net; record what selling at the first heavy sell flow (-3%) would have paid, graded on close.
+            early = self._flow_rule(t, flow, px, now, dd_pct=self.cfg["early_flow_dd_pct"])
+            if early and t["id"] not in self.trig["rt_flow_early"]:
+                self.trig["rt_flow_early"][t["id"]] = {"reason": early, "at_min": round(mins, 2), "px": px,
+                                                       "rt_pct": self._pct_at(t, px), "symbol": t.get("symbol"),
+                                                       "stage": t.get("stage")}
+                self._save_trig()
             for rule, reason in (("rt_exits", self._price_rule(t, px, mins)), ("rt_flow", self._flow_rule(t, flow, px, now))):
                 if not reason:
                     continue
@@ -476,6 +485,7 @@ class R5:
 
     def evidence(self):
         return {"rt_exits": self.rt_evidence("rt_exits"), "rt_flow": self.rt_evidence("rt_flow"),
+                "rt_flow_early": self.rt_evidence("rt_flow_early"),
                 "ml_gate": self.lab_evidence("ml_gate"), "chase_cap": self.lab_evidence("chase_cap_40"),
                 "gt_young": dict(self.REPLAY_OK["gt_young"], lab=self.lab_evidence("gt_young"))}
 
