@@ -16,7 +16,15 @@ def products(btc=47_500.0):
                                            "intraday_margin_rate": {"long_margin_rate": str(rate), "short_margin_rate": str(rate)}}}
     return {"products": [fut("BIP-20DEC30-CDE", "BTC", btc, 0.01, 0.1), fut("ETP-20DEC30-CDE", "ETH", 1400, 0.1, 0.1),
                          fut("DOP-20DEC30-CDE", "DOGE", 0.1, 1000, 0.2, vol="10"),
-                         fut("BTC-PERP-INTX", "BTC", btc, 0.0001, 0.02, venue="INTX", vol="99999")]}
+                         fut("BTC-PERP-INTX", "BTC", btc, 0.0001, 0.02, venue="INTX", vol="99999"),
+                         dated("BIT-26DEC26-CDE", "BTC", btc, 0.01)]}
+
+
+def dated(pid, root, price, lot):   # a monthly (not perpetual-style): no funding, expires soon -> ignored
+    return {"product_id": pid, "price": str(price), "volume_24h": "1e9", "product_venue": "FCM", "status": "online",
+            "future_product_details": {"contract_root_unit": root, "contract_size": str(lot), "contract_expiry_type": "EXPIRING",
+                                       "contract_expiry": "1970-01-30T00:00:00Z",
+                                       "intraday_margin_rate": {"long_margin_rate": "0.1", "short_margin_rate": "0.1"}}}
 
 
 class FakeCB:
