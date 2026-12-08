@@ -72,6 +72,8 @@ def replay(trade, path, params):
     tp_px = e * (1 + tp / 100) if tp else None
     banked, left = 0.0, 1.0
     hw, armed, trail_stop, green = e, False, None, False
+    from .strategy import parse_locks
+    locks = parse_locks(params.get("profit_locks"))
 
     def done(px, reason, t):
         return {"pnl_pct": banked + left * net_pnl_pct(trade, px), "reason": reason, "t_min": t, "complete": True}
@@ -83,6 +85,9 @@ def replay(trade, path, params):
             break   # the actual exit happened here; don't look past it
         low = p.get("low")
         hw = max(hw, mid)
+        for arm, lk in locks:   # profit lock: stop ratchets up once the run reached +arm%
+            if hw >= e * (1 + arm / 100):
+                stop = max(stop, e * (1 + lk / 100))
         if mid > e:
             green = True
         if tp_px and left == 1.0 and frac and mid >= tp_px:

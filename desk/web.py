@@ -154,9 +154,9 @@ def make_handler(desk):
                     table = q.get("table", [""])[0]
                     cols = {"snapshots": "id, ts, cycle, mint, symbol, stage, price, mcap, liq, vol_5m, vol_1h, chg_5m, chg_1h, "
                                          "buys_5m, sells_5m, buys_1h, sells_1h, pair_age_min, verdict, signal_strength",
-                            "brain_obs": "*", "shadow": "*", "shadow_lab": "*"}.get(table)
+                            "brain_obs": "*", "shadow": "*", "shadow_lab": "*", "r5_rt": "*"}.get(table)
                     if not cols:
-                        return self._send(400, json.dumps({"error": "table must be snapshots|brain_obs|shadow|shadow_lab"}))
+                        return self._send(400, json.dumps({"error": "table must be snapshots|brain_obs|shadow|shadow_lab|r5_rt"}))
                     since = int(q.get("since_id", ["0"])[0] or 0)
                     lim = max(1, min(int(q.get("limit", ["5000"])[0] or 5000), 20000))
                     rows = [dict(r) for r in desk.db.query(f"SELECT {cols} FROM {table} WHERE id > ? ORDER BY id ASC LIMIT {lim}", (since,))]

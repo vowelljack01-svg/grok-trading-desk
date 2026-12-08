@@ -79,12 +79,49 @@ def update_marks(pos, mid):
     if mid > pos["entry_ref"]:
         pos["went_green"] = True
     pos["low_water"] = min(pos.get("low_water") or pos["entry_ref"], mid)
+    apply_locks(pos)
     just = False
     if not pos.get("trail_armed") and pos["high_water"] >= pos["activation_price"]:
         pos["trail_armed"], just = True, True
     if pos.get("trail_armed"):
         pos["trail_stop"] = pos["high_water"] * (1 - pos["trail_pct"] / 100)
     return just
+
+
+def parse_locks(v):
+    """profit_locks: [[arm_pct, lock_pct], ...] (list or JSON text) -> sorted list of (arm, lock) floats."""
+    if not v:
+        return []
+    if isinstance(v, str):
+        try:
+            import json
+            v = json.loads(v)
+        except ValueError:
+            return []
+    out = []
+    for x in v or []:
+        try:
+            out.append((float(x[0]), float(x[1])))
+        except (TypeError, ValueError, IndexError):
+            pass
+    return sorted(out)
+
+
+def apply_locks(pos):
+    """Profit lock (Dec 8, round 6: 5 of 7 top-tier holds that reached +30% gave it all back to the -15% stop, e.g. ALM
+    +71% -> -7%, WAJ +61% -> -3%). Once the high water reaches +arm% above the entry reference, the stop ratchets up to
+    +lock% (never down). Mutates pos["stop"] / pos["lock_level_pct"]. Returns True if a lock moved the stop."""
+    locks = parse_locks(pos.get("profit_locks"))
+    e = pos.get("entry_ref")
+    if not locks or not e:
+        return False
+    g = ((pos.get("high_water") or e) / e - 1) * 100
+    moved = False
+    for arm, lock in locks:
+        lvl = e * (1 + lock / 100)
+        if g >= arm and lvl > (pos.get("stop") or 0):
+            pos["stop"], pos["lock_level_pct"], moved = lvl, lock, True
+    return moved
 
 
 def check_exit(pos, mid, minutes_open, cfg, low=None):
@@ -102,7 +139,12 @@ def check_exit(pos, mid, minutes_open, cfg, low=None):
         gapped = mid <= eff
         px = mid if gapped else eff
         stop_pct = (1 - pos["stop"] / pos["entry_ref"]) * 100 if pos.get("entry_ref") else cfg["strategy"]["stop_pct"]
-        label = (f"trailing stop ({pos['trail_pct']:.0f}% off high)" if kind == "trail" else f"stop loss (-{stop_pct:.0f}%)")
+        if kind == "trail":
+            label = f"trailing stop ({pos['trail_pct']:.0f}% off high)"
+        elif pos.get("entry_ref") and pos["stop"] >= pos["entry_ref"] * 0.999 and pos.get("lock_level_pct") is not None:
+            label = f"profit lock (stop raised to {pos['lock_level_pct']:+.0f}% after the run)"
+        else:
+            label = f"stop loss (-{stop_pct:.0f}%)"
         return label + (" - gapped through, filled at market" if gapped else ""), px
     tsm = pos.get("time_stop_minutes") or cfg["strategy"]["time_stop_minutes"]   # per-trade (revival strategy) or global
     if not pos.get("trail_armed") and minutes_open >= tsm:

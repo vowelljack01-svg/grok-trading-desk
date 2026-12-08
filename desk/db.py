@@ -83,6 +83,9 @@ FEATURE_COLS = {  # per-trade learning features (added by migration on existing 
     "p_runner": "{real}", "conv_tier": "TEXT", "runner_tp_pct": "{real}",
     # flat per-transaction Solana cost (desk/costs.py), charged on the buy and on every sell
     "fixed_fee_usd": "{real}",
+    # round-6 fix (Dec 8): profit locks on conviction holds ([[arm_pct, lock_pct], ...]) + the level the stop sits at;
+    # size governor note (proof ladder rung, pool depth, drawdown brake) at entry
+    "profit_locks": "TEXT", "lock_level_pct": "{real}", "size_note": "TEXT",
 }
 
 TRADE_COLS = ["id", "mint", "symbol", "stage", "pair", "url", "status", "opened_at", "closed_at", "entry_ref", "fill_price", "qty",
@@ -200,7 +203,8 @@ class DB:
         for bcol in ("confirmed", "partial_taken"):
             if row.get(bcol) is not None:
                 row[bcol] = int(bool(row[bcol]))
-        for jcol in ("decision_reasons", "entry_candles", "entry_flow", "conviction_top", "conviction_features", "outcome_factors"):
+        for jcol in ("decision_reasons", "entry_candles", "entry_flow", "conviction_top", "conviction_features", "outcome_factors",
+                     "profit_locks"):
             if isinstance(row.get(jcol), (list, dict)):
                 row[jcol] = json.dumps(row[jcol], default=str)
         if row.get("went_green") is not None:
@@ -221,7 +225,7 @@ class DB:
         for t in out:
             t["trail_armed"] = bool(t.get("trail_armed"))
             for c in ("signal", "ticket", "rugcheck_flags", "decision_reasons", "entry_candles", "entry_flow",
-                      "conviction_top", "conviction_features", "outcome_factors"):
+                      "conviction_top", "conviction_features", "outcome_factors", "profit_locks"):
                 if isinstance(t.get(c), str):
                     try:
                         t[c] = json.loads(t[c])

@@ -101,7 +101,7 @@ def dur(minutes):
 
 def exit_label(reason):
     r = (reason or "").lower()
-    for key, label in (("trailing", "trailing stop"), ("time stop", "time stop"), ("liquidity", "liquidity collapsed"),
+    for key, label in (("profit lock", "profit lock"), ("trailing", "trailing stop"), ("time stop", "time stop"), ("liquidity", "liquidity collapsed"),
                        ("no price", "no price data")):
         if key in r:
             return label

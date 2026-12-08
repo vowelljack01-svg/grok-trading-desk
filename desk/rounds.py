@@ -280,6 +280,8 @@ def _r2(x, n=2):
 
 def _exit_kind(reason):
     r = (reason or "").lower()
+    if r.startswith("profit lock"):
+        return "lock"
     if "trailing" in r:
         return "trailing"
     if "time stop" in r:
@@ -359,10 +361,12 @@ class RoundComparison:
 
         Uses the latest COMPLETED round when there is one (a round in progress is shown but not judged until it
         ends), otherwise says not enough rounds yet."""
-        if len(finished) < 2:
-            return {"verdict": "not enough rounds yet",
-                    "detail": f"need 2+ completed rounds to compare; have {len(finished)}"
-                              + (" (round 1 in progress)" if not finished else " (round 2 in progress)")}
+        partial = [r["label"] for r in finished if r.get("partial")]
+        finished = [r for r in finished if not r.get("partial")]   # partial rounds (closed early at a wallet switch) are
+        if len(finished) < 2:                                        # shown but never judged
+            return {"verdict": "not enough rounds yet", "excluded_partial": partial,
+                    "detail": f"need 2+ completed full rounds to compare; have {len(finished)}"
+                              + (f" (partial rounds not judged: {', '.join(partial)})" if partial else "")}
         last, prev_one, earlier = finished[-1], finished[-2], finished[:-1]
 
         def d(a, b):
@@ -389,7 +393,7 @@ class RoundComparison:
         verdict = "not enough rounds yet" if delta is None else (
             "improving" if delta > band else "lagging" if delta < -band else "flat")
         return {"verdict": verdict, "latest_round": last["label"], "vs_previous": vs_prev, "vs_earlier_avg": vs_avg,
-                "band_pct_per_trade": round(band, 2)}
+                "band_pct_per_trade": round(band, 2), "excluded_partial": partial}
 
 
 def comparison(desk):

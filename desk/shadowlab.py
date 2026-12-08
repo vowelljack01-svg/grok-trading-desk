@@ -81,6 +81,7 @@ class ShadowLab:
             oid = f"{m[:6]}-{int(time.time() * 1000)}"
             self.active[oid] = {"oid": oid, "mint": m, "symbol": tok.get("symbol"), "stage": tok.get("stage"),
                                 "playbook": d.get("playbook"), "ts": clock.iso(), "t0": time.time(), "ref": tok["price_usd"],
+                                "liq": tok.get("liq_usd"), "mcap": tok.get("mcap"),
                                 "vol5": tok.get("vol_5m"), "entries": entries, "pre_gate": d.get("pre_gate"), "only": only,
                                 "path": [{"t_min": 0.0, "mid": tok["price_usd"], "low": None, "event": "open", "bs": None}]}
             return oid
@@ -110,6 +111,15 @@ class ShadowLab:
     def _finish(self, oid, o):
         fcfg = (self.root_cfg.get("filters") or {}).get(o["stage"]) or {}
         slip, fee = fcfg.get("slippage_pct", 3.0), fcfg.get("fee_pct", 1.0)
+        # same costs as a live fill (round-6 fix): price impact of the reference size against the pool depth on top of the
+        # stage slippage (per side), and the fixed Solana tx cost on the buy and the sell (charged after the replay)
+        from . import costs
+        ref_usd = self.cfg["ref_usd"]
+        try:
+            slip += costs.impact_pct({"stage": o["stage"], "liq_usd": o.get("liq"), "mcap": o.get("mcap")}, ref_usd, self.desk, self.root_cfg)
+            fixed_pct = 2 * costs.fixed_fee_usd(self.desk, self.root_cfg) / ref_usd * 100
+        except Exception:
+            fixed_pct = 0.0
         fill = o["ref"] * (1 + slip / 100)
         last = o["path"][-1]["mid"]
         trade = {"entry_ref": o["ref"], "fill_price": fill, "slippage_pct": slip, "fee_pct": fee, "entry_vol_5m": o.get("vol5"),
@@ -123,7 +133,7 @@ class ShadowLab:
             if plan is not None:
                 try:
                     sim = exits.replay(trade, o["path"], plan)
-                    pct, reason = round(sim["pnl_pct"], 3), sim.get("reason")
+                    pct, reason = round(sim["pnl_pct"] - fixed_pct, 3), sim.get("reason")
                 except Exception as e:
                     reason = f"error {e}"[:60]
             rows.append({"oid": oid, "ts": o["ts"], "mint": o["mint"], "symbol": o["symbol"], "stage": o["stage"],

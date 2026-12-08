@@ -274,7 +274,43 @@ class R5:
                 self.hist.pop(m, None)
 
     # ---------------------------------------------------------------- real-time exits
+    def promote_now(self):
+        """One time (round-6 fix, Dec 8): switch on the real-time exits mid-round instead of waiting for a round start,
+        when their shadow comparison is at least directionally better (avg and newer half > 0). Evidence at the fix:
+        rt_exits n=80, +0.24 pts/trade (newer half +0.09; rt -11.35% vs actual -11.59%); rt_flow n=48, +2.45 pts/trade
+        (newer half +1.30; -14.45% vs -16.91%). Same learner revert watch as a round-start switch-on."""
+        done = self.db.get_meta("r5_promote_now") or {}
+        if done.get("done"):
+            return []
+        ev = {k: self.rt_evidence(k) for k in ("rt_exits", "rt_flow")}
+        learner = getattr(self.desk, "learner", None)
+        trades = learner.closed_pump() if learner is not None else []
+        base = sum(t["pnl_pct"] for t in trades[-30:]) / len(trades[-30:]) if trades else 0.0
+        on = []
+        for name, e in ev.items():
+            if self.flags.get(name) or not e["n"] or (e["avg_gain_pct"] or 0) <= 0 or (e["newer_half_gain_pct"] or 0) <= 0:
+                continue
+            self.set_flag(name, True)
+            on.append(name)
+            if learner is not None:
+                learner._pending("r5_flag", name, False, True, len(trades), base)
+                learner._decide("r5_flag", "adopt", f"switched on {name} now (real-time on-chain price, 1 s): shadow "
+                                f"n={e['n']}, {e['avg_gain_pct']:+.2f} pts/trade vs the DexScreener exit (newer half "
+                                f"{e['newer_half_gain_pct']:+.2f})", {"key": name})
+        self.db.set_meta("r5_promote_now", {"done": True, "ts": clock.iso(), "enabled": on, "evidence": ev})
+        try:
+            if learner is not None:
+                self.desk.tuner._save()
+        except Exception:
+            pass
+        log.info("r5 promote_now: enabled %s (evidence %s)", on or "none", ev)
+        return on
+
     def start(self):
+        try:
+            self.promote_now()
+        except Exception:
+            log.exception("r5 promote_now failed")
         if self.cfg["enabled"]:
             self._running = True
             threading.Thread(target=self._run, name="r5-rt", daemon=True).start()
@@ -306,7 +342,7 @@ class R5:
     def _price_rule(self, t, px, minutes_open):
         c = dict(t)     # same stop / trail logic as the mark loop, on a copy (the live position is not touched)
         reason, _ = strategy.check_exit(c, px, minutes_open, self.desk.cfg)
-        if reason and (reason.startswith("stop loss") or reason.startswith("trailing stop")):
+        if reason and (reason.startswith("stop loss") or reason.startswith("trailing stop") or reason.startswith("profit lock")):
             return reason.split(" - ")[0]
         tp, frac = t.get("partial_tp_pct"), t.get("partial_frac")
         if tp and frac and frac >= 0.999 and not t.get("partial_taken") and px >= t["entry_ref"] * (1 + tp / 100):

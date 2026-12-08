@@ -374,7 +374,8 @@ class Risk(_Agent):
                         return reject([f"size ${size:.2f} below minimum"])
                     size = r["min_trade_usd"]    # brain shrink never drops below the minimum trade size
             tsz = cr.tier_size(decision, self.book.equity(), caps, tuner_info.get("regime_mult", 1.0),
-                               tuner_info.get("edge_mult", 1.0), r["min_trade_usd"]) if cr is not None else None
+                               tuner_info.get("edge_mult", 1.0), r["min_trade_usd"],
+                               explore=bool(tuner_info.get("tuner_explore"))) if cr is not None else None
             if tsz is not None:   # learned conviction tier sets the size: scalp ~$5, proven top-tier holds $10-20 (caps still apply)
                 if tsz[0] is None:
                     return reject([tsz[1]])
@@ -382,6 +383,15 @@ class Risk(_Agent):
                 binding = tsz[2] or binding
                 decision = {**decision, "tier_size": tsz[1]}
                 tuner_info = {**tuner_info, "brain": decision}
+        # size governor (round-6 fix): pool depth x round drawdown brake, pool cap; only shrinks, $5 minimum kept
+        from . import sizing
+        gsize, gnote, gskip = sizing.govern(tok, size, r["min_trade_usd"], self.desk, self.cfg)
+        if gskip:
+            return reject([gskip])
+        if gsize is not None and gsize < size:
+            size, binding = gsize, "governor"
+        if gnote:
+            tuner_info = {**tuner_info, "size_note": gnote}
         # price impact against pool depth (bigger sizes on a $500 wallet walk the curve): added to the stage's flat slippage,
         # per side; the executor fills and every exit marks with this slippage
         imp = costs.impact_pct(tok, size, self.desk, self.cfg)
@@ -500,7 +510,7 @@ class Executor(_Agent):
         ti = getattr(t, "tuner", None) or {}
         trade.update(tuner_version=ti.get("tuner_version"), tuner_mult=ti.get("tuner_mult", 1.0),
                      tuner_explore=1 if ti.get("tuner_explore") else 0, regime_heat=ti.get("regime_heat"),
-                     regime_mult=ti.get("regime_mult"), edge_mult=ti.get("edge_mult"))
+                     regime_mult=ti.get("regime_mult"), edge_mult=ti.get("edge_mult"), size_note=ti.get("size_note"))
         from .r5 import R5
         trade.update(R5.trade_tags(dec))
         cr = getattr(self.desk, "convrun", None)

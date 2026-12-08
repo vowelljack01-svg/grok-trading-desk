@@ -79,6 +79,8 @@ def _fake_model(cr, w_grad, skip=0.3, top=0.6):
     k = len(CR.FEATS)
     w = [0.0] * (k + 1)
     w[1] = w_grad   # feature 0 = graduated
+    cr.cfg["top_min_bsp5"] = None   # buy/sell gate has its own test (test_r6fix)
+    cr.cfg["mid_enabled"] = True
     cr.state["model"] = {"mu": [0.0] * k, "sd": [1.0] * k, "w": w, "skip_thr": skip, "top_thr": top, "version": 1,
                          "trained_at": "2026-12-07T18:00:00+00:00", "rows": 1, "heldout_auc": 0.8}
 
@@ -165,15 +167,18 @@ def test_tier_sizing_and_fixed_fees():
     from desk import costs
     from desk.convrun import ConvRun
     cr = ConvRun.__new__(ConvRun)
-    cr.cfg = {"live": True, "scalp_pct_equity": 1.0, "top_pct_equity": 15.0, "top_max_pct_equity": 20.0, "top_size_mult_max": 1.34}
-    cr.state = {"top_size_mult": 1.0, "model": {"w": []}}
+    from desk.convrun import DEFAULTS
+    cr.cfg = dict(DEFAULTS)
+    cr.state = {"model": {"w": []}}
     caps = {"per_trade_target": 50, "per_coin_cap": 50, "cash": 480, "total_exposure": 480, "mcap_cap": 3000}
     assert cr.tier_size({"conv_tier": "mid"}, 500, caps, 1.0, 0.8, 5.0)[0] == 5.0      # 1% of $500, brake floored at $5
-    assert cr.tier_size({"conv_tier": "top"}, 500, caps, 1.0, 1.0, 5.0)[0] == 75.0     # 15% of equity
-    assert cr.tier_size({"conv_tier": "top"}, 500, caps, 1.0, 0.8, 5.0)[0] == 60.0     # edge brake applies (floor 0.8x)
-    cr.state["top_size_mult"] = 1.34
+    assert cr.tier_size({"conv_tier": "top"}, 500, caps, 1.0, 1.0, 5.0)[0] == 12.5     # proof ladder rung 0: 2.5% of equity
+    assert cr.tier_size({"conv_tier": "top"}, 500, caps, 1.0, 1.0, 5.0, explore=True)[0] == 5.0   # tuner exploration: minimum
+    cr.state["top_rung"] = 3
+    assert cr.tier_size({"conv_tier": "top"}, 500, caps, 1.0, 0.8, 5.0)[0] == 60.0     # rung 3 = 15%, edge brake applies
+    cr.state["top_rung"] = 4
     s, note, bind = cr.tier_size({"conv_tier": "top"}, 500, caps, 1.5, 1.5, 5.0)
-    assert s == pytest.approx(100.0) and bind == "top_equity_cap"                       # proven + hot: capped at 20%
+    assert s == pytest.approx(100.0) and bind == "top_equity_cap"                       # top rung + hot: capped at 20%
     assert cr.tier_size({"conv_tier": "top"}, 500, {**caps, "mcap_cap": 36}, 1.0, 1.0, 5.0)[0] == 36   # 3% of a $1.2k mcap
     s, why, _ = cr.tier_size({"conv_tier": "mid"}, 500, {**caps, "mcap_cap": 3.6}, 1.0, 1.0, 5.0)
     assert s is None and "minimum" in why                                              # 3%-of-mcap cap below $5 -> skip

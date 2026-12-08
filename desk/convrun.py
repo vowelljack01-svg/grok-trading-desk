@@ -14,14 +14,17 @@ acceleration, pair age, market cap, liquidity / mcap, activity, narrative tags. 
 on the oldest 70%, scored on the newest 30%): AUC + calibration by decile. A refit is only adopted when held-out AUC >=
 min_auc and the top decile's actual runner rate is >= 2x the average; otherwise the previous model stays.
 
-PLAN BY TIER (cutoffs = quantiles of the model's own training predictions; tuned on the older half of the history):
-  top    (>= 80th pct): HOLD - sell a third at +15% (covers costs), let the rest run to +75%; -15% stop; 120 min; the
-                         5-minute no-follow-through / volume-fade / sell-spike scalper exits are off. Size 15% of equity x
-                         top_size_mult (1.0 until >= 20 live top-tier trades average > +2%, then +0.25 per learner run up to
-                         1.34 = 20%), x market heat x rolling-edge brake, capped at 20% of equity, 3% of mcap and liquidity.
-  middle (70-80th pct): the current scalp plan (+10% sell-all where the playbook has it) at 1% of equity ($5 minimum).
-  bottom (< 70th pct):  skip.
-Replay (held-out last 40% of scans, brain candidates, one entry per coin per 45 min, targets filled AT the target, gapped
+PLAN BY TIER (round-6 fix, Dec 8; cutoffs = quantiles of the model's own training predictions):
+  top    (P(runner) >= 0.40 AND 5m buy/sell log-ratio >= 0.5; the only slice positive out of sample): HOLD (plan v2) - sell a third at +15% (covers costs), let the
+                         rest run to +75%; -15% stop that ratchets to +2% once the run reached +20% and to +15% once it
+                         reached +35%; 120 min; the scalper exits are off. Size climbs a proof ladder: 2.5% of equity, then
+                         5 / 10 / 15 / 20% one rung per learner run while the last 20 holds average > +2% (down a rung when
+                         the last 10 average < 0), x market heat x rolling-edge brake, then the size governor (pool depth,
+                         drawdown brake; desk/sizing.py) and the hard caps (3% of mcap, liquidity, cash, exposure).
+  middle: off (mid_enabled False) - scalps lost after costs in every slice, train and test. If re-enabled: 80th pct+.
+  everything else:  skip.
+v1 (Dec 7, top >= 80th pct at 15% of equity, no profit lock) lost $246.31 on 29 round-6 holds and was reverted by the watch.
+v1 research replay (held-out last 40% of scans, brain candidates, one entry per coin per 45 min, targets filled AT the target, gapped
 stops at the observed price, 5% round-trip costs): current scalp n=165, -9.17%/trade (-$0.46 at $5) -> conviction plan
 n=123, -6.20%/trade (-$0.31); better in both halves of the held-out window (-11.31 -> -9.68, -6.41 -> -2.62).
 
@@ -35,14 +38,37 @@ from . import clock
 log = logging.getLogger("desk.convrun")
 
 DEFAULTS = {"enabled": True, "live": True, "run_pct": 30.0, "stop_pct": 12.0, "horizon_min": 60, "gap_min": 3,
-            "window_h": 24, "max_rows": 10000, "min_rows": 1500, "l2": 10.0, "skip_q": 0.70, "top_q": 0.80,
-            "min_auc": 0.65, "refit_age_h": 2.0, "top_size_mult_max": 1.34,
-            # tier sizing (owner, Dec 7, $500 wallet): middle tier 1% of equity (= the $5 minimum), top tier 15% of equity
-            # x top_size_mult (1.0 -> 1.34 as live top-tier trades prove out = 15% -> 20%, $75 -> $100), both x market heat
-            # x rolling-edge brake (floor 0.8x), never above top_max_pct_equity or any hard RISK cap (3% of mcap, liquidity...)
-            "scalp_pct_equity": 1.0, "top_pct_equity": 15.0, "top_max_pct_equity": 20.0,
+            "window_h": 24, "max_rows": 10000, "min_rows": 1500, "l2": 10.0,
+            # round-6 fix (Dec 8): only the slice that made money after costs out of sample trades. Walk-forward on 26,255
+            # scan entries (Dec 7 19:38 - Dec 8 11:57 UTC; model fit on the oldest 60%, judged on the newest 40%), every
+            # entry replayed with ~6% round-trip costs + fixed tx fees:
+            #   every scanned entry, hold plan v2:            train -7.50%/trade  test -7.99%
+            #   scalp (+10% / -12%), any slice:               negative in every slice, train and test (-9 to -15%)
+            #   P(runner) >= 0.40 AND 5m buy/sell log-ratio >= 0.5 (buys >= ~1.65x sells), hold plan v2:
+            #                                                 train +6.77% (n=152, 94 coins, quarters +7.88/+5.65)
+            #                                                 test  +6.91% (n=86, 64 coins, halves +6.50/+7.32)
+            #   (graduated train +4.77% / test +20.92% on 3 coins; bonding curve train +7.84% / test +4.85%)
+            # So: HOLD only that slice; the middle (scalp) tier is off (mid_enabled) and everything else is skipped.
+            # The 500+ closed trades agree: no entry slice of them was positive in both time halves under the exits used.
+            "skip_q": 0.80, "top_q": 0.90, "top_min_p": 0.40, "top_min_bsp5": 0.5, "top_stages": [], "mid_enabled": False,
+            "min_auc": 0.65, "refit_age_h": 2.0,
+            # tier sizing (owner, Dec 7, $500 wallet; round-6 fix Dec 8): middle tier 1% of equity (= the $5 minimum).
+            # Top tier climbs a PROOF LADDER instead of starting at 15%: round 6 lost $246 on 29 top-tier holds at
+            # $26-$61 each before any live proof. Rung 0 = 2.5% of equity; one rung up per learner run once the last
+            # ladder_n top-tier holds since the last rung change average > +ladder_up_pct, one rung down when they average
+            # < 0 (ladder_down_n). Both x market heat x rolling-edge brake, then the size governor (pool depth, drawdown
+            # brake, agents.Risk) and every hard RISK cap (3% of mcap, liquidity, cash, exposure).
+            "scalp_pct_equity": 1.0, "top_ladder_pct": [2.5, 5.0, 10.0, 15.0, 20.0], "ladder_n": 20, "ladder_up_pct": 2.0,
+            "ladder_down_n": 10, "top_max_pct_equity": 20.0,
+            "plan_version": 2,
+            # v2 hold plan: same -15% stop / 1/3 at +15% / runner to +75% / 120 min, plus profit locks (stop to +2% once the
+            # run reached +20%, to +15% once it reached +35%). v1 had no protection: 5 of 7 holds that touched +30% ended at
+            # the stop. Replay on round 6 scan paths (120 min): the 27 p >= 0.28 graduated entries +10.41%/trade (v1) ->
+            # +12.69% (older +9.32 / newer +15.83 half); the 29 actual v1 holds -18.09% -> -14.10%. A 25% trail from +50%
+            # on top cut runners (+9.48%), so the trail stays off (activation +500%).
             "plan": {"stop_pct": 15.0, "partial_tp_pct": 15.0, "partial_frac": 0.33, "runner_tp_pct": 75.0,
-                     "time_stop_minutes": 120, "activation_pct": 500.0, "trail_pct": 25.0}}
+                     "time_stop_minutes": 120, "activation_pct": 500.0, "trail_pct": 25.0,
+                     "profit_locks": [[20.0, 2.0], [35.0, 15.0]]}}
 
 NARR_KEYS = ("animal", "ai", "celebrity", "political", "crypto_meta", "meme_culture", "tech_brand")
 FEATS = ["grad", "chg5", "chg1h", "bsp5", "bsp1h", "lv5", "lv1h", "vacc", "age", "lmcap", "liqr", "dd_hi", "up_lo", "chg6m",
@@ -307,6 +333,7 @@ class ConvRun:
                 m = fit_logit(X, y, self.cfg["l2"])
                 p_all = [predict(m, x) for x in X]
                 m.update(skip_thr=quantile(p_all, self.cfg["skip_q"]), top_thr=quantile(p_all, self.cfg["top_q"]),
+                         skip_q=self.cfg["skip_q"], top_q=self.cfg["top_q"],
                          trained_at=clock.iso(), rows=len(data), heldout_auc=rep["heldout_auc"], feats=FEATS,
                          version=int((self.model or {}).get("version", 0)) + 1)
                 self.state["model"] = m
@@ -343,10 +370,20 @@ class ConvRun:
         """Boot: refit if the saved model is missing / old; register the live switch with the learner's revert watch."""
         m = self.model
         age_h = (clock.now() - clock.parse(m["trained_at"])).total_seconds() / 3600 if m and m.get("trained_at") else 1e9
-        if age_h > self.cfg["refit_age_h"]:
+        stale_q = bool(m) and (m.get("skip_q") != self.cfg["skip_q"] or m.get("top_q") != self.cfg["top_q"])
+        if age_h > self.cfg["refit_age_h"] or stale_q:   # tier cutoffs moved: refit so the stored quantiles match
             self.retrain_async()
+        if self.cfg["live"] and self.migrate_v2():
+            log.info("convrun: plan v2 + proof ladder live (rung 0 = %.1f%% of equity)", self.top_pct())
         self.ensure_watch()
+        threading.Thread(target=self._label_bg, name="convrun-label", daemon=True).start()
         return self
+
+    def _label_bg(self):
+        try:
+            self.label_trades(limit=400)
+        except Exception as e:
+            log.warning("convrun trade labelling failed: %s", e)
 
     def ensure_watch(self):
         learner = getattr(self.desk, "learner", None)
@@ -355,8 +392,10 @@ class ConvRun:
         trades = learner.closed_pump()
         base = sum(t["pnl_pct"] for t in trades[-30:]) / len(trades[-30:]) if trades else 0.0
         learner._pending("convrun_live", "conviction_plan", False, True, len(trades), base)
-        learner._decide("convrun_live", "adopt", "conviction plan live: P(runner) tiers - top holds (1/3 at +15%, rest to "
-                        "+75%), middle scalps, bottom skipped (held-out replay -9.17% -> -6.20%/trade)", {"key": "conviction_plan"})
+        learner._decide("convrun_live", "adopt", f"conviction plan v{self.cfg['plan_version']} live: trades ONLY P(runner) >= "
+                        f"{self.cfg['top_min_p']:.0%} with 5m buys >= 1.65x sells, held (1/3 at +15%, rest to +75%, stop "
+                        f"ratchets to +2% after +20% and +15% after +35%), sized {self.top_pct():g}% of equity until proven; "
+                        f"no scalps (walk-forward on 26k scan entries: train +6.77%, test +6.91%/trade after costs)", {"key": "conviction_plan"})
         self.state["watch_registered"] = clock.iso()
         self._save()
         try:
@@ -373,8 +412,18 @@ class ConvRun:
         if not m or not tok.get("price_usd"):
             return None, None
         p = predict(m, features(tok, self.hist.ctx(tok["mint"], tok["price_usd"])))
-        tier = "top" if p >= m["top_thr"] else ("mid" if p >= m["skip_thr"] else "skip")
-        return round(p, 4), tier
+        bsp5 = math.log(((tok.get("buys_5m") or 0) + 1) / ((tok.get("sells_5m") or 0) + 1))
+        return round(p, 4), self.tier_of(p, tok.get("stage"), bsp5)
+
+    def tier_of(self, p, stage=None, bsp5=None):
+        m = self.model or {}
+        c = self.cfg
+        if (p >= max(m.get("top_thr", 1.0), c["top_min_p"]) and (not c["top_stages"] or stage in c["top_stages"])
+                and (c.get("top_min_bsp5") is None or (bsp5 is not None and bsp5 >= c["top_min_bsp5"]))):
+            return "top"
+        if c.get("mid_enabled", True) and p >= m.get("skip_thr", 1.0):
+            return "mid"
+        return "skip"
 
     def annotate(self, tok, d):
         if not d:
@@ -390,16 +439,24 @@ class ConvRun:
 
     def entry_block(self, d):
         if self.live and d.get("conv_tier") == "skip":
-            return (f"conviction: P(runner) {d.get('p_runner', 0):.1%} is below the skip cutoff "
-                    f"{self.model['skip_thr']:.1%} (bottom {self.cfg['skip_q']:.0%})")
+            return (f"conviction: not in the proven slice (needs P(runner) >= {self.cfg['top_min_p']:.0%} and 5m buys >= "
+                    f"{math.exp(self.cfg['top_min_bsp5'] or 0):.2f}x sells; P(runner) {d.get('p_runner', 0):.1%})")
         return None
 
-    def size_mult(self, d):
+    def rung(self):
+        lad = self.cfg["top_ladder_pct"]
+        return max(0, min(int(self.state.get("top_rung", 0) or 0), len(lad) - 1))
+
+    def top_pct(self):
+        """Top-tier share of equity on the current proof-ladder rung (capped at top_max_pct_equity)."""
+        return min(float(self.cfg["top_ladder_pct"][self.rung()]), float(self.cfg["top_max_pct_equity"]))
+
+    def size_mult(self, d):   # kept for callers / reports: current rung relative to rung 0
         if self.live and d.get("conv_tier") == "top":
-            return max(1.0, min(float(self.state.get("top_size_mult", 1.0)), self.cfg["top_size_mult_max"]))
+            return self.top_pct() / float(self.cfg["top_ladder_pct"][0])
         return 1.0
 
-    def tier_size(self, d, equity, caps, regime_mult=1.0, edge_mult=1.0, min_usd=5.0):
+    def tier_size(self, d, equity, caps, regime_mult=1.0, edge_mult=1.0, min_usd=5.0, explore=False):
         """(size, note, binding) from the conviction tier, (None, reason, None) to skip, or None when no live tier applies.
         Middle tier: scalp_pct_equity of equity x regime x edge, floored at the minimum. Top tier: top_pct_equity x top_size_mult
         x regime x edge, capped at top_max_pct_equity of equity. Hard caps (market cap, liquidity, cash,
@@ -411,11 +468,13 @@ class ConvRun:
         if tier == "top":
             cap_eq = equity * self.cfg["top_max_pct_equity"] / 100
             hard["top_equity_cap"] = cap_eq
-            target = equity * self.cfg["top_pct_equity"] / 100 * self.size_mult(d) * float(regime_mult or 1.0) * float(edge_mult or 1.0)
+            target = equity * self.top_pct() / 100 * float(regime_mult or 1.0) * float(edge_mult or 1.0)
         else:
             if "per_coin_cap" in (caps or {}):
                 hard["per_coin_cap"] = caps["per_coin_cap"]
             target = equity * self.cfg["scalp_pct_equity"] / 100 * float(regime_mult or 1.0) * float(edge_mult or 1.0)
+        if explore:   # tuner exploration of a disabled segment stays at the minimum size (round 6: MIAOMIAO, a bonding-
+            target = min_usd   # curve exploration trade, was sized $47 by the top tier and filled at -70%)
         bind = min(hard, key=hard.get) if hard else None
         lim = hard[bind] if bind else target
         if lim < min_usd:
@@ -430,7 +489,7 @@ class ConvRun:
             return {**(base_plan or {}), "stop_pct": p["stop_pct"], "activation_pct": p["activation_pct"], "trail_pct": p["trail_pct"],
                     "time_stop_minutes": p["time_stop_minutes"], "partial_tp_pct": p["partial_tp_pct"],
                     "partial_frac": p["partial_frac"], "runner_tp_pct": p["runner_tp_pct"], "no_green_minutes": None,
-                    "sell_spike_ratio": None, "vol_fade_frac": None}
+                    "sell_spike_ratio": None, "vol_fade_frac": None, "profit_locks": p.get("profit_locks")}
         return dict(base_plan or {})
 
     def trade_fields(self, trade, d):
@@ -441,69 +500,163 @@ class ConvRun:
             out.update(stop=px * (1 - p["stop_pct"] / 100), activation_price=px * (1 + p["activation_pct"] / 100),
                        trail_pct=p["trail_pct"], time_stop_minutes=p["time_stop_minutes"], partial_tp_pct=p["partial_tp_pct"],
                        partial_frac=p["partial_frac"], runner_tp_pct=p["runner_tp_pct"], no_green_minutes=None,
-                       sell_spike_ratio=None, vol_fade_frac=None, exit_variant="conviction_runner", trade_style="hold")
+                       sell_spike_ratio=None, vol_fade_frac=None, profit_locks=p.get("profit_locks"),
+                       exit_variant=f"conviction_runner_v{self.cfg['plan_version']}", trade_style="hold")
         return out
 
     # ---------------------------------------------------------------- learning on live outcomes
     def live_calibration(self):
-        rows = [dict(r) for r in self.db.query("SELECT p_runner, conv_tier, mfe_pct, pnl_pct, pnl_usd FROM trades "
+        """Per tier: predicted vs actual runner rate on closed trades. 'actual_runner_scan' is the model's own target
+        (+run% before -stop% within horizon on the desk's scan prices after entry, independent of how the trade exited);
+        'actual_runner' (trade MFE >= run%) is biased low for scalps that sold at +10%."""
+        rows = [dict(r) for r in self.db.query("SELECT id, p_runner, conv_tier, mfe_pct, pnl_pct, pnl_usd, exit_variant FROM trades "
                                                "WHERE status='closed' AND p_runner IS NOT NULL")]
+        labels = self.state.get("scan_labels") or {}
         tiers = {}
         for r in rows:
-            t = tiers.setdefault(r["conv_tier"] or "?", {"n": 0, "runners": 0, "wins": 0, "pct": 0.0, "usd": 0.0, "pred": 0.0})
+            t = tiers.setdefault(r["conv_tier"] or "?", {"n": 0, "runners": 0, "wins": 0, "pct": 0.0, "usd": 0.0, "pred": 0.0,
+                                                         "ns": 0, "scan": 0, "preds": 0.0})
             t["n"] += 1
             t["runners"] += 1 if (r["mfe_pct"] or 0) >= self.cfg["run_pct"] else 0
             t["wins"] += 1 if (r["pnl_pct"] or 0) > 0 else 0
             t["pct"] += r["pnl_pct"] or 0
             t["usd"] += r["pnl_usd"] or 0
             t["pred"] += r["p_runner"] or 0
+            lb = labels.get(r["id"])
+            if lb is not None:
+                t["ns"] += 1
+                t["scan"] += lb[0]
+                t["preds"] += r["p_runner"] or 0
         return {k: {"n": v["n"], "pred_runner": round(v["pred"] / v["n"], 3), "actual_runner": round(v["runners"] / v["n"], 3),
+                    "scan_labelled": v["ns"], "pred_runner_labelled": round(v["preds"] / v["ns"], 3) if v["ns"] else None,
+                    "actual_runner_scan": round(v["scan"] / v["ns"], 3) if v["ns"] else None,
                     "win_rate": round(100 * v["wins"] / v["n"], 1), "avg_pct": round(v["pct"] / v["n"], 2),
                     "usd_per_trade": round(v["usd"] / v["n"], 3)} for k, v in tiers.items()}
 
+    def label_trades(self, limit=60):
+        """Scan-path label for closed trades opened >= horizon ago (model target, from `snapshots`); cached in state."""
+        labels = dict(self.state.get("scan_labels") or {})
+        cutoff = clock.iso(clock.now() - __import__("datetime").timedelta(minutes=self.cfg["horizon_min"] + 2))
+        rows = [dict(r) for r in self.db.query("SELECT id, mint, opened_at, entry_ref FROM trades WHERE status='closed' AND "
+                                               "p_runner IS NOT NULL AND opened_at <= ? ORDER BY opened_at DESC LIMIT 400", (cutoff,))]
+        todo = [r for r in rows if r["id"] not in labels][:limit]
+        up, dn = 1 + self.cfg["run_pct"] / 100, 1 - self.cfg["stop_pct"] / 100
+        for r in todo:
+            if not r.get("entry_ref"):
+                continue
+            end = clock.iso(clock.parse(r["opened_at"]) + __import__("datetime").timedelta(minutes=self.cfg["horizon_min"]))
+            pts = [x["price"] for x in self.db.query("SELECT price FROM snapshots WHERE mint=? AND ts > ? AND ts <= ? ORDER BY ts",
+                                                     (r["mint"], r["opened_at"], end)) if x["price"]]
+            y = 0
+            for q in pts:
+                q = q / r["entry_ref"]
+                if q >= up:
+                    y = 1
+                    break
+                if q <= dn:
+                    break
+            labels[r["id"]] = [y, len(pts)]
+        keep = {r["id"] for r in rows}
+        self.state["scan_labels"] = {k: v for k, v in labels.items() if k in keep}
+        if todo:
+            self._save()
+        return len(todo)
+
+    def holds_since_rung(self):
+        """Closed v2+ top-tier holds since the last ladder change (oldest first)."""
+        since = self.state.get("rung_since") or self.state.get("v2_since") or "1970"
+        rows = [dict(r) for r in self.db.query("SELECT pnl_pct, closed_at, exit_variant FROM trades WHERE status='closed' AND "
+                                               "conv_tier='top' AND opened_at >= ? ORDER BY closed_at ASC", (since,))]
+        return [r for r in rows if (r.get("exit_variant") or "").startswith("conviction_runner_v")]
+
+    def ladder_step(self):
+        """Proof ladder: one rung up when the last ladder_n holds since the last change average > ladder_up_pct, one rung
+        down when the last ladder_down_n average < 0. Returns a decision text or None."""
+        h = [r["pnl_pct"] or 0 for r in self.holds_since_rung()]
+        cur, lad = self.rung(), self.cfg["top_ladder_pct"]
+        want, why = cur, None
+        if len(h) >= self.cfg["ladder_n"] and sum(h[-self.cfg["ladder_n"]:]) / self.cfg["ladder_n"] > self.cfg["ladder_up_pct"]:
+            want = min(cur + 1, len(lad) - 1)
+            why = f"last {self.cfg['ladder_n']} top-tier holds {sum(h[-self.cfg['ladder_n']:]) / self.cfg['ladder_n']:+.1f}%/trade"
+        elif len(h) >= self.cfg["ladder_down_n"] and sum(h[-self.cfg["ladder_down_n"]:]) / self.cfg["ladder_down_n"] < 0:
+            want = max(cur - 1, 0)
+            why = f"last {self.cfg['ladder_down_n']} top-tier holds {sum(h[-self.cfg['ladder_down_n']:]) / self.cfg['ladder_down_n']:+.1f}%/trade"
+        if want == cur:
+            return None
+        self.state["top_rung"], self.state["rung_since"] = want, clock.iso()
+        self._save()
+        return f"top-tier size {lad[cur]:g}% -> {lad[want]:g}% of equity ({why})"
+
+    def migrate_v2(self):
+        """One time (round-6 fix): plan v2 + proof ladder. The v1 plan was reverted by the learner's watch after round 6
+        lost $246 on 29 holds; v2 goes live again at rung 0 (2.5% of equity) under a fresh revert watch."""
+        if self.state.get("v2_since"):
+            return False
+        self.state.update(v2_since=clock.iso(), top_rung=0, rung_since=clock.iso(), live_override=None, watch_registered=None,
+                          v1_note="v1 hold plan reverted live in round 6: 29 holds, 2 runner exits, -$246.31")
+        self.state.pop("top_size_mult", None)
+        self._save()
+        return True
+
     def learn(self):
-        """Learner hook (every 30 closes): refit on new scans (traded + skipped coins) and tune the top-tier size multiplier."""
+        """Learner hook (every 30 closes): refit on new scans (traded + skipped coins), label closed trades on scan paths,
+        step the top-tier proof ladder."""
         out = []
         self.retrain_async()
+        try:
+            self.label_trades()
+        except Exception as e:
+            log.warning("convrun trade labelling failed: %s", e)
         lab = getattr(self.desk, "lab", None)
         if not self.live and self.model is not None and self.state.get("live_override") is False and lab is not None:
             try:   # reverted earlier: switch back on when the shadow lab shows the conviction plan beating the current plan
                 if "conviction_plan" in lab.report()["promotable"]:
                     self.state["live_override"], self.state["watch_registered"] = None, None
+                    self.state["top_rung"], self.state["rung_since"] = 0, clock.iso()
                     self._save()
                     self.ensure_watch()
                     out.append(("convrun_live", "conviction plan re-promoted from the shadow lab (beat the current plan "
                                                 "on $/candidate overall and in the newer half)"))
             except Exception as e:
                 log.warning("convrun promotion check failed: %s", e)
-        cal = self.live_calibration().get("top") or {}
-        cur = float(self.state.get("top_size_mult", 1.0))
-        if cal.get("n", 0) >= 20:
-            want = min(self.cfg["top_size_mult_max"], cur + 0.25) if cal["avg_pct"] > 2.0 else (1.0 if cal["avg_pct"] < 0 else cur)
-            if want != cur:
-                self.state["top_size_mult"] = want
-                self._save()
-                out.append(("convrun_size", f"top-tier size x{cur:.2f} -> x{want:.2f} ({cal['n']} live top-tier trades, "
-                                            f"{cal['avg_pct']:+.1f}%/trade)"))
+        if self.live:
+            msg = self.ladder_step()
+            if msg:
+                out.append(("convrun_size", msg))
         return out
 
     # ---------------------------------------------------------------- reporting
     def summary(self):
         m = self.model or {}
         rep = self.state.get("last_report") or {}
+        h = [r["pnl_pct"] or 0 for r in self.holds_since_rung()] if self.model else []
         out = {"live": self.live, "target": f"P(+{self.cfg['run_pct']:.0f}% before -{self.cfg['stop_pct']:.0f}%) within "
                                             f"{self.cfg['horizon_min']} min",
                "model": {k: m.get(k) for k in ("version", "trained_at", "rows", "heldout_auc")} if m else None,
-               "thresholds": {"skip_below": round(m["skip_thr"], 4), "top_from": round(m["top_thr"], 4)} if m else None,
-               "top_plan": self.cfg["plan"], "top_size_mult": self.state.get("top_size_mult", 1.0),
+               "thresholds": {"skip_below": round(m["skip_thr"], 4), "top_from": round(max(m["top_thr"], self.cfg["top_min_p"]), 4),
+                              "top_q": self.cfg["top_q"], "skip_q": self.cfg["skip_q"], "top_min_p": self.cfg["top_min_p"],
+                              "top_stages": self.cfg["top_stages"], "model_quantiles": [m.get("skip_q"), m.get("top_q")]} if m else None,
+               "top_plan": self.cfg["plan"], "plan_version": self.cfg["plan_version"], "v2_since": self.state.get("v2_since"),
                "sizing": {"skip": 0, "mid_pct_equity": self.cfg["scalp_pct_equity"],
-                          "top_pct_equity": round(self.cfg["top_pct_equity"] * self.size_mult({"conv_tier": "top"}), 2),
-                          "top_max_pct_equity": self.cfg["top_max_pct_equity"],
-                          "times": "market heat x rolling-edge brake (0.8-1.5x); minimum $5",
+                          "top_pct_equity": self.top_pct(), "ladder_pct": self.cfg["top_ladder_pct"], "rung": self.rung(),
+                          "holds_since_rung": len(h), "holds_since_rung_avg_pct": round(sum(h) / len(h), 2) if h else None,
+                          "ladder_rule": f"up one rung when the last {self.cfg['ladder_n']} holds average > "
+                                         f"+{self.cfg['ladder_up_pct']:g}%, down one when the last {self.cfg['ladder_down_n']} "
+                                         f"average < 0",
+                          "times": "market heat x rolling-edge brake (0.8-1.5x), then pool depth x drawdown brake; minimum $5",
                           "rule": "caps always apply (3% of mcap, liquidity, cash, exposure); skip if they force < minimum"},
                "last_refit": {k: rep.get(k) for k in ("ts", "rows", "heldout_n", "heldout_auc", "heldout_runner_rate",
                                                       "top_decile_runner_rate", "adopted", "why", "seconds")},
                "heldout_calibration": rep.get("calibration"), "refits": self.state.get("reports"), "busy": self._busy}
+        try:
+            from . import sizing
+            gc = sizing.cfg_of(getattr(self.desk, "cfg", {}))
+            dd = sizing.round_drawdown_pct(self.desk)
+            out["size_governor"] = {"round_drawdown_pct": round(dd, 1), "drawdown_mult": sizing.dd_mult(dd, gc["dd_brakes"]),
+                                    "dd_brakes": gc["dd_brakes"], "full_depth_usd": gc["full_depth_usd"],
+                                    "depth_min_mult": gc["depth_min_mult"], "max_pct_of_liq": gc["max_pct_of_liq"]}
+        except Exception as e:
+            out["size_governor"] = {"error": str(e)[:120]}
         try:
             out["live_calibration"] = self.live_calibration()
         except Exception as e:
@@ -518,5 +671,6 @@ class ConvRun:
         top = (self.live_calibration().get("top") or {})
         return (f"Conviction = P(runner): v{m.get('version')} on {m.get('rows')} entries, held-out AUC {m.get('heldout_auc')}, "
                 f"top decile {rep.get('top_decile_runner_rate')} vs {rep.get('heldout_runner_rate')} runners; "
-                f"{'LIVE' if self.live else 'shadow'}; top tier live {top.get('n', 0)} trades "
-                f"{top.get('avg_pct', 0):+.1f}%/trade")
+                f"{'LIVE' if self.live else 'shadow'} (plan v{self.cfg['plan_version']}, top tier {self.top_pct():g}% of equity); "
+                f"top tier live {top.get('n', 0)} trades {top.get('avg_pct', 0):+.1f}%/trade, runner rate on scans "
+                f"{top.get('actual_runner_scan')} vs predicted {top.get('pred_runner_labelled')}")
