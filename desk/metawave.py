@@ -29,7 +29,9 @@ DEFAULTS = {"enabled": True, "theme_hours": 6.0, "theme_min_coins": 2, "max_age_
             "size_mult": 3.0, "small_pool_usd": 15000.0, "small_pool_mult": 0.67, "resignal_min": 30.0}
 
 STOP = {"the", "coin", "token", "sol", "solana", "pump", "fun", "official", "real", "inu", "cat", "dog", "meme", "doge",
-        "pepe", "baby", "new", "ai", "on", "of", "and", "for", "to", "a", "in", "is", "my", "it", "by", "v2", "ca", "x"}
+        "pepe", "baby", "new", "ai", "on", "of", "and", "for", "to", "a", "in", "is", "my", "it", "by", "v2", "ca", "x",
+        "buy", "sell", "money", "world", "million", "billion", "lives", "matter", "secrets", "just", "get", "you",
+        "all", "one", "big", "man", "guy", "life", "day", "time", "first", "last", "best", "king", "this", "that"}
 
 
 def words(tok):
