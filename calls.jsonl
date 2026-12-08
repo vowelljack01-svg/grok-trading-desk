@@ -3,3 +3,6 @@
 {"id": "20261208T1943Z-w1", "mint": "GRApsJGp5GX9YNihrWLrW29QH1KLKdLd58uGqrriBAGS", "withdraw": "20261208T1934Z-smooth", "why": "rug_hard: one wallet 90% of supply"}
 {"id": "20261208T1943Z-w2", "mint": "GRApsJGp5GX9YNihrWLrW29QH1KLKdLd58uGqrriBAGS", "withdraw": "20261208T1938Z-smooth2", "why": "rug_hard: one wallet 90% of supply"}
 {"id": "20261208T1947Z-jim", "mint": "seih88PkJUA1mi1KbqJpzKujmaDPsmomBDW5iqr4udn", "symbol": "jim", "conviction": 6, "why": "Jim Rainbow: holders pass (top 14.6%), single pool $43.8k, $55 avg trade, +232% 6h; pullback only; flip if pool <$25k"}
+{"id": "20261208T2016Z-eth-short", "chain": "hl", "coin": "ETH", "side": "short", "usd": 10, "lev": 3, "sl_pct": 3, "tp_pct": 4, "max_minutes": 240, "conviction": 5, "why": "ETH -1.1% 24h vs BTC +0.3% while longs pay 11% APR: crowded and weak, no ETH catalyst; flat before FOMC"}
+{"id": "20261208T2016Z-skhx-short", "chain": "hl", "coin": "xyz:SKHX", "side": "short", "usd": 10, "lev": 2, "sl_pct": 4, "tp_pct": 5, "max_minutes": 240, "conviction": 4, "why": "SK Hynix perp +3.7% with funding 79.5% APR: crowded long, fade + collect funding"}
+{"id": "20261208T2016Z-brent-long", "chain": "hl", "coin": "xyz:BRENTOIL", "side": "long", "usd": 10, "lev": 2, "sl_pct": 3, "tp_pct": 4, "max_minutes": 240, "conviction": 4, "why": "Brent funding -317% APR: shorts crowded and paying, squeeze/carry long"}
