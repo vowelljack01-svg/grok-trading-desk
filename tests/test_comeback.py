@@ -29,7 +29,7 @@ def tok(mc, liq=30_000, stage="graduated", sym="RUN"):
 
 def test_add_track_pullback_and_persist():
     db, clk = DB(), Clock()
-    w = Watch(db, {}, clock=clk)
+    w = Watch(db, {"comeback": {"min_hours_since_peak": 6, "min_drawdown_pct": 35}}, clock=clk)
     w.observe({"small": tok(100_000), "curve": tok(400_000, stage="bonding_curve"), "run": tok(300_000)})
     assert set(w.coins) == {"run"}
     w.observe({"run": tok(900_000)})            # new peak
@@ -68,3 +68,24 @@ def test_revival_signal_rejects_micro_buy_bot():
          "sells_1h": 889, "buys_24h": 9000, "sells_24h": 3000}
     sig, why = revival.signal(t, rcfg)
     assert sig is None and any("micro-buy" in w for w in why)
+
+
+def test_defaults_60_24_and_stale_refresh_through_revival(monkeypatch):
+    from desk import data
+    import types
+    clk = Clock()
+    w = Watch(None, {}, clock=clk)
+    w.observe({"m": tok(500_000)})
+    clk.t += 25 * 3600                              # coin dropped off the main scan; never re-read
+    assert w.pulled_back() == [] and w.stale() == ["m"]
+    monkeypatch.setattr(revival, "discover", lambda r: ({}, {}, []))
+    monkeypatch.setattr(revival, "token_pairs", lambda ms: {m: [{"pairCreatedAt": 0}] for m in ms})
+    monkeypatch.setattr(data, "build_token", lambda m, ps: {"mint": m, "symbol": "M", "price_usd": 1, "mcap": 150_000,
+                                                             "liq_usd": 20_000, "vol_24h": 50_000, "stage": "graduated"})
+    rs = revival.RevivalStrategy.__new__(revival.RevivalStrategy)
+    rs.desk, rs.rcfg = types.SimpleNamespace(comeback=w), revival.cfg_of({})
+    toks, stats, _ = rs.load_universe()
+    s = w.stats("m")
+    assert s["drawdown_pct"] == 70.0 and s["pool_vs_peak"] == 0.67
+    assert w.pulled_back() == ["m"] and stats["by_source"]["comeback"] == 1
+    assert toks[0]["comeback"]["h_since_peak"] == 25.0

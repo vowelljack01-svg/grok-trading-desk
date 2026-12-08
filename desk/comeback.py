@@ -19,7 +19,10 @@ log = logging.getLogger("desk.comeback")
 
 META_KEY = "comeback_watch"
 DEFAULTS = {"enabled": True, "min_peak_mcap": 250_000, "min_peak_liq": 16_000, "keep_days": 7, "max_coins": 300,
-            "min_hours_since_peak": 6.0, "min_drawdown_pct": 35.0, "log_every_s": 3600,
+            # Grok replay Dec 8 (120 traded grads, 1h GeckoTerminal history, +100%/-40%/72h exits, rugs -99%):
+            # 35%/6h -$0.065 per $1 (61 trades, loses both halves); 60%/24h +$0.114 (27, wins both halves)
+            "min_hours_since_peak": 24.0, "min_drawdown_pct": 60.0, "log_every_s": 3600,
+            "refresh_after_s": 1800, "refresh_per_cycle": 60,
             # relaxed revival universe for watched coins (they are younger/smaller than the 3-day, $500k revival floor)
             "min_age_days": 0.25, "min_mcap_usd": 60_000, "min_liquidity_usd": 15_000}
 
@@ -68,24 +71,33 @@ class Watch:
             if w is None:
                 if mc >= self.cfg["min_peak_mcap"] and liq >= self.cfg["min_peak_liq"] and t.get("stage") != "bonding_curve":
                     self.coins[m] = {"symbol": (t.get("symbol") or "").strip(), "added": now, "peak": mc, "peak_at": now,
-                                     "low": mc, "low_at": now, "now": mc, "at": now}
+                                     "low": mc, "low_at": now, "now": mc, "at": now,
+                                     "peak_liq": liq, "liq": liq, "peak_vol24": t.get("vol_24h") or 0, "vol24": t.get("vol_24h") or 0}
                     log.info("COMEBACK_ADD %s", json.dumps({"mint": m, "symbol": t.get("symbol"), "mcap": mc, "liq": liq}))
                     changed = True
             elif mc:
-                self.update(m, mc, now)
+                self.update(m, mc, now, liq=liq, vol24=t.get("vol_24h"))
                 changed = True
         self._prune(now)
         if changed:
             self._save()
 
     @_locked
-    def update(self, m, mc, now=None):
+    def update(self, m, mc, now=None, liq=None, vol24=None):
         w = self.coins.get(m)
         if not w or not mc:
             return
         now = now or self.clock()
+        if liq is not None:
+            w["liq"] = liq
+        if vol24 is not None:
+            w["vol24"] = vol24
         if mc > w["peak"]:
             w.update(peak=mc, peak_at=now, low=mc, low_at=now)   # new high resets the pullback
+            if liq is not None:
+                w["peak_liq"] = liq
+            if vol24 is not None:
+                w["peak_vol24"] = max(vol24, w.get("peak_vol24") or 0)
         elif mc < w["low"]:
             w.update(low=mc, low_at=now)
         w.update(now=mc, at=now)
@@ -107,7 +119,17 @@ class Watch:
         return {"symbol": w["symbol"], "peak": w["peak"], "low": w["low"], "now": w["now"],
                 "drawdown_pct": round(100 * (1 - w["low"] / w["peak"]), 1) if w["peak"] else 0.0,
                 "off_low_x": round(w["now"] / w["low"], 2) if w["low"] else None,
-                "h_since_peak": round((now - w["peak_at"]) / 3600, 1)}
+                "h_since_peak": round((now - w["peak_at"]) / 3600, 1),
+                # Grok's untested separators, logged on every comeback buy for the day-end grade
+                "pool_vs_peak": round(w["liq"] / w["peak_liq"], 2) if w.get("peak_liq") and w.get("liq") is not None else None,
+                "vol24_vs_peak": round(w["vol24"] / w["peak_vol24"], 2) if w.get("peak_vol24") and w.get("vol24") is not None else None}
+
+    @_locked
+    def stale(self, now=None):
+        """Watched coins not re-read lately (dropped off the main scan): revival re-reads them so lows/drawdowns stay true."""
+        now = now or self.clock()
+        old = sorted((w["at"], m) for m, w in self.coins.items() if now - w["at"] >= self.cfg["refresh_after_s"])
+        return [m for _, m in old[: self.cfg["refresh_per_cycle"]]]
 
     @_locked
     def pulled_back(self, now=None):
