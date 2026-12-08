@@ -232,6 +232,9 @@ def universe_fails(tok, rcfg):
         f.append(f"major/stable excluded ({sym})")
     if tok.get("stage") == "bonding_curve":
         f.append("still on bonding curve")
+    if "comeback" in (tok.get("sources") or []):   # proven coin on the comeback watchlist: younger/smaller allowed
+        cb = tok.get("comeback_cfg") or {}
+        u = {**u, **{k: cb[k] for k in ("min_age_days", "min_mcap_usd", "min_liquidity_usd") if k in cb}}
     age = tok.get("token_age_days")
     if age is None or age < u["min_age_days"]:
         f.append(f"too young ({'?' if age is None else f'{age:.1f}'}d < {u['min_age_days']}d)")
@@ -290,6 +293,7 @@ def signal(tok, rcfg):
         why.append(f"social score {soc:.0f} < {s['min_social_score']}")
     if why:
         return None, why
+    cb = tok.get("comeback")
     strength = (max(spike_5m, spike_1h) + min(c1h, 50) / 5 + (min(ratio, 3) - 1) * 2 + txn_accel + soc / 25)
     return {"strategy": NAME, "strength": round(strength, 2), "vol_spike_5m": round(spike_5m, 2),
             "vol_spike_1h": round(spike_1h, 2), "chg_1h": c1h, "chg_5m": c5, "buy_sell_1h": round(ratio, 2),
@@ -297,7 +301,10 @@ def signal(tok, rcfg):
             "boost": tok.get("boost"), "links": tok.get("links"), "sources": tok.get("sources"),
             "token_age_days": round(tok["token_age_days"], 1) if tok.get("token_age_days") is not None else None,
             "liq": tok.get("liq_usd"), "mcap": tok.get("mcap"),
-            "text": (f"[revival] vol spike 5m {spike_5m:.1f}x / 1h {spike_1h:.1f}x, 1h {c1h:+.1f}%, 5m {c5:+.1f}%, "
+            "comeback": cb,
+            "text": ((f"[revival] comeback (peak {strategy.kfmt(cb['peak'])}, -{cb['drawdown_pct']:.0f}% to low, "
+                      f"{cb['off_low_x']}x off low, {cb['h_since_peak']}h since peak) " if cb else "[revival] ") +
+                     f"vol spike 5m {spike_5m:.1f}x / 1h {spike_1h:.1f}x, 1h {c1h:+.1f}%, 5m {c5:+.1f}%, "
                      f"buys/sells 1h {b1}/{s1}, txns {txn_accel:.1f}x, social {soc:.0f}")}, None
 
 
@@ -538,7 +545,13 @@ class RevivalStrategy:
 
     def load_universe(self):
         found, src, errs = discover(self.rcfg)
-        mints = list(found)[: self.rcfg["universe"].get("max_lookup_mints", 120)]
+        cb = getattr(self.desk, "comeback", None)
+        back = cb.pulled_back() if cb is not None else []
+        for m in back:   # watched proven coins that pulled back: always looked up, ahead of the discovery lists
+            found.setdefault(m, {"sources": set(), "links": set(), "boost": 0.0})["sources"].add("comeback")
+        if back:
+            src["comeback"] = len(back)
+        mints = (back + [m for m in found if m not in set(back)])[: self.rcfg["universe"].get("max_lookup_mints", 120) + len(back)]
         pairs = token_pairs(mints) if mints else {}
         toks = []
         for m in mints:
@@ -547,7 +560,12 @@ class RevivalStrategy:
             t = data.build_token(m, ps)
             if not t or not t.get("price_usd"):
                 continue
-            toks.append(enrich(t, ps, found.get(m)))
+            t = enrich(t, ps, found.get(m))
+            if cb is not None and m in cb.coins:
+                cb.update(m, t.get("mcap"))
+                if "comeback" in t["sources"]:
+                    t["comeback"], t["comeback_cfg"] = cb.stats(m), cb.cfg
+            toks.append(t)
         return toks, {"discovered": len(found), "looked_up": len(mints), "usable": len(toks), "by_source": src}, errs
 
     def cycle(self):
