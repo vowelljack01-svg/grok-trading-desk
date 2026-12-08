@@ -49,6 +49,12 @@ def test_ten_concurrent_positions_at_ten_percent(ldesk):
 def test_curve_coins_traded_and_tagged(ldesk):
     add_coins(ldesk, 2, stage="bonding_curve")
     r = ldesk.scan_cycle()
+    assert r["opened"] == []   # wins pass: curve_momentum direct entries are off (they wait for a confirmed pullback)
+    ldesk.brain.state["disabled_playbooks"] = ["fresh_launch"]
+    ldesk.brain.waitlist.clear()
+    from desk import clock
+    clock.set_now(clock.now() + __import__("datetime").timedelta(minutes=5))
+    r = ldesk.scan_cycle()
     assert len(r["opened"]) == 2
     t = r["opened"][0]
     assert t["stage"] == "bonding_curve" and t["slippage_pct"] == 3.0

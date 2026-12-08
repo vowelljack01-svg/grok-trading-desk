@@ -1,0 +1,36 @@
+"""Wins pass (Dec 7): scalp take-profit (sell all at +10% on post_migration / curve_momentum) and curve_momentum direct entries off."""
+import json, os
+
+from desk import brain, exits
+from desk.conviction import Conviction
+
+
+def test_scalp_tp_plans():
+    for pb in ("post_migration", "curve_momentum"):
+        assert brain.PLAYBOOKS[pb]["partial_tp_pct"] == 10 and brain.PLAYBOOKS[pb]["partial_frac"] == 1.0
+    for pb in ("graduated_trend", "curve_dip", "fresh_launch"):   # replay did not support it there
+        assert brain.PLAYBOOKS[pb]["partial_tp_pct"] == 25 and brain.PLAYBOOKS[pb]["partial_frac"] == 0.5
+    assert Conviction.HOLD_PLAN["partial_frac"] < 1   # hold-style trades still let runners run
+
+
+def test_live_scalp_tp_closes_whole_position(desk):
+    t = {"id": "x", "entry_ref": 1.0, "partial_tp_pct": 10, "partial_frac": 1.0, "partial_taken": False}
+    tok = {"buys_5m": 5, "sells_5m": 5, "vol_5m": 1000}
+    assert desk._playbook_actions(dict(t), tok, 1.05, 2.0) == (None, None)
+    reason, px = desk._playbook_actions(dict(t), tok, 1.11, 2.0)
+    assert reason.startswith("scalp take-profit") and px == 1.11
+
+
+def test_replay_scalp_tp_banks_everything():
+    trade = {"entry_ref": 1.0, "fill_price": 1.0, "slippage_pct": 0, "fee_pct": 0, "pnl_pct": -20.0}
+    path = [{"t_min": 0.1, "mid": 1.05}, {"t_min": 0.5, "mid": 1.12}, {"t_min": 1.0, "mid": 0.7}, {"t_min": 1.2, "mid": 0.7, "event": "close"}]
+    plan = {**brain.PLAYBOOKS["post_migration"], "vol_fade_frac": None}
+    r = exits.replay(trade, path, plan)
+    assert abs(r["pnl_pct"] - 12.0) < 1e-6          # sold all at +12%, the later dump costs nothing
+    half = exits.replay(trade, path, {**plan, "partial_tp_pct": 25, "partial_frac": 0.5})
+    assert half["pnl_pct"] < 0                       # old plan: never hit +25%, rode it down to the stop
+
+
+def test_curve_momentum_direct_entries_off_in_config():
+    cfg = json.load(open(os.path.join(os.path.dirname(__file__), "..", "config.json")))
+    assert "curve_momentum" in cfg["brain"]["disabled_playbooks"] and "fresh_launch" in cfg["brain"]["disabled_playbooks"]

@@ -187,8 +187,10 @@
     "ext_candle_pct": 15.0,
     "picky": true,
     "disabled_playbooks": [
-      "fresh_launch"
-    ]
+      "fresh_launch",
+      "curve_momentum"
+    ],
+    "_note3": "wins pass (Dec 7): curve_momentum direct entries off (30 trades, 13% win rate, -13%/trade; R3+R4 21 trades 10% WR, -17%); post_migration/curve_momentum scalps sell all at +10%"
   },
   "learner": {
     "enabled": true,

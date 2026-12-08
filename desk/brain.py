@@ -58,15 +58,20 @@ FEATURE_TEXT = {"curve": "bonding-curve coin", "m5": "5m momentum", "chase": "al
 # that fraction of the entry-time 5m volume -- "sell when volume dries up" (research pass, Dec 7).
 # Exit plans per playbook. Curve plans add a 3-minute no-follow-through exit and a half take-profit at +25%:
 # replay on 31 recorded curve paths: -20.0%/trade vs -24.7% baseline (older 60%: -17.9 vs -23.1; newest 40%: -22.9 vs -27.0).
+# Wins pass (Dec 7, 263 recorded paths): post_migration / curve_momentum scalps sell EVERYTHING at +10% (partial_frac 1.0)
+# instead of half at +25% -- too many went +10-20% green then closed red. Replay R3+R4 (n=138): win rate 25.4% -> 32.6%,
+# avg -8.9% -> -6.0%/trade; held-out newest 79: 24.1% -> 31.6%, -8.9% -> -6.0%. post_migration alone (n=30): 40% -> 70% WR,
+# -12.3% -> -1.8%. Hold-style trades keep the conviction HOLD plan (a third out at 2x).
+SCALP_TP = {"partial_tp_pct": 10, "partial_frac": 1.0}
 PLAYBOOKS = {
     "fresh_launch":    {"stop_pct": 12, "activation_pct": 30, "trail_pct": 10, "time_stop_minutes": 15, "no_green_minutes": 3,
                         "partial_tp_pct": 25, "partial_frac": 0.5, "sell_spike_ratio": 2.5, "vol_fade_frac": 0.3},
     "curve_momentum":  {"stop_pct": 12, "activation_pct": 30, "trail_pct": 10, "time_stop_minutes": 30, "no_green_minutes": 3,
-                        "partial_tp_pct": 25, "partial_frac": 0.5, "sell_spike_ratio": 2.5, "vol_fade_frac": 0.3},
+                        **SCALP_TP, "sell_spike_ratio": 2.5, "vol_fade_frac": 0.3},
     "curve_dip":       {"stop_pct": 12, "activation_pct": 25, "trail_pct": 10, "time_stop_minutes": 30, "no_green_minutes": 5,
                         "partial_tp_pct": 25, "partial_frac": 0.5, "sell_spike_ratio": 2.5, "vol_fade_frac": 0.3},
     "post_migration":  {"stop_pct": 12, "activation_pct": 25, "trail_pct": 10, "time_stop_minutes": 45, "no_green_minutes": None,
-                        "partial_tp_pct": 25, "partial_frac": 0.5, "sell_spike_ratio": 3.0, "vol_fade_frac": 0.3},
+                        **SCALP_TP, "sell_spike_ratio": 3.0, "vol_fade_frac": 0.3},
     "graduated_trend": {"stop_pct": 12, "activation_pct": 25, "trail_pct": 10, "time_stop_minutes": 45, "no_green_minutes": None,
                         "partial_tp_pct": 25, "partial_frac": 0.5, "sell_spike_ratio": 3.0, "vol_fade_frac": 0.3},
 }

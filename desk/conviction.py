@@ -260,6 +260,8 @@ def explain(t, path):
     if won:
         if "trail" in reason:
             cause = "won: trailed out after a run"
+        elif "scalp take-profit" in reason:
+            cause = "won: scalp take-profit"
         elif t.get("partial_taken"):
             cause = "won: banked a partial, rest exited"
         else:

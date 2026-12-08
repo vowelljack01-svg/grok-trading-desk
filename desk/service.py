@@ -337,6 +337,8 @@ class Desk:
             return t["dev_exit"], mid
         tp, frac = t.get("partial_tp_pct"), t.get("partial_frac")
         if tp and frac and not t.get("partial_taken") and mid >= t["entry_ref"] * (1 + tp / 100):
+            if frac >= 0.999:   # scalp take-profit: the whole position goes at the target
+                return f"scalp take-profit (+{tp:.0f}% target hit, sold all)", mid
             self.executor.partial(t, mid, frac, f"partial take-profit: +{tp:.0f}% target hit, selling {frac:.0%}, trailing the rest")
         sr = t.get("sell_spike_ratio")
         b, s_ = tok.get("buys_5m"), tok.get("sells_5m")
