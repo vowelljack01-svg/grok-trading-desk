@@ -80,7 +80,11 @@ DEFAULTS = {"shadow_weight": 0.5, "enabled": True, "explore_pct": 0.15, "ridge_l
             "q_full": 0.65, "q_small": 0.25, "skip_ev_pct": -35.0, "pullback_pct": 12.0, "bounce_pct": 3.0,
             "confirm_up_pct": 3.0, "wait_minutes": 15, "recent_high_minutes": 15, "min_bs_confirm": 1.0,
             "ext_5m_pct": 30.0, "ext_candle_pct": 15.0, "near_high_pct": 5.0,
-            "candles": True, "candle_wait_s": 4.0, "candle_calls_per_scan": 4, "max_dip_pct": 40.0, "confirm_ticks": 2, "fresh_grad_minutes": 10}
+            "candles": True, "candle_wait_s": 4.0, "candle_calls_per_scan": 4, "max_dip_pct": 40.0, "confirm_ticks": 2, "fresh_grad_minutes": 10,
+            # wins pass 2 (Dec 7) entry gates, replay on 258 trades (older/newer halves both improve, see commit):
+            #   R5 skip confirmed-pullback entries on bonding-curve coins (21 trades, 24% WR, -18%/trade, -$0.40/trade)
+            #   R6 need buyers >= ~1.1x sellers over 5m: log((buys+1)/(sells+1)) >= 0.1 (below that: 92 trades -13%/trade)
+            "skip_curve_confirmed": True, "min_bsp_5m": 0.1}
 
 
 def _clip(x, lo, hi):
@@ -369,6 +373,12 @@ class Brain:
                 action, mult = "enter_small", 0.5
             else:
                 action, mult = "wait_confirm", 0.0
+            if action in ("enter", "enter_small"):
+                bsp = math.log((_num(f.get("buys_5m")) + 1) / (_num(f.get("sells_5m")) + 1))
+                if confirmed and f.get("stage") == "bonding_curve" and self.cfg.get("skip_curve_confirmed"):
+                    action, mult, rule = "skip", 0.0, "R5"
+                elif self.cfg.get("min_bsp_5m") is not None and bsp < self.cfg["min_bsp_5m"]:
+                    action, mult, rule = ("skip" if confirmed else "wait_confirm"), 0.0, "R6"
             cell = f"{pb}|{'confirmed' if confirmed else 'direct'}"
             cmult = float((self.state.get("cell_mult") or {}).get(cell, 1.0))
             explore = False
@@ -394,7 +404,12 @@ class Brain:
                 why = f"picky mode: score {ev:+.1f} is not in the top band (need {qf:+.1f}): waiting for a higher print"
             elif rule == "R3":
                 why = f"rule R3: migrated {_num(f.get('age_min')):.0f}m ago (post-migration dump window) - waiting for a higher print"
-            if confirmed:
+            elif rule == "R5":
+                why = "rule R5: confirmed pullbacks on bonding-curve coins keep losing (-18%/trade) - skipped"
+            elif rule == "R6":
+                why = (f"rule R6: sellers in control (5m buys {_num(f.get('buys_5m')):.0f} vs sells {_num(f.get('sells_5m')):.0f}) - "
+                       f"need buyers ahead first")
+            if confirmed and rule not in ("R5", "R6"):
                 why = f"confirmed after waiting ({(signal or {}).get('wait_kind', 'wait')}; {(signal or {}).get('confirm_how') or 'price'})"
             if mult > 0 and not explore:
                 mult = round(mult * cmult, 3)     # learner: playbook x entry-kind size multiplier

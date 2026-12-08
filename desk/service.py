@@ -74,6 +74,8 @@ class Desk:
         except Exception as e:
             errs.append(f"dexscreener lookup: {str(e)[:80]}")
         self.scan_errors = errs
+        if errs:   # say WHY a cycle counted errors (source discovery / lookup failures are skipped, the scan goes on)
+            log.warning("cycle %s data errors (non-fatal, source skipped this cycle): %s", self.cycle_no, " | ".join(errs[:5]))
         self.universe_stats = {"discovered": len(mints), "usable": len(toks), "by_source": src}
         with self.book.lock:
             self.book.enforce_daily_loss()

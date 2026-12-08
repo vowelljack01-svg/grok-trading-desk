@@ -44,3 +44,34 @@ def test_medium_hold_on_scalp_playbook_takes_scalp_tp_high_keeps_runner():
     assert high["partial_tp_pct"] == 100 and high["partial_frac"] < 1
     gt = Conviction.hold_exits(brain.PLAYBOOKS["graduated_trend"], "medium")   # not a scalp-TP playbook: hold plan as before
     assert gt["partial_tp_pct"] == 100
+
+
+def _picky_brain(desk, score):
+    b = desk.brain
+    b.rng.random = lambda: 0.99
+    b.cfg["picky"] = True
+    b.recent_scores = list(range(-30, 30))
+    b.predict = lambda x, weights=None: score
+    m = list(desk.md.toks)[0]
+    return b, desk.md.lookup([m])[m]
+
+
+def test_r6_needs_buyers_ahead(desk):
+    b, base = _picky_brain(desk, 20.0)
+    ok = b.decide({**base, "stage": "graduated", "pair_age_min": 300.0, "chg_5m": 3.0, "buys_5m": 60, "sells_5m": 40}, {})
+    assert ok["action"] == "enter"
+    weak = b.decide({**base, "mint": "W" * 40, "stage": "graduated", "pair_age_min": 300.0, "chg_5m": 3.0,
+                     "buys_5m": 40, "sells_5m": 42}, {})
+    assert weak["action"] == "wait_confirm" and weak["rule"] == "R6" and weak["size_mult"] == 0
+    assert "sellers in control" in weak["reasons"][0]
+    conf = b.decide({**base, "stage": "graduated", "pair_age_min": 300.0, "chg_5m": 3.0, "buys_5m": 40, "sells_5m": 42},
+                    {"source": "waitlist"})
+    assert conf["action"] == "skip" and conf["rule"] == "R6"
+
+
+def test_r5_skips_confirmed_curve_entries_only(desk):
+    b, base = _picky_brain(desk, 20.0)
+    tok_ = {**base, "stage": "bonding_curve", "pair_age_min": 30.0, "chg_5m": 5.0, "buys_5m": 60, "sells_5m": 30}
+    assert b.decide(tok_, {"source": "waitlist"})["rule"] == "R5"
+    g = b.decide({**tok_, "stage": "graduated", "pair_age_min": 300.0}, {"source": "waitlist"})
+    assert g["size_mult"] > 0
