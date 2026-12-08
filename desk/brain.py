@@ -63,12 +63,16 @@ FEATURE_TEXT = {"curve": "bonding-curve coin", "m5": "5m momentum", "chase": "al
 # avg -8.9% -> -6.0%/trade; held-out newest 79: 24.1% -> 31.6%, -8.9% -> -6.0%. post_migration alone (n=30): 40% -> 70% WR,
 # -12.3% -> -1.8%. Hold-style trades keep the conviction HOLD plan (a third out at 2x).
 SCALP_TP = {"partial_tp_pct": 10, "partial_frac": 1.0}
+# Dec 8 (Claude, old-bot lesson): no "not green in 3-5 min" exit. The old bot (Tookie, Oct 31) tested faster exits on
+# never-green trades (sell at -8 to -20% if never +3/5/10%) on 1,617 practice trades and 58 real-path trades: worse on
+# every variant, both halves -- dips that recover outnumber the ones that bleed. Exits stay on evidence: live sell flow
+# (r5 rt_flow), sell-pressure spike, volume faded, the stop, and the time stop.
 PLAYBOOKS = {
-    "fresh_launch":    {"stop_pct": 12, "activation_pct": 30, "trail_pct": 10, "time_stop_minutes": 15, "no_green_minutes": 3,
+    "fresh_launch":    {"stop_pct": 12, "activation_pct": 30, "trail_pct": 10, "time_stop_minutes": 15, "no_green_minutes": None,
                         "partial_tp_pct": 25, "partial_frac": 0.5, "sell_spike_ratio": 2.5, "vol_fade_frac": 0.3},
-    "curve_momentum":  {"stop_pct": 12, "activation_pct": 30, "trail_pct": 10, "time_stop_minutes": 30, "no_green_minutes": 3,
+    "curve_momentum":  {"stop_pct": 12, "activation_pct": 30, "trail_pct": 10, "time_stop_minutes": 30, "no_green_minutes": None,
                         **SCALP_TP, "sell_spike_ratio": 2.5, "vol_fade_frac": 0.3},
-    "curve_dip":       {"stop_pct": 12, "activation_pct": 25, "trail_pct": 10, "time_stop_minutes": 30, "no_green_minutes": 5,
+    "curve_dip":       {"stop_pct": 12, "activation_pct": 25, "trail_pct": 10, "time_stop_minutes": 30, "no_green_minutes": None,
                         "partial_tp_pct": 25, "partial_frac": 0.5, "sell_spike_ratio": 2.5, "vol_fade_frac": 0.3},
     "post_migration":  {"stop_pct": 12, "activation_pct": 25, "trail_pct": 10, "time_stop_minutes": 45, "no_green_minutes": None,
                         **SCALP_TP, "sell_spike_ratio": 3.0, "vol_fade_frac": 0.3},
