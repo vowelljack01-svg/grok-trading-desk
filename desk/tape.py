@@ -84,6 +84,13 @@ def check(desk, tok, cfg=None, now=None):
                     s += sol
         dev = (r["px_usd"] / ref - 1) * 100 if ref > 0 else 0.0
         info.update(dev_pct=round(dev, 2), buy_sol=round(b, 3), sell_sol=round(s, 3), buyers=len(buyers))
+        # conviction brain (Dec 8): the biggest buyers in the stream window at entry ("key holders"), so a later stop
+        # can see whether they are the ones selling (desk/holdreason.py stream features)
+        tb = {}
+        for ts, buy, sol, w in r["flow"]:
+            if buy and w:
+                tb[w] = tb.get(w, 0.0) + sol
+        info["top_buyers"] = [w for w, _ in sorted(tb.items(), key=lambda kv: -kv[1])[:10]]
         if abs(dev) > c["max_dev_pct"]:
             # live vs quote this far apart = a wrong pool or price unit, not a real move (Dec 8: LONG +383%, BISONS +472%
             # filled at the live price and marked at -96/-99% on the quote). Never trade on a mismatched price.

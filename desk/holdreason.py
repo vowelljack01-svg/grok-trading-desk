@@ -52,6 +52,35 @@ def evidence(t, tok, flow, c, now=None):
     return ev
 
 
+def stream_features(t, flow, now=None, window_s=60):
+    """Wallet-level picture of the dip from the live stream (the part the old data never had)."""
+    if not flow:
+        return None
+    now = now or time.time()
+    cut = now - window_s
+    w = [x for x in flow if x[0] >= cut]
+    buys = [x for x in w if x[1]]
+    sells = [x for x in w if not x[1]]
+    et = t.get("entry_tape") or {}
+    if isinstance(et, str):
+        try:
+            import json
+            et = json.loads(et)
+        except ValueError:
+            et = {}
+    top = set(et.get("top_buyers") or [])
+    try:
+        from . import clock
+        t0 = clock.parse(t["opened_at"]).timestamp()
+    except Exception:
+        t0 = 0
+    top_sold = {x[3] for x in flow if not x[1] and x[3] in top and x[0] >= t0}
+    return {"buy_sol": round(sum(x[2] for x in buys), 3), "sell_sol": round(sum(x[2] for x in sells), 3),
+            "buyers": len({x[3] for x in buys}), "sellers": len({x[3] for x in sells}),
+            "max_sell": round(max([x[2] for x in sells] or [0.0]), 3), "max_buy": round(max([x[2] for x in buys] or [0.0]), 3),
+            "top_buyers_known": len(top), "top_buyers_sold": len(top_sold), "n": len(w)}
+
+
 def decide(t, tok, mid, flow, cfg, now=None):
     """Called when the fixed stop-loss would fire. Returns (hold: bool, note: str). Records the evidence on the trade."""
     c = cfg_of(cfg)
@@ -70,7 +99,10 @@ def decide(t, tok, mid, flow, cfg, now=None):
         h = {}
     if not h.get("first_hit_pct"):
         h.update(first_hit_pct=round(pct, 2), first_hit_at=time.time(), first_score=score,
-                 first_evidence={k: v for k, v in ev.items()})
+                 first_evidence={k: v for k, v in ev.items()}, first_stream=stream_features(t, flow, now),
+                 first_vm=round(tok["vol_5m"] / tok["mcap"], 4) if tok.get("vol_5m") is not None and tok.get("mcap") else None,
+                 first_mcap=tok.get("mcap"))
+    h["last_stream"] = stream_features(t, flow, now)
     h.update(last_score=score, last_pct=round(pct, 2), marks=h.get("marks", 0) + 1, mode=c["mode"],
              would_hold=bool(h.get("would_hold")) or hold, low_pct=min(h.get("low_pct", 0.0), round(pct, 2)))
     have = [k for k, v in ev.items() if v]
