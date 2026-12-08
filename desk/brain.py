@@ -63,6 +63,13 @@ FEATURE_TEXT = {"curve": "bonding-curve coin", "m5": "5m momentum", "chase": "al
 # avg -8.9% -> -6.0%/trade; held-out newest 79: 24.1% -> 31.6%, -8.9% -> -6.0%. post_migration alone (n=30): 40% -> 70% WR,
 # -12.3% -> -1.8%. Hold-style trades keep the conviction HOLD plan (a third out at 2x).
 SCALP_TP = {"partial_tp_pct": 10, "partial_frac": 1.0}
+# RIDE WINNERS (Dec 8 9:05 AM CT, Jack: "focus on learning to win"). 56 trades 7:58-8:55 AM CT: 12 ran +10% or more,
+# averaging about +28% at their high but kept about +9% (NI +40% -> +18%, SHT +40% -> +10%), and 3 of them (+13 to +30%)
+# still closed red (INFINITE, STICKLIT, LIANG). Old-bot lesson: letting runners run beat early full takes on every replay.
+# So: bank HALF at +10%, trail the rest (arms at +15%, 10% off the high), and ratchet the stop once a trade is up so a
+# winner cannot turn into a loser: +10% high -> stop at +5%, +20% -> +12%, +35% -> +22% (on the entry reference).
+RIDE = {"partial_tp_pct": 10, "partial_frac": 0.5, "activation_pct": 15, "trail_pct": 10,
+        "profit_locks": [[10.0, 5.0], [20.0, 12.0], [35.0, 22.0]]}
 # Dec 8 (Claude, old-bot lesson): no "not green in 3-5 min" exit. The old bot (Tookie, Oct 31) tested faster exits on
 # never-green trades (sell at -8 to -20% if never +3/5/10%) on 1,617 practice trades and 58 real-path trades: worse on
 # every variant, both halves -- dips that recover outnumber the ones that bleed. Exits stay on evidence: live sell flow
@@ -79,6 +86,8 @@ PLAYBOOKS = {
     "graduated_trend": {"stop_pct": 12, "activation_pct": 25, "trail_pct": 10, "time_stop_minutes": 45, "no_green_minutes": None,
                         "partial_tp_pct": 25, "partial_frac": 0.5, "sell_spike_ratio": 3.0, "vol_fade_frac": 0.3},
 }
+for _pb in PLAYBOOKS.values():
+    _pb.update(RIDE)
 
 DEFAULTS = {"shadow_weight": 0.5, "enabled": True, "explore_pct": 0.15, "ridge_lambda": 40.0, "clip_lo": -50.0, "clip_hi": 80.0,
             "q_full": 0.65, "q_small": 0.25, "skip_ev_pct": -35.0, "pullback_pct": 12.0, "bounce_pct": 3.0,

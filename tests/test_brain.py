@@ -41,7 +41,7 @@ def test_calm_setup_enters_with_playbook_and_reasons():
     b = mkbrain()
     d = b.decide(tok(c5=3.0, c1h=20.0))
     assert d["action"] in ("enter", "enter_small") and d["size_mult"] > 0
-    assert d["playbook"] == "graduated_trend" and d["plan"]["partial_tp_pct"] == 25
+    assert d["playbook"] == "graduated_trend" and d["plan"]["partial_tp_pct"] == 10 and d["plan"]["partial_frac"] == 0.5
     assert len(d["reasons"]) >= 2
 
 

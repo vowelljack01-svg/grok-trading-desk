@@ -146,10 +146,10 @@ def test_cooldown(desk):
 # ---------------------------------------------------------------- exits
 def test_trail_arms_and_exits(desk):
     t = open_trade(desk)
-    desk.md.toks[MINT] = tok(0.0115)
+    desk.md.toks[MINT] = tok(0.0105)
     desk.mark_cycle()
     assert not desk.book.open[t["id"]]["trail_armed"]
-    desk.md.toks[MINT] = tok(0.0135)          # +35% >= +30% activation
+    desk.md.toks[MINT] = tok(0.0135)          # +35% >= activation
     desk.mark_cycle()
     p = desk.book.open[t["id"]]
     assert p["trail_armed"] and p["trail_stop"] == pytest.approx(0.0135 * 0.9)

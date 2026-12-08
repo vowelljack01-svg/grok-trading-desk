@@ -539,6 +539,8 @@ class Executor(_Agent):
                          entry_flow=dec.get("flow"))
         trade["entry_vol_5m"] = tok.get("vol_5m")
         trade["entry_tape"] = tape_info
+        if dec and dec["plan"].get("profit_locks") and not trade.get("profit_locks"):
+            trade["profit_locks"] = dec["plan"]["profit_locks"]   # ride winners: stop ratchets up once a trade is green
         cv = (dec or {}).get("conviction")
         if cv:
             if cv.get("style") == "hold":

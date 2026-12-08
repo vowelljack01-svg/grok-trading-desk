@@ -6,10 +6,8 @@ from desk.conviction import Conviction
 
 
 def test_scalp_tp_plans():
-    for pb in ("post_migration", "curve_momentum"):
-        assert brain.PLAYBOOKS[pb]["partial_tp_pct"] == 10 and brain.PLAYBOOKS[pb]["partial_frac"] == 1.0
-    for pb in ("graduated_trend", "curve_dip", "fresh_launch"):   # replay did not support it there
-        assert brain.PLAYBOOKS[pb]["partial_tp_pct"] == 25 and brain.PLAYBOOKS[pb]["partial_frac"] == 0.5
+    for pb in brain.PLAYBOOKS.values():   # ride winners (Dec 8): bank half at +10%, trail the rest, ratchet the stop
+        assert pb["partial_tp_pct"] == 10 and pb["partial_frac"] == 0.5 and pb["profit_locks"][0] == [10.0, 5.0]
     assert Conviction.HOLD_PLAN["partial_frac"] < 1   # hold-style trades still let runners run
 
 
@@ -24,7 +22,7 @@ def test_live_scalp_tp_closes_whole_position(desk):
 def test_replay_scalp_tp_banks_everything():
     trade = {"entry_ref": 1.0, "fill_price": 1.0, "slippage_pct": 0, "fee_pct": 0, "pnl_pct": -20.0}
     path = [{"t_min": 0.1, "mid": 1.05}, {"t_min": 0.5, "mid": 1.12}, {"t_min": 1.0, "mid": 0.7}, {"t_min": 1.2, "mid": 0.7, "event": "close"}]
-    plan = {**brain.PLAYBOOKS["post_migration"], "vol_fade_frac": None}
+    plan = {**brain.PLAYBOOKS["post_migration"], "vol_fade_frac": None, "partial_frac": 1.0}
     r = exits.replay(trade, path, plan)
     assert abs(r["pnl_pct"] - 12.0) < 1e-6          # sold all at +12%, the later dump costs nothing
     half = exits.replay(trade, path, {**plan, "partial_tp_pct": 25, "partial_frac": 0.5})
@@ -39,10 +37,10 @@ def test_curve_momentum_direct_entries_off_in_config():
 def test_medium_hold_on_scalp_playbook_takes_scalp_tp_high_keeps_runner():
     pm = brain.PLAYBOOKS["post_migration"]
     med = Conviction.hold_exits(pm, "medium")
-    assert med["partial_tp_pct"] == 10 and med["partial_frac"] == 1.0 and med["trail_pct"] == Conviction.HOLD_PLAN["trail_pct"]
+    assert med["partial_tp_pct"] == 10 and med["partial_frac"] == 0.5 and med["trail_pct"] == Conviction.HOLD_PLAN["trail_pct"]
     high = Conviction.hold_exits(pm, "high")
     assert high["partial_tp_pct"] == 100 and high["partial_frac"] < 1
-    gt = Conviction.hold_exits(brain.PLAYBOOKS["graduated_trend"], "medium")   # not a scalp-TP playbook: hold plan as before
+    gt = Conviction.hold_exits({**brain.PLAYBOOKS["graduated_trend"], "partial_tp_pct": 100}, "medium")   # no early bank: hold plan
     assert gt["partial_tp_pct"] == 100
 
 
