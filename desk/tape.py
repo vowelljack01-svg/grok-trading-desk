@@ -90,7 +90,9 @@ def check(desk, tok, cfg=None, now=None):
         for ts, buy, sol, w in r["flow"]:
             if buy and w:
                 tb[w] = tb.get(w, 0.0) + sol
-        info["top_buyers"] = [w for w, _ in sorted(tb.items(), key=lambda kv: -kv[1])[:10]]
+        top_ = sorted(tb.items(), key=lambda kv: -kv[1])[:10]
+        info["top_buyers"] = [w for w, _ in top_]
+        info["top_buyers_sol"] = [round(v, 4) for _, v in top_]
         if abs(dev) > c["max_dev_pct"]:
             # live vs quote this far apart = a wrong pool or price unit, not a real move (Dec 8: LONG +383%, BISONS +472%
             # filled at the live price and marked at -96/-99% on the quote). Never trade on a mismatched price.

@@ -89,7 +89,10 @@ def stream_features(t, flow, now=None, window_s=60, sol_usd=None, since=None, wa
              "dip_buy_sol_after": round(sum(x[2] for x in after if x[1]), 3) if since else None}
     if watch:
         sold = {w: v for w, v in watch.items() if v[0]}
-        extra.update(top_sold_full=len(sold), top_sold_sol=round(sum(v[1] for v in sold.values()), 3))
+        bought = sum(v[2] for v in watch.values() if len(v) > 2)
+        extra.update(top_sold_full=len(sold), top_sold_sol=round(sum(v[1] for v in sold.values()), 3),
+                     top_sold_frac=round(sum(v[1] for v in watch.values()) / bought, 3) if bought else None,
+                     top_exited=sum(1 for v in watch.values() if len(v) > 2 and v[2] and v[1] >= 0.8 * v[2]))
     if liq_sol:
         extra["max_sell_pct_pool"] = round(ms / liq_sol * 100, 2)
     return {**extra, "buy_sol": round(sum(x[2] for x in buys), 3), "sell_sol": round(sum(x[2] for x in sells), 3),

@@ -113,3 +113,12 @@ def test_ledger_counts_watched_sells_beyond_flow_window():
     for i in range(300):   # flow deque (150) rolls over; the counter keeps it
         led.on_trade({"mint": "M", "user": f"u{i}", "buy": True, "sol": 0.1, "tok": 1, "ts": 3.0 + i, "px": 1e-6})
     assert st["watch"]["whale"] == [1, 5.0] and all(x[3] != "whale" for x in st["flow"])
+
+
+def test_top_sold_frac_trim_vs_exit():
+    t = dict(T)
+    now = time.time()
+    watch = {"whale": [1, 2.0, 20.0], "gone": [1, 9.0, 10.0]}   # whale trimmed 10%, "gone" sold 90%
+    holdreason.decide(t, GOOD, 0.87, [(now - 5, True, 1.0, "x")], {}, now=now, watch=watch)
+    st = t["hold_reason"]["first_stream"]
+    assert st["top_sold_frac"] == round(11.0 / 30.0, 3) and st["top_exited"] == 1

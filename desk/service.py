@@ -158,7 +158,8 @@ class Desk:
             self.scout.log(tok["mint"], tok["symbol"], "PROPOSE", [sig["text"]], {"signal": sig})
             cands.insert(0, Candidate(tok["mint"], tok["symbol"], tok["stage"], tok, sig, clock.iso()))
         recent = None
-        for tok, sig in list(getattr(self.r5, "sw_picks", None) or []):   # second_wave live paper test (r5.sw_live)
+        for tok, sig in list(getattr(self.r5, "sw_picks", None) or []) + list(getattr(self.r5, "hl_picks", None) or []):
+            # second_wave live paper test (r5.sw_live) + higher-low entry tag (r5.hl_live)
             if recent is None:
                 recent = self.recent_mints()
             if tok["mint"] in held or tok["mint"] in recent or any(c.mint == tok["mint"] for c in cands):
