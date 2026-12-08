@@ -133,10 +133,10 @@ class Calls:
         for d in items:   # withdraw line: {"id": "...", "mint": "<same mint>", "withdraw": "<call id>"}
             if d.get("withdraw") and str(d["withdraw"]) not in self._dead():
                 self._bury(d["withdraw"])
-                a = self.armed.get(d["mint"])
+                a = self.armed.get(d.get("mint"))
                 if a and str(a["id"]) == str(d["withdraw"]):
-                    self.armed.pop(d["mint"])
-                log.info("DESK_CALL_WITHDRAWN %s", json.dumps({"id": d["withdraw"], "mint": d["mint"]}))
+                    self.armed.pop(d.get("mint"))
+                log.info("DESK_CALL_WITHDRAWN %s", json.dumps({"id": d["withdraw"], "mint": d.get("mint")}))
         items = [d for d in items if not d.get("withdraw")]
         if not self.booted:
             dead = self._dead()   # process restart: re-arm calls still inside their window (armed lives in memory; Grok Dec 8)
@@ -150,7 +150,8 @@ class Calls:
                     log.info("DESK_CALL_REARMED %s", json.dumps({"id": d["id"], "mint": d["mint"],
                                                                 "min_left": round((ts + 60 * float(self.cfg["armed_min"]) - now) / 60)}))
         self.rearm()
-        fresh = new_calls(items, seen, first, now=self.clock())
+        dead = self._dead()   # a call withdrawn in the same fetch it first appears in is never bought
+        fresh = [d for d in new_calls(items, seen, first, now=self.clock()) if str(d["id"]) not in dead]
         self.desk.db.set_meta(META_KEY, json.dumps(sorted(seen)[-500:]))
         now = self.clock()
         for d in fresh:
