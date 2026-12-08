@@ -324,3 +324,19 @@ def test_rt_lock_gap_below_fill_closes_at_live(desk):
     sm.set(MINT, 0.0098)                        # one tick gaps from +12% to under the fill
     desk.r5.tick()
     assert t["id"] not in desk.book.open and "profit lock" in t["exit_reason"]
+
+
+def test_rt_flow_respects_reason_to_hold(desk):
+    """Dec 8 12:30 PM CT (NOTHING): a live sell-flow exit asks the reason-to-hold first, like the -12 stop."""
+    t = open_trade(desk, 0.01)
+    sm = desk.smart = FakeSmart()
+    desk.r5.set_flag("rt_flow", True)
+    now = time.time()
+    flow = [(now - 5, False, 2.0, "w1"), (now - 3, True, 0.3, "w2")]
+    desk.hold_check = lambda tr, tok_, px: (True, "runner + pool intact")
+    sm.set(MINT, 0.0093, flow=flow)
+    desk.r5.tick(now)
+    assert t["id"] in desk.book.open and t["flow_held"] == 1
+    desk.hold_check = lambda tr, tok_, px: (False, "hold broke")
+    desk.r5.tick(now)
+    assert t["id"] not in desk.book.open and "sell flow" in t["exit_reason"]
