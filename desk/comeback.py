@@ -128,8 +128,22 @@ class Watch:
     def stale(self, now=None):
         """Watched coins not re-read lately (dropped off the main scan): revival re-reads them so lows/drawdowns stay true."""
         now = now or self.clock()
-        old = sorted((w["at"], m) for m, w in self.coins.items() if now - w["at"] >= self.cfg["refresh_after_s"])
+        seen = lambda w: max(w["at"], w.get("checked") or 0)
+        old = sorted((seen(w), m) for m, w in self.coins.items() if now - seen(w) >= self.cfg["refresh_after_s"])
         return [m for _, m in old[: self.cfg["refresh_per_cycle"]]]
+
+    @_locked
+    def checked(self, m, found, now=None):
+        """Stamp a refresh attempt; a coin with no pairs twice in a row is dead and leaves the list (Grok Dec 8: else dead
+        coins hog every refresh slot and live coins freeze again)."""
+        w = self.coins.get(m)
+        if not w:
+            return
+        w["checked"] = now or self.clock()
+        w["misses"] = 0 if found else (w.get("misses") or 0) + 1
+        if w["misses"] >= 2:
+            self.coins.pop(m, None)
+            log.info("COMEBACK_DROP %s", json.dumps({"mint": m, "symbol": w.get("symbol"), "why": "no pairs twice"}))
 
     @_locked
     def pulled_back(self, now=None):

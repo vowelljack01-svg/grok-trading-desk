@@ -558,8 +558,10 @@ class RevivalStrategy:
                     for m in stale:
                         data.allow_any_origin(m)
                         t = data.build_token(m, sp.get(m, [])) if sp.get(m) else None
-                        if t and t.get("mcap"):
+                        ok = bool(t and t.get("mcap"))
+                        if ok:
                             cb.update(m, t["mcap"], liq=t.get("liq_usd"), vol24=t.get("vol_24h"))
+                        cb.checked(m, ok)
                 except Exception as e:
                     log.warning("comeback refresh: %s", str(e)[:80])
         back = cb.pulled_back() if cb is not None else []
