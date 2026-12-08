@@ -74,3 +74,13 @@ def test_r5_skips_confirmed_curve_entries_only(desk):
     assert b.decide(tok_, {"source": "waitlist"})["rule"] == "R5"
     g = b.decide({**tok_, "stage": "graduated", "pair_age_min": 300.0}, {"source": "waitlist"})
     assert g["size_mult"] > 0
+
+
+def test_core_pool_shrink_ignores_price_only_drop(desk):
+    """Dec 8 (HOE 12:37 CT): USD pool value falls ~sqrt(price) on a price dip alone; that is not liquidity pulled."""
+    t = {"id": "c", "entry_ref": 1.0, "trade_style": "core_hold", "liq_at_entry": 25000.0, "mint": "M"}
+    tok = {"buys_5m": 5, "sells_5m": 5, "vol_5m": 1000, "liq_usd": 21767.0}
+    reason, _ = desk._playbook_actions(dict(t), tok, 0.75, 1.0)        # -25% price, pool -13% = what price explains
+    assert not (reason or "").startswith("core broke")
+    reason, _ = desk._playbook_actions(dict(t), dict(tok, liq_usd=15000.0), 0.75, 1.0)   # pool pulled beyond price
+    assert reason.startswith("core broke: pool shrinking")

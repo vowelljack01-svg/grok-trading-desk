@@ -86,6 +86,7 @@ def test_rt_ignores_stale_or_mismatched_prices(desk):
 
 def test_rt_flow_rule(desk):
     t = open_trade(desk, 0.01)
+    desk.r5.cfg["flow_grace_min"] = 0   # past the early shakeout grace
     sm = desk.smart = FakeSmart()
     now = time.time()
     sm.set(MINT, 0.0093, flow=[(now - 5, False, 2.0, "w1"), (now - 3, True, 0.3, "w2")])
@@ -329,6 +330,7 @@ def test_rt_lock_gap_below_fill_closes_at_live(desk):
 def test_rt_flow_respects_reason_to_hold(desk):
     """Dec 8 12:30 PM CT (NOTHING): a live sell-flow exit asks the reason-to-hold first, like the -12 stop."""
     t = open_trade(desk, 0.01)
+    desk.r5.cfg["flow_grace_min"] = 0   # past the early shakeout grace
     sm = desk.smart = FakeSmart()
     desk.r5.set_flag("rt_flow", True)
     now = time.time()
@@ -357,3 +359,19 @@ def test_rt_survives_db_reloaded_trade_with_null_json(desk):
     desk.r5.tick()
     assert t["id"] not in desk.book.open and "[real-time price]" in t["exit_reason"]
     assert t["rt_cov"]["live"] >= 2
+
+
+def test_rt_flow_early_grace_holds_shakeout_but_not_rug(desk):
+    """Dec 8 2 PM CT (Jack: in and out too fast): first 3 min, a normal sell burst is held; a rug-size dump still exits."""
+    t = open_trade(desk, 0.01)
+    t["liq_at_entry"] = t["last_liq"] = 20000.0
+    sm = desk.smart = FakeSmart()
+    desk.r5.set_flag("rt_flow", True)
+    desk.hold_check = lambda tr, tok_, px: (False, "no")
+    now = time.time()
+    sm.set(MINT, 0.0093, flow=[(now - 5, False, 2.0, "w1"), (now - 3, True, 0.3, "w2")])   # 2 SOL on a $20k pool: 0.1
+    desk.r5.tick(now)
+    assert t["id"] in desk.book.open and t["flow_grace"] == 1
+    sm.set(MINT, 0.0093, flow=[(now - 5, False, 30.0, "w1"), (now - 3, True, 0.3, "w2")])  # 30 SOL: 1.5 per $1k = rug
+    desk.r5.tick(now)
+    assert t["id"] not in desk.book.open and "sell flow" in t["exit_reason"]
