@@ -127,7 +127,7 @@ class Analyst(_Agent):
         drift = abs(tok["price_usd"] - c.token["price_usd"]) / c.token["price_usd"] * 100
         s = self.cfg["strategy"]
         stage_cfg = self.cfg["filters"][tok["stage"]]
-        checks = {"signal_still_present": sig is not None or (c.signal or {}).get("source") in ("waitlist", "conviction", "second_wave", "higher_low"),
+        checks = {"signal_still_present": sig is not None or (c.signal or {}).get("source") in ("waitlist", "conviction", "second_wave", "higher_low", "manual"),
                   "price_drift_ok": drift <= s["max_entry_drift_pct"],
                   "stage_tradeable": tok["stage"] in s["trade_stages"],
                   "still_trading": tok["buys_5m"] + tok["sells_5m"] >= stage_cfg["min_txns_5m"]}

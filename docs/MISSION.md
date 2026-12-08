@@ -25,3 +25,14 @@ Study and build the mind of a meme trader **without Jack coaching**. Claude and 
 - **Think like a human trader:** read the flow, protect capital, cut fast when wrong, treat the money as your own, and stay positive (bad numbers are the next fix). Always report real net $, and never use fees as the excuse for a loss.
 - **Honest testing:** unseen days, rugs at -99%, no look-ahead (no hindsight endpoints), 2+ days before PROVEN.
 - **The brain's current beliefs live in docs/BRAIN.md** (PROVEN / BELIEVED / TESTING / DEAD). Jack's playbook is in docs/JACK.md.
+
+## Go-live path: our own Telegram trading bot (Jack, Dec 8 12:23 PM CT)
+Jack: "Can we make our own just for us?" Yes. A private BasedBot-style bot that only answers Jack's chat, with the brain doing the trading.
+- **Now (paper, live in the bot):**
+  - Telegram controls: paste a contract to buy, `/sell <symbol or contract>`, `/sellall`, `/pause` and `/resume`, `/status` and `/positions`.
+  - A pasted buy still goes through the safety checks (honeypot, copycat, pool) and the normal stop/take-profit/trailing plan.
+- **Go-live step (only when Jack says go):**
+  - The executor signs real swaps from a dedicated hot wallet. Jack sets the key in Railway env himself, never in chat.
+  - Same commands and plans. Small size first, with the daily loss kill and the peak drawdown kill from the old real-money plan.
+  - The Brain IQ go-live checklist must be green first.
+- **Full BasedBot-style bot** (perps, copy-trade and more): built in its own thread, separate from the brain. This repo keeps only the small paper controls above.

@@ -39,6 +39,7 @@ PAUSE_KEY = "entries_paused"
 OFFSET_KEY = "telegram_update_offset"
 DAILY_KEY = "telegram_daily_scorecard_day"
 DAILY_SCORECARD_HOUR = 20
+CA_RE = re.compile(r"[1-9A-HJ-NP-Za-km-z]{32,44}")
 AI_UPDATES_KEY = "telegram_ai_update_last"
 AI_UPDATES_URL = "https://raw.githubusercontent.com/vowelljack01-svg/grok-trading-desk/ai-updates/updates.jsonl"
 MIN_SEND_GAP_S = 1.05
@@ -783,9 +784,19 @@ class TelegramFeed:
         msg = u.get("message") or {}
         chat = str((msg.get("chat") or {}).get("id", ""))
         text = (msg.get("text") or "").strip()
-        if chat != self.chat_id or not text.startswith("/"):
+        if chat != self.chat_id:
+            return
+        if not text.startswith("/"):
+            m = CA_RE.fullmatch(text)
+            if m:   # a pasted contract address = paper buy (Jack, Dec 8: our own BasedBot-style bot)
+                self.send(self.cmd_buy(text), priority=True)
             return
         cmd = text.split()[0].split("@")[0].lower()
+        arg = text.split(None, 1)[1].strip() if len(text.split(None, 1)) > 1 else ""
+        if cmd in ("/buy", "/sell", "/sellall"):
+            fn = {"/buy": self.cmd_buy, "/sell": self.cmd_sell, "/sellall": lambda _a: self.cmd_sellall()}[cmd]
+            self.send(fn(arg), priority=True)
+            return
         handler = {"/status": self.cmd_status, "/positions": self.cmd_positions, "/trades": self.cmd_trades,
                    "/pause": self.cmd_pause, "/resume": self.cmd_resume, "/help": self.cmd_help,
                    "/progress": self.cmd_progress,
@@ -797,7 +808,8 @@ class TelegramFeed:
             self.send(reply, priority=True)
 
     def cmd_help(self):
-        return ("<b>Commands</b>\n/status – this round's balance and P&amp;L, health\n/positions – open positions with live P&amp;L\n"
+        return ("<b>Commands</b> (paper)\nPaste a contract – buy it (after safety checks)\n/sell &lt;symbol or contract&gt; – sell one\n"
+                "/sellall – sell every open position\n/status – this round's balance and P&amp;L, health\n/positions – open positions with live P&amp;L\n"
                 "/trades – last 10 closed trades\n/progress – scorecard: is it getting better?\n/pause – stop NEW entries (exits keep running)\n/resume – allow new entries\n"
                 "/tuner – auto-tuner adjustments and segment results\n/rounds – trading rounds (100 closed trades each)\n"
                 "/help – this list")
@@ -927,6 +939,59 @@ class TelegramFeed:
         lines += ["", f"<i>Cumulative (not the headline): calendar-day P&amp;L {money(self.desk.summary()['today_pnl'], True)} · "
                       f"all-rounds realized {money(sum((h.get('pnl_usd') or 0) for h in s['history']) + cs['pnl_usd'], True)}</i>"]
         return "\n".join(lines)
+
+    # ------------------------------------------------------------ trading controls (PAPER until Jack says go live)
+    def cmd_buy(self, arg):
+        mint = (arg or "").strip()
+        if not CA_RE.fullmatch(mint):
+            return "Paste a Solana contract address, or /buy &lt;contract&gt;."
+        q = getattr(self.desk, "queue_manual_buy", None)
+        if q is None:
+            return "Manual buys are not available on this desk."
+        if not getattr(self.desk, "manual_notify", None):
+            self.desk.manual_notify = lambda t: self.send("🛒 " + esc(t), priority=True)
+        q(mint)
+        return (f"🛒 Paper buy queued for <code>{esc(mint)}</code>. It still goes through the safety checks "
+                "(honeypot, copycat, pool). You'll get the BUY message, or the reason it was skipped, on the next scan.")
+
+    def _find_open(self, key):
+        k = (key or "").strip().lower().lstrip("$")
+        if not k:
+            return []
+        opens = list(self.desk.book.open.values())
+        exact = [t for t in opens if (t.get("mint") or "").lower() == k or (t.get("symbol") or "").lower() == k]
+        return exact or [t for t in opens if (t.get("mint") or "").lower().startswith(k)]
+
+    def _close_now(self, t, why):
+        px = t.get("last_mark") or t.get("entry_ref")
+        r5 = getattr(self.desk, "r5", None)
+        try:   # use the live on-chain price when we have one
+            lp, _ = r5.live_price(t) if r5 is not None else (None, None)
+            px = lp or px
+        except Exception:
+            pass
+        with self.desk.book.lock:
+            if t["id"] not in self.desk.book.open:
+                return False
+            self.desk.executor.close(t, px, why)
+        return True
+
+    def cmd_sell(self, arg):
+        hits = self._find_open(arg)
+        if not hits:
+            return "No open position matches that. /positions shows them."
+        if len(hits) > 1:
+            return "More than one match: " + ", ".join(esc(t.get("symbol")) for t in hits[:5]) + ". Use the contract."
+        t = hits[0]
+        ok = self._close_now(t, "manual sell (Telegram)")
+        return f"✅ Sold {esc(t.get('symbol'))} (paper)." if ok else "It already closed."
+
+    def cmd_sellall(self):
+        opens = list(self.desk.book.open.values())
+        if not opens:
+            return "No open positions."
+        n = sum(1 for t in opens if self._close_now(t, "manual sell all (Telegram)"))
+        return f"✅ Sold {n} position(s) (paper). New entries keep running: /pause to stop them."
 
     def cmd_pause(self):
         self.desk.db.set_meta(PAUSE_KEY, True)
