@@ -83,3 +83,20 @@ def test_executor_skips_on_bad_tape(desk, monkeypatch):
     assert r["opened"], "clean tape should buy"
     t = r["opened"][0]
     assert t["entry_tape"]["live"] is True and abs(t["entry_ref"] - 0.0102) < 1e-12   # filled at the worse (live) price
+
+
+def test_enforce_rules_block_only_listed_rules():
+    # default: chasing is recorded, not blocked (2 of 3 winners on Dec 8 were flagged chasing)
+    ok, why, info = run(0.00012)
+    assert ok and why.startswith("chasing") and info["rule"] == "chasing" and not info["blocked"]
+    ok, why, info = run(0.00009)
+    assert not ok and info["rule"] == "falling" and info["blocked"]
+    ok, _, info = run(0.0001, last_ago=60)
+    assert not ok and info["rule"] == "stale"
+    ok, _, info = run(None)
+    assert not ok and info["rule"] == "no_live"
+    # chasing can be switched on from config
+    ok, _, info = run(0.00012, cfg={"enforce_rules": ["chasing"]})
+    assert not ok and info["blocked"]
+    ok, _, info = run(0.00009, cfg={"enforce_rules": ["chasing"]})
+    assert ok and info["would_block"].startswith("already falling")

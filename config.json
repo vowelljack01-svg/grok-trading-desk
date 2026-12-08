@@ -244,7 +244,9 @@
   "tape": {
     "_note": "Dec 8 (Claude): last look at the live on-chain tape before a buy (desk/tape.py). Starts in shadow to measure coverage and price agreement, then enforce.",
     "enabled": true,
-    "mode": "shadow"
+    "mode": "enforce",
+    "enforce_rules": ["no_live", "stale", "falling", "sellers", "buyers"],
+    "_note_dec8_enforce": "Dec 8 8:20 AM CT (Claude): 17 shadow-checked trades 8:00-8:15 AM CT. Flagged falling/sellers/0 buyers: 6 trades -$6.93; stale/not on-chain: 5 trades -$3.17; chasing: 4 trades -$0.78 (2 of 3 winners); tape OK: 2 trades -$1.34. Enforce all but chasing (chasing stays recorded). A blocked coin is not banned: the scout re-checks it next scan and buys once the tape is live with buyers in control. Buys now fill at the higher of quote and live price."
   },
   "convrun": {
     "live": false,
