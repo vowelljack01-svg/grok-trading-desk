@@ -59,12 +59,19 @@ def net_pnl_pct(trade, raw_exit):
     return (out / cost_in - 1) * 100
 
 
+def base_px(t):
+    """Base price for levels in replays and labels: the fill (price paid) for every trade. Live trades key their levels off the
+    fill since Dec 8 9:25 AM CT (strategy.levels_from_fill); older trades keyed off the quote, ~3 pts lower. Replaying both on
+    the fill keeps day-end learning on one base (Grok, PR #8)."""
+    return t.get("fill_price") or t.get("entry_ref")
+
+
 def replay(trade, path, params):
     """Simulate one exit plan on a recorded path. Returns dict(pnl_pct, reason, t_min, complete).
 
     Supports partial take-profit (partial_tp_pct / partial_frac: sell that fraction the first time the mid reaches the
     target; the rest keeps running) and a sell-pressure exit when the path carries a buy/sell ratio (bs column)."""
-    e = trade["entry_ref"]
+    e = base_px(trade)   # same base for every trade, old and new (levels_from_fill, Dec 8)
     stop = e * (1 - params["stop_pct"] / 100)
     act = e * (1 + params["activation_pct"] / 100)
     tp = params.get("partial_tp_pct")

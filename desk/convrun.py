@@ -870,7 +870,7 @@ class ConvRun:
         """Scan-path label for closed trades opened >= horizon ago (model target, from `snapshots`); cached in state."""
         labels = dict(self.state.get("scan_labels") or {})
         cutoff = clock.iso(clock.now() - __import__("datetime").timedelta(minutes=self.cfg["horizon_min"] + 2))
-        rows = [dict(r) for r in self.db.query("SELECT id, mint, opened_at, entry_ref FROM trades WHERE status='closed' AND "
+        rows = [dict(r) for r in self.db.query("SELECT id, mint, opened_at, entry_ref, fill_price FROM trades WHERE status='closed' AND "
                                                "p_runner IS NOT NULL AND opened_at <= ? ORDER BY opened_at DESC LIMIT 400", (cutoff,))]
         todo = [r for r in rows if r["id"] not in labels][:limit]
         up, dn = 1 + self.cfg["run_pct"] / 100, 1 - self.cfg["stop_pct"] / 100
@@ -882,7 +882,7 @@ class ConvRun:
                                                      (r["mint"], r["opened_at"], end)) if x["price"]]
             y = 0
             for q in pts:
-                q = q / r["entry_ref"]
+                q = q / (r.get("fill_price") or r["entry_ref"])   # one base for old and new trades
                 if q >= up:
                     y = 1
                     break
