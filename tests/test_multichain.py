@@ -24,3 +24,36 @@ def test_follow_grades_after_window():
     mc.update_follow(f, [mc.row_of(p("base", "a", 3.0, 5000, 100), 0)], 1800, cfg)
     done = mc.update_follow(f, [mc.row_of(p("base", "a", 0.05, 100, 1), 0)], 3600, cfg)
     assert done[0]["max_x"] == 3.0 and done[0]["rugged"] and not f
+
+
+class FakeAPI:
+    def __init__(self, positions=()):
+        self.positions, self.orders = list(positions), []
+
+    def status(self):
+        return {"positions": self.positions}
+
+    def submit(self, o):
+        self.orders.append(o)
+        return {"ok": True}
+
+
+def good(chain="base", addr="0xabc", **kw):
+    r = {"chain": chain, "token": addr, "symbol": "GOOD", "name": "Good", "liq": 30000, "vol_1h": 80000, "buys_1h": 300,
+         "sells_1h": 150, "chg_1h": 60.0, "age_h": 1.0, "mcap": 300000}
+    r.update(kw)
+    return r
+
+
+def test_paper_pick_rule_and_submit():
+    from desk import copycat
+    copycat.reset()
+    m = mc.MultiChain(desk=None)
+    api = FakeAPI()
+    rows = [good(), good(addr="0xdef", liq=1000), good(chain="elysium", addr="0x1"), good(chain="ethereum", addr="0x2", sells_1h=290)]
+    assert m.paper_trade(rows, api=api) == ["0xabc"]
+    o = api.orders[0]
+    assert o["chain"] == "base" and o["tag"] == "mc_runner" and o["exits"]["sl_pct"] == 15
+    api2 = FakeAPI(positions=[{"chain": "base", "token": "0xABC", "source": "brain:mc_runner"}])
+    assert m.paper_trade([good()], api=api2) == []          # already held
+    assert mc.paper_pick(good(chg_1h=900), mc.PAPER) == "1h move"
