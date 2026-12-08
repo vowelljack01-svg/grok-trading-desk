@@ -229,5 +229,13 @@
     "exit_min_sellers": 2,
     "scout_max": 10,
     "scout_min_liq_usd": 15000
+  },
+  "convrun": {
+    "_note": "volume brain (Dec 8): entry rule = model P(runner) >= max(its top_q quantile on training entries, top_min_p) AND 5m buy/sell log-ratio >= top_min_bsp5; legacy_top_min_p is the floor while a pre-v3 model is loaded; any_coin lets the top tier approve any scanned coin",
+    "top_q": 0.98,
+    "top_min_p": 0.3,
+    "top_min_bsp5": 0.5,
+    "legacy_top_min_p": 0.35,
+    "any_coin": true
   }
 }

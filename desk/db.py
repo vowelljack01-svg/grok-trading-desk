@@ -86,6 +86,8 @@ FEATURE_COLS = {  # per-trade learning features (added by migration on existing 
     # round-6 fix (Dec 8): profit locks on conviction holds ([[arm_pct, lock_pct], ...]) + the level the stop sits at;
     # size governor note (proof ladder rung, pool depth, drawdown brake) at entry
     "profit_locks": "TEXT", "lock_level_pct": "{real}", "size_note": "TEXT",
+    # volume brain (Dec 8): volume exit rules on a conviction hold (JSON; set when the shadow lab promotes one)
+    "vol_exit": "TEXT",
 }
 
 TRADE_COLS = ["id", "mint", "symbol", "stage", "pair", "url", "status", "opened_at", "closed_at", "entry_ref", "fill_price", "qty",
@@ -125,6 +127,18 @@ class DB:
             for col in ("bs", "v5"):
                 if col not in have:
                     self.execute(f"ALTER TABLE price_path ADD COLUMN {col} {real}")
+        # volume brain (Dec 8): per-scan smart-money / on-chain flow / holder inputs + the model's P(runner), so the conviction
+        # model can train on them (desk/convrun.py SCAN_EXTRA_COLS)
+        snap_cols = {"sm_n": real, "sm_q": real, "sm_out": real, "flow_buy_sol": real, "flow_sell_sol": real, "flow_n": real,
+                     "flow_buyers": real, "top1_pct": real, "top10_pct": real, "holders": real, "p_runner": real}
+        if self.kind == "postgres":
+            for col, t in snap_cols.items():
+                self.execute(f"ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS {col} {t}")
+        else:
+            have = {r["name"] for r in self.query("PRAGMA table_info(snapshots)")}
+            for col, t in snap_cols.items():
+                if col not in have:
+                    self.execute(f"ALTER TABLE snapshots ADD COLUMN {col} {t}")
         for bcol in ("regime_heat", "p_runner"):
             if self.kind == "postgres":
                 self.execute(f"ALTER TABLE brain_obs ADD COLUMN IF NOT EXISTS {bcol} {real}")
@@ -204,7 +218,7 @@ class DB:
             if row.get(bcol) is not None:
                 row[bcol] = int(bool(row[bcol]))
         for jcol in ("decision_reasons", "entry_candles", "entry_flow", "conviction_top", "conviction_features", "outcome_factors",
-                     "profit_locks"):
+                     "profit_locks", "vol_exit"):
             if isinstance(row.get(jcol), (list, dict)):
                 row[jcol] = json.dumps(row[jcol], default=str)
         if row.get("went_green") is not None:
@@ -225,7 +239,7 @@ class DB:
         for t in out:
             t["trail_armed"] = bool(t.get("trail_armed"))
             for c in ("signal", "ticket", "rugcheck_flags", "decision_reasons", "entry_candles", "entry_flow",
-                      "conviction_top", "conviction_features", "outcome_factors", "profit_locks"):
+                      "conviction_top", "conviction_features", "outcome_factors", "profit_locks", "vol_exit"):
                 if isinstance(t.get(c), str):
                     try:
                         t[c] = json.loads(t[c])

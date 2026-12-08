@@ -46,7 +46,8 @@ def test_tiers_only_the_proven_slice(desk):
     assert cr.tier_of(0.45, "graduated", 0.6) == "top"
     assert cr.tier_of(0.45, "bonding_curve", 0.6) == "top"    # the slice held up on curve coins too (train +7.8, test +4.9)
     assert cr.tier_of(0.45, "graduated", 0.3) == "skip"        # buyers not far enough ahead
-    assert cr.tier_of(0.35, "graduated", 0.9) == "skip"        # P(runner) under 0.40; no scalp tier any more
+    assert cr.tier_of(0.35, "graduated", 0.9) == "top"         # legacy floor lowered 0.40 -> 0.35 (Dec 8: 0.40 opened no trades)
+    assert cr.tier_of(0.33, "graduated", 0.9) == "skip"        # under the legacy floor; no scalp tier any more
     d = cr.annotate(tok(buys_5m=60, sells_5m=20), {"pre_gate": "enter"})
     assert d["p_runner"] == 0.5 and d["conv_tier"] == "top"
     d = cr.annotate(tok(), {"pre_gate": "enter"})             # 40 buys / 30 sells: log-ratio 0.28

@@ -554,6 +554,34 @@ class SmartMoney:
             out.update(flow_buy_sol=fl["buy_sol"], flow_sell_sol=fl["sell_sol"], flow_n=fl["n"], flow_buyers=fl["buyers"])
         return out
 
+    def scan_features(self, toks, now=None):
+        """features() for every scanned coin in one pass (recorded on each scan row for the conviction model)."""
+        now = now or time.time()
+        win_in, win_out = self.cfg["in_window_min"] * 60, self.cfg["out_window_min"] * 60
+        sin, sout = collections.defaultdict(dict), collections.defaultdict(set)
+        out = {}
+        with self.lock:
+            for ts, w, mm, buy, sol, sc, liq in self.signals:
+                if mm not in toks:
+                    continue
+                age = now - ts
+                if buy and age <= win_in:
+                    sin[mm][w] = sc
+                elif not buy:
+                    if age <= win_in:
+                        sin[mm].pop(w, None)
+                    if age <= win_out:
+                        sout[mm].add(w)
+            for m in toks:
+                d = {"sm_n": len(sin.get(m, ())), "sm_q": round(sum(sin.get(m, {}).values()) / 100.0, 3), "sm_out": len(sout.get(m, ()))}
+                fl = self.led.flow(m, now)
+                if fl:
+                    d.update(flow_buy_sol=fl["buy_sol"], flow_sell_sol=fl["sell_sol"], flow_n=fl["n"], flow_buyers=fl["buyers"])
+                elif self.connected:   # stream up but no trade of this coin in the window: zero flow (recorded as 0, not missing)
+                    d.update(flow_buy_sol=0.0, flow_sell_sol=0.0, flow_n=0, flow_buyers=0)
+                out[m] = d
+        return out
+
     def sellers_since(self, mint, since_epoch):
         """Tracked wallets that sold this coin after `since_epoch` (exit hint)."""
         with self.lock:

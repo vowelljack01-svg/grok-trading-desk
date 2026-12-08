@@ -99,6 +99,10 @@ class Desk:
         if self.smart is not None:
             self.smart.on_scan(toks)
         try:
+            self._attach_scan_feats(toks)   # smart money / on-chain flow / holders on every scanned coin (recorded + model)
+        except Exception:
+            log.exception("scan feature attach failed")
+        try:
             self.regime.update(toks)
         except Exception:
             log.exception("regime update failed")
@@ -186,6 +190,20 @@ class Desk:
             self.db.prune_snapshots(clock.iso(clock.now() - datetime.timedelta(days=days)))
         return {"candidates": len(cands), "opened": opened, "errors": errs, "usable": len(toks)}
 
+    def _attach_scan_feats(self, toks):
+        """Volume brain (Dec 8): put smart-money / flow inputs (smart-money stream, no API calls) and holder facts (RugCheck
+        cache only, <= 15 min old, no extra calls) on each scanned token so they are stored with the scan row."""
+        sm = {}
+        if self.smart is not None and getattr(self.smart, "started", False):
+            sm = self.smart.scan_features(toks)
+        now = time.time()
+        for m, t in toks.items():
+            t.update(sm.get(m) or {})
+            hit = data._RC_CACHE.get(m)
+            if hit and now - hit[0] <= 900 and (hit[1] or {}).get("available"):
+                h = hit[1]
+                t["top1_pct"], t["top10_pct"], t["holders"] = h.get("top1_pct"), h.get("top10_pct"), h.get("total_holders")
+
     def _store_snapshots(self, rows):
         ts = clock.iso()
         out = []
@@ -196,7 +214,10 @@ class Desk:
                         "vol_1h": t["vol_1h"], "chg_5m": t["chg_5m"], "chg_1h": t["chg_1h"], "buys_5m": t["buys_5m"],
                         "sells_5m": t["sells_5m"], "buys_1h": t["buys_1h"], "sells_1h": t["sells_1h"],
                         "pair_age_min": t["pair_age_min"], "verdict": r["verdict"], "reasons": "; ".join(r["reasons"])[:300],
-                        "signal_strength": (r["sig"] or {}).get("strength")})
+                        "signal_strength": (r["sig"] or {}).get("strength"),
+                        **{k: t.get(k) for k in ("sm_n", "sm_q", "sm_out", "flow_buy_sol", "flow_sell_sol", "flow_n", "flow_buyers",
+                                                 "top1_pct", "top10_pct", "holders")},
+                        "p_runner": t.get("p_runner_scan")})
         self.db.insert_many("snapshots", out)
 
     def _rank_watch(self, rows):

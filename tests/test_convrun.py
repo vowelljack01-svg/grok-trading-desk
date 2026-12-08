@@ -25,14 +25,14 @@ def test_labels_runner_vs_stop_and_glitch_filter():
     glitch = _rows("C", [1.0] * 5 + [50.0] + [1.0] * 20, t0=1_800_000_002)
     d = CR.build_dataset(up + down + glitch, cfg)
     lab, c_ts = {}, []
-    for t, x, y, mfe in d:
+    for t, x, y, mfe, *_ in d:
         k = {0: "A", 1: "B", 2: "C"}[int(t - 1_800_000_000) % 40]
         lab.setdefault(k, y)
         if k == "C":
             c_ts.append(t)
     assert lab["A"] == 1 and lab["B"] == 0
     assert c_ts and min(c_ts) >= 1_800_000_002 + 5 * 40  # entries whose next hour holds the 50x print are dropped
-    assert len(d[0][1]) == len(CR.FEATS)
+    assert len(d[0][1]) == len(CR.ALL_FEATS)
 
 
 def test_logit_auc_and_calibration():

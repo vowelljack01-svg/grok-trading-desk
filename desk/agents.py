@@ -81,6 +81,8 @@ class Scout(_Agent):
 
     def scan(self, tokens, held_mints, recent_mints):
         rows, cands = [], []
+        cr = getattr(self.desk, "convrun", None)
+        conv_any = bool(cr is not None and cr.live and cr.cfg.get("any_coin", True))
         for tok in tokens:
             sig, why = strategy.signal(tok, self.cfg)
             fails = strategy.filters(tok, self.cfg)
@@ -90,6 +92,13 @@ class Scout(_Agent):
                 verdict, reasons = "cooldown", [f"traded/proposed in last {self.cfg['scout']['cooldown_minutes']}m"]
             elif fails:
                 verdict, reasons = ("watch only" if tok["stage"] == "bonding_curve" else "skip"), fails
+            elif conv_any and tok.get("conv_tier_scan") == "top":
+                # volume brain (Dec 8): the conviction model can approve ANY scanned coin, not only the momentum-signal /
+                # active-playbook ones, so trade flow never depends on one strategy
+                sig = {**(sig or {}), "strength": 100.0 + float(tok.get("p_runner_scan") or 0) * 100, "source": "conviction",
+                       "text": f"conviction top tier: P(runner) {float(tok.get('p_runner_scan') or 0):.0%}, 5m buys "
+                               f"{tok.get('buys_5m')} / sells {tok.get('sells_5m')}, 5m vol ${tok.get('vol_5m') or 0:,.0f}"}
+                verdict, reasons = "candidate", [sig["text"]]
             elif not sig:
                 verdict, reasons = "waiting", [why]
             else:
@@ -118,7 +127,7 @@ class Analyst(_Agent):
         drift = abs(tok["price_usd"] - c.token["price_usd"]) / c.token["price_usd"] * 100
         s = self.cfg["strategy"]
         stage_cfg = self.cfg["filters"][tok["stage"]]
-        checks = {"signal_still_present": sig is not None or (c.signal or {}).get("source") == "waitlist",
+        checks = {"signal_still_present": sig is not None or (c.signal or {}).get("source") in ("waitlist", "conviction"),
                   "price_drift_ok": drift <= s["max_entry_drift_pct"],
                   "stage_tradeable": tok["stage"] in s["trade_stages"],
                   "still_trading": tok["buys_5m"] + tok["sells_5m"] >= stage_cfg["min_txns_5m"]}
@@ -285,6 +294,11 @@ class Risk(_Agent):
         if tuner is not None:
             base = float((r.get("stage_size_mult") or {}).get(tok["stage"], 1.0))
             tmult, skip, tuner_info = tuner.entry_adjust(tok, base=base)
+            cr_ = getattr(self.desk, "convrun", None)
+            if skip and cr_ is not None and cr_.overrides(tok):
+                # the tuner disabled this segment for the old strategies; the conviction model's top tier is its own,
+                # walk-forward-tested entry rule and is sized by its proof ladder, so it is not blocked here
+                tmult, skip, tuner_info = base, None, {**(tuner_info or {}), "tuner_skip_overridden": True}
             if skip:
                 return reject([skip])
             if "per_trade_target" in caps:
@@ -317,6 +331,7 @@ class Risk(_Agent):
         cr = getattr(self.desk, "convrun", None)
         if decision and cr is not None:   # learned conviction: P(runner) + tier (top: hold, middle: scalp, bottom: skip)
             decision = cr.annotate(tok, decision)
+            decision = cr.approve(decision)   # top tier enters whatever the playbook brain said (any coin, any strategy)
         lab = getattr(self.desk, "lab", None)
         if decision and lab is not None:
             try:

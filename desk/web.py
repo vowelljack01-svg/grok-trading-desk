@@ -153,7 +153,8 @@ def make_handler(desk):
                     q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                     table = q.get("table", [""])[0]
                     cols = {"snapshots": "id, ts, cycle, mint, symbol, stage, price, mcap, liq, vol_5m, vol_1h, chg_5m, chg_1h, "
-                                         "buys_5m, sells_5m, buys_1h, sells_1h, pair_age_min, verdict, signal_strength",
+                                         "buys_5m, sells_5m, buys_1h, sells_1h, pair_age_min, verdict, signal_strength, sm_n, sm_q, sm_out, "
+                                         "flow_buy_sol, flow_sell_sol, flow_n, flow_buyers, top1_pct, top10_pct, holders, p_runner",
                             "brain_obs": "*", "shadow": "*", "shadow_lab": "*", "r5_rt": "*"}.get(table)
                     if not cols:
                         return self._send(400, json.dumps({"error": "table must be snapshots|brain_obs|shadow|shadow_lab|r5_rt"}))
