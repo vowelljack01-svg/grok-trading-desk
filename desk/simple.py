@@ -48,7 +48,11 @@ def build(desk, window=20, days=14):
     if last and prev:
         a, b = _net(last), _net(prev)
         trend = {"last": a, "prev": b, "delta": round(a - b, 2), "verdict": "up" if a > b + 1 else ("down" if a < b - 1 else "flat")}
-    return {"today": {"label": today.strftime("%a %b %d"), **_stats(tod)}, "trend": trend, "window": window,
+    run, cum = 0.0, []
+    for t in rows:
+        run += t.get("pnl_usd") or 0
+        cum.append(round(run, 2))
+    return {"cum_usd": cum[-400:], "today": {"label": today.strftime("%a %b %d"), **_stats(tod)}, "trend": trend, "window": window,
             "days": day_list, "hours": hour_list, "rolling": roll[-200:]}
 
 
