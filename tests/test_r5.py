@@ -385,7 +385,9 @@ def test_rt_one_tick_spike_does_not_raise_stop(desk):
     t["profit_locks"] = [[50.0, 20.0]]
     for px in (0.0100,) * 8 + (0.0168, 0.0100):
         sm.set(MINT, px)
-        desk.r5.tick()
+        if px == 0.0100 and len(desk.r5.anchor.get(t["id"]) or ()) < 8:
+            t["last_mark_at"] = clock.iso(clock.now())
+        desk.r5.tick(now=clock.now().timestamp())
     assert t["id"] in desk.book.open and (t.get("high_water") or 0) < 0.0105
 
 
@@ -394,12 +396,14 @@ def test_rt_same_bad_print_read_twice_does_not_confirm(desk):
     t = open_trade(desk, 0.01)
     sm = desk.smart = FakeSmart()
     t["profit_locks"] = [[50.0, 20.0]]
-    for px in (0.0100,) * 8:
+    for px in (0.0100,) * 8:                 # fresh marks so the anchor forms and +68% is inside the anchored band
         sm.set(MINT, px)
-        desk.r5.tick()
+        t["last_mark_at"] = clock.iso(clock.now())
+        desk.r5.tick(now=clock.now().timestamp())
+    assert len(desk.r5.anchor[t["id"]]) >= 3
     sm.set(MINT, 0.0168)                     # one bad print, no new swap after it
     for _ in range(3):
-        desk.r5.tick()
+        desk.r5.tick(now=clock.now().timestamp())
     sm.set(MINT, 0.0100)
-    desk.r5.tick()
+    desk.r5.tick(now=clock.now().timestamp())
     assert t["id"] in desk.book.open and (t.get("high_water") or 0) < 0.0105
