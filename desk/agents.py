@@ -556,6 +556,12 @@ class Executor(_Agent):
             cm = getattr(self.desk, "conviction", None)
             if cm is not None:
                 trade["obs_key"] = cm.record_candidate(tok, {**dec, "size_mult": 1.0}, cv)
+        rh = runner_hold_plan(tok, self.cfg)
+        if rh:   # conviction hold on a coin that is already proving itself (Jack, Dec 8: "fumbled the bag on Shitcoin")
+            trade.update(stop=base * (1 - rh["stop_pct"] / 100), activation_price=base * (1 + rh["activation_pct"] / 100),
+                         trail_pct=rh["trail_pct"], time_stop_minutes=rh["time_stop_minutes"],
+                         partial_tp_pct=rh["partial_tp_pct"], partial_frac=rh["partial_frac"],
+                         profit_locks=rh["profit_locks"], sell_spike_ratio=None, trade_style="runner_hold")
         ti = getattr(t, "tuner", None) or {}
         trade.update(tuner_version=ti.get("tuner_version"), tuner_mult=ti.get("tuner_mult", 1.0),
                      tuner_explore=1 if ti.get("tuner_explore") else 0, regime_heat=ti.get("regime_heat"),
@@ -619,3 +625,26 @@ class Executor(_Agent):
             except Exception:
                 import logging; logging.getLogger("desk").exception("round check failed (trading continues)")
         return t
+
+
+RUNNER_HOLD = {"enabled": True, "stage": "graduated", "min_chg_1h": 80.0, "min_vol_1h": 150000.0, "min_liq": 16000.0,
+               "min_age_min": 10.0, "stop_pct": 25.0, "activation_pct": 25.0, "trail_pct": 20.0, "time_stop_minutes": 120,
+               "partial_tp_pct": 10.0, "partial_frac": 0.33, "profit_locks": [[25.0, 5.0], [50.0, 25.0], [100.0, 60.0]],
+               "flow_dd_pct": 15.0}
+
+
+def runner_hold_plan(tok, cfg):
+    """RUNNER HOLD (Dec 8, Jack: "Yall fumbled the bag hard multiple times on shitcoin"). Shitcoin ran $38k -> $300k mcap
+    and the desk bought it 11 times for -$8.81: every loss was a -12% stop (filled -16..-27%) on a normal dip of a coin
+    that kept running (POST_EXIT +21%/+37% after two of them). A graduated coin already up 80%+ in the hour on $150k+
+    volume with a $16k+ pool is a proven runner: hold through its dips (stop -25%, sell-flow exit only past -15%), bank a
+    third at +10%, trail the rest 20% off the high, wider profit locks. Graded at day end as trade_style runner_hold."""
+    c = {**RUNNER_HOLD, **((cfg or {}).get("runner_hold") or {})}
+    if not c["enabled"] or tok.get("stage") != c["stage"]:
+        return None
+    try:
+        ok = (float(tok.get("chg_1h") or 0) >= c["min_chg_1h"] and float(tok.get("vol_1h") or 0) >= c["min_vol_1h"]
+              and float(tok.get("liq_usd") or 0) >= c["min_liq"] and float(tok.get("pair_age_min") or 0) >= c["min_age_min"])
+    except (TypeError, ValueError):
+        return None
+    return c if ok else None
