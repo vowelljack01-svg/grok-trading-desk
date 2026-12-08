@@ -456,7 +456,11 @@ class RevivalRisk(Risk):
             return reject(["price already through the stop"])
         r = self.cfg["risk"]
         eq = self.book.equity()
+        loss_frac_ = (entry - stop * (1 - slip)) / entry + 2 * fee
         caps = {"revival_per_trade": eq * b["per_trade_pct_of_equity"] / 100,
+                # risk-based size (Dec 8, CLAUDIA $49.90 lost $4.89 = 6x a meme loss; Grok): a revival ticket risks about
+                # what a meme ticket risks at its stop, instead of growing with the book's equity
+                "revival_risk": float(b.get("risk_usd") or 0.85) / max(loss_frac_, 0.01),
                 "revival_budget": max(0.0, eq * b["max_share_pct_of_equity"] / 100 - self.revival_exposure()),
                 "total_exposure": max(0.0, eq * r["max_total_exposure_pct"] / 100 - self.book.exposure()),
                 "revival_cash": max(0.0, self.revival_cash() / (1 + fee)),

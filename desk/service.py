@@ -107,8 +107,13 @@ class Desk:
                                  watch=watch, liq_sol=liq_sol, crowd=crowd)
 
     # ------------------------------------------------------------ manual buys from Telegram (paper; Jack, Dec 8)
-    def queue_manual_buy(self, mint, note=None):
-        """Paper buy request (Telegram paste, or a Claude+Grok desk call with a note) -> normal pipeline next scan."""
+    def queue_manual_buy(self, mint, note=None, size_mult=None, style=None):
+        """Paper buy request (Telegram paste, or a Claude+Grok desk call with a note) -> normal pipeline next scan.
+        size_mult / style (desk/metawave.py strong meta comeback): bigger size target and a core-hold exit plan."""
+        if size_mult or style:
+            if not hasattr(self, "manual_meta"):
+                self.manual_meta = {}
+            self.manual_meta[mint] = {"size_mult": size_mult, "style": style}
         q = getattr(self, "manual_q", None)
         if q is None:
             q = self.manual_q = []
@@ -152,6 +157,11 @@ class Desk:
             cands[:] = [c for c in cands if c.mint != m]
             note = (getattr(self, "manual_notes", None) or {}).pop(m, None)
             sig = {"strength": 1.0, "source": "manual", "text": f"desk call: {note}" if note else "manual buy from Telegram"}
+            mm = (getattr(self, "manual_meta", None) or {}).pop(m, None) or {}
+            if mm.get("size_mult"):
+                sig["size_mult"] = float(mm["size_mult"])
+            if mm.get("style"):
+                sig["style"] = mm["style"]
             self.scout.log(m, tok["symbol"], "PROPOSE", [sig["text"]], {"signal": sig})
             out.append(Candidate(m, tok["symbol"], tok["stage"], tok, sig, clock.iso()))
         return out
@@ -183,6 +193,18 @@ class Desk:
             cb.maybe_log()
         except Exception:
             log.exception("comeback observe failed")
+        try:
+            mw = getattr(self, "metawave", None)
+            if mw is None:
+                from .metawave import MetaWave
+                mw = self.metawave = MetaWave(self, self.cfg)
+            from .metawave import note as mw_note
+            held_ = set(t["mint"] for t in self.book.open.values())
+            for s_ in mw.scan(toks, lookup=self.md.lookup):
+                if s_["mint"] not in held_:
+                    self.queue_manual_buy(s_["mint"], mw_note(s_), size_mult=s_["size_mult"], style="meta_comeback")
+        except Exception:
+            log.exception("meta comeback scan failed")
         if self.smart is not None:
             self.smart.on_scan(toks)
         try:
