@@ -258,8 +258,8 @@ class Rounds:
         if g is None:
             return None
         try:
-            st = g.state or {}
-            return {"mode": st.get("mode", "normal"), "dd_pct": st.get("dd_pct"), "floor": st.get("floor"), "text": g.text()}
+            st = g.view()
+            return {"mode": st.get("mode", "normal"), "dd_pct": st.get("dd_pct"), "floor": st.get("floor"), "text": g.text(st)}
         except Exception as e:
             return {"error": str(e)[:80]}
 

@@ -169,3 +169,13 @@ def test_round_guard_blocks_and_sizes(desk):
     assert blk.startswith("round guard: paused")
     assert "paused" in desk.rounds.headline()["guard"]["text"]
     assert desk.consistency_summary()["round_guard"]["mode"] == "paused"
+
+
+def test_round_guard_view_reflects_drawdown_before_any_entry(desk):
+    from desk.roundguard import RoundGuard, DEFAULTS
+    desk.cfg["risk"]["round_guard"] = dict(DEFAULTS)
+    g = desk.guard = RoundGuard(desk, desk.cfg)
+    desk.book.cash = desk.rounds.start_balance * 0.5
+    v = desk.rounds.headline()["guard"]
+    assert v["mode"] == "paused" and v["dd_pct"] == pytest.approx(50.0) and "round down 50.0%" in v["text"]
+    assert g.state == {}                    # view is read-only; the pause clock starts at the next entry check

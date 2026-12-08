@@ -73,7 +73,9 @@ class RoundGuard:
         if self.state.get("round") != rnd:   # new round: fresh peak, no pause carried over
             self.state = {"round": rnd, "peak": start, "mode": "normal"}
         prev = self.state.get("mode")
-        step(self.state, self.cfg, start, self.desk.book.equity(), heat)
+        if heat is not None:
+            self.state["heat"] = heat
+        step(self.state, self.cfg, start, self.desk.book.equity(), self.state.get("heat"))
         if prev != self.state["mode"]:
             self.state.setdefault("events", [])
             self.state["events"] = self.state["events"][-9:] + [{"ts": clock.iso(), "from": prev, "to": self.state["mode"],
@@ -106,16 +108,22 @@ class RoundGuard:
             return None, True
         return None, False
 
+    def view(self):
+        """Current state without waiting for the next entry check (read-only copy; summary / headline)."""
+        rnd, start = self._round()
+        st = dict(self.state) if self.state.get("round") == rnd else {"round": rnd, "peak": start, "mode": "normal"}
+        return step(st, self.cfg, start, self.desk.book.equity(), st.get("heat"))
+
     def summary(self):
-        st = dict(self.state)
+        st = self.view()
         c = self.cfg
         eq = self.desk.book.equity()
         return {**st, "thresholds": c, "risk_cap_usd": round(risk_cap_usd(c, eq), 2),
                 "pause_left_min": round(max(0, (st.get("pause_until") or 0) - time.time()) / 60, 1) if st.get("mode") == "paused" else 0,
-                "text": self.text()}
+                "text": self.text(st)}
 
-    def text(self):
-        st = self.state or {}
+    def text(self, st=None):
+        st = st if st is not None else self.view()
         mode = st.get("mode", "normal")
         bits = {"normal": "🟢 normal", "defensive": "🟡 defensive ($5 min, best setups only)", "paused": "🔴 paused"}.get(mode, mode)
         s = f"{bits} · round down {st.get('dd_pct', 0):.1f}%"
