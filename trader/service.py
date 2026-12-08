@@ -20,13 +20,18 @@ def build_engine(store=None, notify=None):
         if c in CHAINS:
             venues[c] = Kyber(c)
     hl = None
-    # OFF by default (Jack Dec 8 2:18 PM CT: only paper-trade what we can really do live; Hyperliquid blocks US users).
-    # Code kept; TRADER_PERPS=1 turns perps + wallet copy back on.
-    if os.environ.get("TRADER_PERPS", "0") == "1":
+    # Hyperliquid = market DATA only (macro desk); trading it is refused in Engine.submit (hl_trading False: US geo-block,
+    # Jack Dec 8 2:18 PM CT "only paper trade what we can 100 percent do live"). TRADER_PERPS=0 drops the client entirely.
+    if os.environ.get("TRADER_PERPS", "1") != "0":
         from .hl import Hyperliquid
         hl = Hyperliquid()
+    cbf = None
+    # Coinbase US perpetual-style futures (CFTC-regulated, open to US retail): the tradable perps venue.
+    if os.environ.get("TRADER_CB_FUTURES", "1") != "0":
+        from .cbf import CoinbaseFutures
+        cbf = CoinbaseFutures()
     return Engine(venues, DexPrices(), store=store, start_usd=float(os.environ.get("TRADER_START_USD", "500")),
-                  notify=notify, hl=hl)
+                  notify=notify, hl=hl, cbf=cbf)
 
 
 # self-check targets per chain: stablecoin first, then a big native token (one success = venue works)
@@ -69,6 +74,16 @@ def self_check(eng):
             res["hl"] = f"ok {len(m)} markets ({stocks} on builder dexes) BTC {m['BTC']['mark']:.0f} ask {b['asks'][0][0]:.0f}"
         except Exception as e:
             res["hl"] = f"FAIL {str(e)[:80]}"
+    cb = getattr(eng, "perpv", {}).get("cb")
+    if cb is not None:
+        try:
+            m = cb.hl.all_markets()
+            b = cb.hl.book("BTC") if "BTC" in m else None
+            top = ", ".join(f"{c} {v['max_lev']}x" for c, v in sorted(m.items(), key=lambda kv: -kv[1]["vol_24h"])[:12])
+            res["cb"] = (f"ok {len(m)} US perps: {top}" + (f" | BTC lot {m['BTC']['lot']:g} mark {m['BTC']['mark']:.0f} "
+                         f"ask {b['asks'][0][0]:.0f} funding/h {m['BTC']['funding']:.6f}" if b else ""))
+        except Exception as e:
+            res["cb"] = f"FAIL {str(e)[:100]}"
     for c, r in res.items():
         log.info("TRADER_SELFCHECK %s %s", c, r)
     return res

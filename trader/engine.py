@@ -15,7 +15,7 @@ import threading
 import time
 
 from .net import NetError
-from .orders import Exits, Order
+from .orders import PERP_CHAINS, Exits, Order
 
 log = logging.getLogger("trader.engine")
 META_KEY = "trader_state_v1"
@@ -26,7 +26,8 @@ def pkey(chain, token):
 
 
 class Engine:
-    def __init__(self, venues, prices, store=None, start_usd=500.0, max_impact_pct=25.0, clock=time.time, notify=None, hl=None, hl_trading=False):
+    def __init__(self, venues, prices, store=None, start_usd=500.0, max_impact_pct=25.0, clock=time.time, notify=None, hl=None, hl_trading=False,
+                 cbf=None):
         self.venues = venues              # {"sol": Jupiter(), "base": Kyber("base"), ...}
         self.feed = prices                # DexPrices
         self.store = store                # anything with get_meta/set_meta (desk.db) or None
@@ -41,11 +42,14 @@ class Engine:
         self.last_tick = None
         self.state = self._load() or {"cash_usd": float(start_usd), "start_usd": float(start_usd), "positions": {},
                                       "orders": {}, "closed": [], "seq": 0, "fills": 0, "since": self.clock()}
-        self.perps = None
+        from .perps import Perps
+        self.perpv = {}                   # perp venues by chain: "cb" Coinbase US futures (tradable), "hl" Hyperliquid
+        if cbf is not None:
+            self.perpv["cb"] = Perps(self, cbf)
+        self.perps = None                 # Hyperliquid (macro data + copier; trading gated by hl_trading)
         self.hl_trading = hl_trading   # False in prod: HL is data-only (US geo-block); see submit()
         if hl is not None:
-            from .perps import Perps
-            self.perps = Perps(self, hl)
+            self.perps = self.perpv["hl"] = Perps(self, hl)
             from .copy import Copier
             self.copier = Copier(self, hl)
         else:
@@ -80,17 +84,17 @@ class Engine:
     # ------------------------------------------------------------ prices
     def refresh_prices(self, extra=()):
         want = {}
-        hl = set()
+        pw = {c: set(pv.book) for c, pv in self.perpv.items()}
         for k in list(self.state["positions"]) + [pkey(w["order"]["chain"], w["order"]["token"]) for w in self.state["orders"].values()] + list(extra):
             c, t = k.split(":", 1)
-            if c == "hl":
-                hl.add(t)
+            if c in PERP_CHAINS:
+                if c in pw:
+                    pw[c].add(t)
                 continue
             want.setdefault(c, set()).add(t)
-        if self.perps is not None:
-            hl |= set(self.perps.book)
-            if hl:
-                self.perps.refresh(sorted(hl))
+        for c, coins in pw.items():
+            if coins:
+                self.perpv[c].refresh(sorted(coins))
         for c in want:
             v = self.venues.get(c)
             wrapped = getattr(v, "wrapped", None) or getattr(v, "native", None)
@@ -213,11 +217,11 @@ class Engine:
             # Jack, Dec 8 2:18 PM CT: "don't paper trade things unless we can 100 percent do them once live". Hyperliquid is
             # geo-blocked for US users, so HL perps/stocks/copy are market DATA only (macro talk); closes still go through.
             return {"ok": False, "error": "hyperliquid trading off: not tradable live from the US (analysis only)"}
-        if (o.chain == "hl" and self.perps is None) or (o.chain != "hl" and o.chain not in self.venues):
+        if (o.chain in PERP_CHAINS and o.chain not in self.perpv) or (o.chain not in PERP_CHAINS and o.chain not in self.venues):
             return {"ok": False, "error": f"{o.chain} venue not switched on"}
         k = pkey(o.chain, o.token)
         with self.lock:
-            if not o.adds() and k not in self.state["positions"] and not (o.chain == "hl" and o.token in self.perps.book):
+            if not o.adds() and k not in self.state["positions"] and not (o.chain in self.perpv and o.token in self.perpv[o.chain].book):
                 return {"ok": False, "error": "no position"}
             try:
                 self.refresh_prices([k])
@@ -233,10 +237,11 @@ class Engine:
 
     def _market(self, o, why, size_usd=None, frac=None):
         try:
-            if o.chain == "hl":
+            if o.chain in self.perpv:
+                pv = self.perpv[o.chain]
                 if o.adds():
-                    return self.perps.open(o, size_usd if size_usd is not None else o.size_usd, why)
-                return self.perps.close(o.token, frac if frac is not None else (o.pct or 100) / 100.0, why)
+                    return pv.open(o, size_usd if size_usd is not None else o.size_usd, why)
+                return pv.close(o.token, frac if frac is not None else (o.pct or 100) / 100.0, why)
             if o.side == "buy":
                 return self._fill_buy(o, size_usd if size_usd is not None else o.size_usd, why)
             return self._fill_sell(pkey(o.chain, o.token), frac if frac is not None else (o.pct or 100) / 100.0, why)
@@ -298,7 +303,7 @@ class Engine:
                 except Exception as e:
                     self.errors += 1
                     log.warning("trader: copy poll failed: %s", e)
-            if not self.state["positions"] and not self.state["orders"] and not (self.perps and self.perps.book):
+            if not self.state["positions"] and not self.state["orders"] and not any(pv.book for pv in self.perpv.values()):
                 self.last_tick = self.clock()
                 return
             try:
@@ -321,12 +326,12 @@ class Engine:
                 except Exception as e:
                     self.errors += 1
                     log.warning("trader: exits %s failed: %s", k, e)
-            if self.perps is not None:
+            for c, pv in self.perpv.items():
                 try:
-                    self.perps.tick(now)
+                    pv.tick(now)
                 except Exception as e:
                     self.errors += 1
-                    log.warning("trader: perps failed: %s", e)
+                    log.warning("trader: %s perps failed: %s", c, e)
 
     def _work(self, oid, w, now):
         o = Order.from_dict(w["order"])
@@ -407,8 +412,11 @@ class Engine:
                             "cost_usd": round(p["cost_usd"], 2),
                             "pnl_pct": round(100 * (v + p["sold_usd"] - p["cost_usd"]) / p["cost_usd"], 1) if p["cost_usd"] else 0.0,
                             "exits": p.get("exits"), "source": p["source"]})
-            perps, pval = self.perps.snapshot() if self.perps is not None else ([], 0.0)
-            value += pval
+            perps = []
+            for c, pv in self.perpv.items():
+                rows, pval = pv.snapshot()
+                perps += [dict(r, venue=c) for r in rows]
+                value += pval
             closed = s["closed"]
             equity = s["cash_usd"] + value
             by_chain = {}
@@ -420,4 +428,4 @@ class Engine:
                     "start_usd": s["start_usd"], "pnl_usd": round(equity - s["start_usd"], 2), "positions": pos, "perps": perps,
                     "orders": len(s["orders"]), "closed": len(closed), "closed_net_usd": round(sum(c["net_usd"] for c in closed), 2),
                     "wins": sum(1 for c in closed if c["net_usd"] > 0), "by_chain": by_chain, "fills": s["fills"],
-                    "watching": len(self.copier.wallets) if self.copier else 0, "errors": self.errors, "last_tick": self.last_tick, "chains": sorted(self.venues) + (["hl"] if self.perps is not None else [])}
+                    "watching": len(self.copier.wallets) if self.copier else 0, "errors": self.errors, "last_tick": self.last_tick, "chains": sorted(self.venues) + sorted(self.perpv)}

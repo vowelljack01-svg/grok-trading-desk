@@ -21,13 +21,15 @@ def liq_price(entry, lev, max_lev, long):
 class Perps:
     def __init__(self, engine, hl):
         self.e = engine
-        self.hl = hl
+        self.hl = hl                                  # venue client: Hyperliquid or CoinbaseFutures (same interface)
+        self.chain = getattr(hl, "chain", "hl")
+        self.key = "perps" if self.chain == "hl" else f"perps_{self.chain}"
         self.mk = {}                                  # coin -> market row
-        engine.state.setdefault("perps", {})
+        engine.state.setdefault(self.key, {})
 
     @property
     def book(self):
-        return self.e.state.setdefault("perps", {})
+        return self.e.state.setdefault(self.key, {})
 
     def refresh(self, coins):
         dexes = {self.hl.dex_of(c) for c in coins}
@@ -35,7 +37,7 @@ class Perps:
             self.mk.update(self.hl.markets(d))
         for c in coins:
             if c in self.mk:
-                self.e.px[f"hl:{c}"] = self.mk[c]["mark"]
+                self.e.px[f"{self.chain}:{c}"] = self.mk[c]["mark"]
 
     def open(self, o, margin, why):
         coin, long = o.token, o.side == "buy"
@@ -43,7 +45,7 @@ class Perps:
             self.refresh([coin])
         m = self.mk.get(coin)
         if not m:
-            return {"ok": False, "error": f"no Hyperliquid market {coin}"}
+            return {"ok": False, "error": f"no {self.chain} market {coin}"}
         lev = max(1.0, min(float(o.lev or 3), m["max_lev"]))
         margin = min(float(margin), self.e.state["cash_usd"])
         if margin <= 0:
@@ -52,9 +54,17 @@ class Perps:
         if cur and cur["long"] != long:
             return {"ok": False, "error": "opposite position open: close it first"}
         b = self.hl.book(coin)
-        px, sz, ntl = walk(b["asks"] if long else b["bids"], notional=margin * lev)
+        side = b["asks"] if long else b["bids"]
+        px, sz, ntl = walk(side, notional=margin * lev)
         if not sz:
             return {"ok": False, "error": "empty book"}
+        lot = m.get("lot")
+        if lot:   # whole contracts only (Coinbase nano futures): round down, refuse below one contract
+            n = int(sz / lot + 1e-9)
+            if n < 1:
+                return {"ok": False, "error": f"below one contract ({lot:g} {coin} = ${lot * px:,.0f} notional; "
+                                              f"need ${lot * px / lev:,.2f}+ margin at {lev:.0f}x)"}
+            px, sz, ntl = walk(side, size=n * lot)
         slip = abs(px / m["mark"] - 1) * 100
         cap = o.max_impact_pct if o.max_impact_pct is not None else self.e.max_impact_pct
         if slip > cap:
@@ -80,7 +90,7 @@ class Perps:
         self.e.state["fills"] += 1
         self.e._save()
         self.e._say(f"{'LONG' if long else 'SHORT'} {coin} ${ntl:,.0f} ({lev:.0f}x) @ {px:.6g} liq {cur['liq']:.6g} ({why})")
-        return {"ok": True, "side": "long" if long else "short", "chain": "hl", "token": coin, "usd": round(used, 4),
+        return {"ok": True, "side": "long" if long else "short", "chain": self.chain, "token": coin, "usd": round(used, 4),
                 "notional": round(ntl, 2), "fill_usd": px, "impact_pct": round(slip, 3), "lev": cur["lev"], "liq": cur["liq"],
                 "gas_usd": round(fee, 4), "route": "hyperliquid", "why": why}
 
@@ -90,6 +100,11 @@ class Perps:
             return {"ok": False, "error": "no position"}
         frac = max(0.0, min(1.0, float(frac)))
         sz = p["size"] if frac >= 0.999 else p["size"] * frac
+        lot = (self.mk.get(coin) or {}).get("lot")
+        if lot and sz < p["size"]:
+            sz = int(sz / lot + 1e-9) * lot
+            if sz <= 0:
+                return {"ok": False, "error": "less than one contract to sell"}
         if px_override is None:
             b = self.hl.book(coin)
             px, got, ntl = walk(b["bids"] if p["long"] else b["asks"], size=sz)
@@ -110,12 +125,12 @@ class Perps:
         p["margin"] -= p["margin"] * share
         p["size"] -= sz
         self.e.state["fills"] += 1
-        res = {"ok": True, "side": "close", "chain": "hl", "token": coin, "usd": round(back, 4), "fill_usd": px,
+        res = {"ok": True, "side": "close", "chain": self.chain, "token": coin, "usd": round(back, 4), "fill_usd": px,
                "pnl_usd": round(pnl - fee, 4), "why": why, "impact_pct": 0.0, "gas_usd": round(fee, 4)}
         if p["size"] <= 1e-12 or p["margin"] <= 1e-9:
             self.book.pop(coin)
             net = p["returned"] - p["cost_usd"] - p["funding"]   # every dollar out of and back into the wallet
-            rec = {"chain": "hl", "token": coin, "symbol": coin, "side": "long" if p["long"] else "short",
+            rec = {"chain": self.chain, "token": coin, "symbol": coin, "side": "long" if p["long"] else "short",
                    "lev": round(p["lev"], 2), "cost_usd": round(p["cost_usd"], 4), "net_usd": round(net, 4),
                    "pct": round(100 * net / p["cost_usd"], 2) if p["cost_usd"] else 0.0, "funding_usd": round(p["funding"], 4),
                    "opened_at": p["opened_at"], "closed_at": self.e.clock(), "why": why, "source": p["source"], "tag": p["tag"]}
@@ -169,7 +184,7 @@ class Perps:
     def snapshot(self):
         out, value = [], 0.0
         for c, p in self.book.items():
-            mark = self.e.px.get(f"hl:{c}") or p["entry"]
+            mark = self.e.px.get(f"{self.chain}:{c}") or p["entry"]
             upnl = (mark - p["entry"]) * p["size"] * (1 if p["long"] else -1)
             value += max(p["margin"] + upnl, 0)
             out.append({"coin": c, "side": "long" if p["long"] else "short", "lev": round(p["lev"], 1),
