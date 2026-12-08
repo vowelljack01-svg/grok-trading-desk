@@ -24,3 +24,17 @@ def test_post_exit_records_run_after_sell(desk):
     assert s["profit lock"]["n"] == 1 and s["profit lock"]["sold_early"] == 1
     pe.update({}, allow_lookup=False)        # an already-watched trade is not picked up twice
     assert "pe1" not in pe.active
+
+
+def test_post_exit_hold_flag(desk):
+    pe = desk.postexit
+    pe.since = "2000-01-01T00:00:00+00:00"
+    t = tok(mint="PEhold" + "x" * 38, price=1.0, liq_usd=20000.0, vol_5m=30000.0)
+    desk.db.upsert_trade({"id": "pe2", "mint": t["mint"], "symbol": "PH", "stage": "graduated", "status": "closed",
+                          "opened_at": clock.iso(), "closed_at": clock.iso(), "entry_ref": 0.9, "fill_price": 0.92,
+                          "exit_price": 1.0, "exit_reason": "trailing stop", "pnl_pct": 5.0, "size_usd": 5.0, "qty": 5.0,
+                          "entry_vol_5m": 25000.0})
+    pe.update({t["mint"]: t}, allow_lookup=False)
+    advance(31)
+    pe.update({t["mint"]: t}, allow_lookup=False)
+    assert pe.done[-1]["hold_ok"] is True
