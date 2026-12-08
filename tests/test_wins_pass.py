@@ -6,8 +6,9 @@ from desk.conviction import Conviction
 
 
 def test_scalp_tp_plans():
-    for pb in brain.PLAYBOOKS.values():   # ride winners (Dec 8): bank half at +10%, trail the rest, ratchet the stop
-        assert pb["partial_tp_pct"] == 10 and pb["partial_frac"] == 0.5 and pb["profit_locks"][0] == [10.0, 5.0]
+    for name, pb in brain.PLAYBOOKS.items():   # ride winners (Dec 8): bank half at +10%, trail the rest, ratchet the stop
+        frac = 1.0 if name == "second_wave" else 0.5   # second_wave sells all at +10 (Grok's Tookie replay, #26)
+        assert pb["partial_tp_pct"] == 10 and pb["partial_frac"] == frac and pb["profit_locks"][0] == [10.0, 5.0]
     assert Conviction.HOLD_PLAN["partial_frac"] < 1   # hold-style trades still let runners run
 
 
