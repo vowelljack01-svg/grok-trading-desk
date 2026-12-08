@@ -659,6 +659,11 @@ class Desk:
             self.calls.start()
         except Exception:
             log.exception("desk calls start failed")
+        try:   # macro desk feed: majors + HIP-3 stocks from Hyperliquid every 15 min (Jack, Dec 8 2:09 PM CT)
+            from .macro import Macro
+            self.macro = Macro(self, self.cfg.get("macro")).start()
+        except Exception:
+            log.exception("macro start failed")
         try:
             self.lab.load_state()   # in-flight shadow-lab observations from the previous instance
         except Exception:
