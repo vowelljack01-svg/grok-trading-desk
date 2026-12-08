@@ -123,6 +123,8 @@ SIMPLE = r"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewpo
 <div class="card"><div class="row"><h3 style="margin:0">🧠 Brain IQ (how smart the bot is getting)</h3><b id="iq" style="font-size:28px">–</b></div>
 <div id="iqparts" class="mut" style="margin:6px 0"></div><svg id="iqline" viewBox="0 0 300 150" preserveAspectRatio="none" style="height:90px"></svg>
 <div id="ready" style="margin-top:6px"></div></div>
+<div class="card"><h3>Strategy lines (paper, since the reset · today)</h3><div id="lines"></div></div>
+<div class="card"><h3>Where we can trade for real</h3><div id="venues"></div></div>
 <div class="card"><h3>Trend today: net % per trade, last <span id="win"></span> trades (above the line = making money)</h3><svg id="roll" viewBox="0 0 300 150" preserveAspectRatio="none"></svg></div>
 <div class="card"><h3>Hour by hour today: net % per trade</h3><svg id="hrs" viewBox="0 0 300 150" preserveAspectRatio="none"></svg></div>
 <div class="card"><h3>Day over day: net % per trade</h3><svg id="days" viewBox="0 0 300 150" preserveAspectRatio="none"></svg></div>
@@ -148,7 +150,10 @@ try{const q=await fetch("/api/iq",{cache:"no-store"}).then(r=>r.json());const Q=
 const P=Q.points||{},R=Q.raw||{},f=x=>x==null?"–":x;$("iqparts").innerHTML=`Edge ${f(P.edge)} (${pc(R.edge_pct)}/trade) · Entries ${f(P.entries)} (${f(R.never_green_pct)}% never green) · Capture ${f(P.capture)} · Holds ${f(P.holds)} · Knowledge ${f(P.knowledge)} (${q.proven} proven)`;
 const H=(q.history||[]).filter(h=>h.iq!=null),el=$("iqline");if(H.length>1){const v=H.map(h=>h.iq),lo=Math.min(70,...v),hi=Math.max(150,...v),y=x=>(140-(x-lo)/(hi-lo)*130).toFixed(1);
 el.innerHTML=`<polyline fill="none" stroke="#60a5fa" stroke-width="2.5" points="${v.map((x,i)=>`${(i/(v.length-1)*300).toFixed(1)},${y(x)}`).join(" ")}"/>`+H.map((h,i)=>`<text x="${(i/(H.length-1)*290+5).toFixed(1)}" y="148" fill="#8a93a6" font-size="8" text-anchor="middle">${esc(h.label.slice(4))}</text>`).join("")}else{el.innerHTML='<text x="4" y="40" fill="#8a93a6" font-size="11">The IQ line starts after 2 days</text>'}
-$("ready").innerHTML=`<div class="mut">Ready to go live: ${q.ready_n} of ${q.ready.length}</div>`+q.ready.map(r=>`<div class="mut">${r.ok?"✅":"⬜"} ${esc(r.check)}</div>`).join("")}catch(e){}bars("days",s.days||[]);
+$("ready").innerHTML=`<div class="mut">Ready to go live: ${q.ready_n} of ${q.ready.length}</div>`+q.ready.map(r=>`<div class="mut">${r.ok?"✅":"⬜"} ${esc(r.check)}</div>`).join("")}catch(e){}try{const L=await fetch("/api/lines",{cache:"no-store"}).then(r=>r.json());
+$("lines").innerHTML=(L.lines||[]).map(l=>`<div class="item"><div class="row"><span>${l.live===false?"⛔ ":""}${esc(l.line)}</span><span class="${sg(l.net_usd)}">${usd(l.net_usd)}</span></div><div class="mut">${l.trades} trades · ${l.wins} wins · ${pc(l.net_pct)} net · today ${l.today_trades} trades <span class="${sg(l.today_net_usd)}">${usd(l.today_net_usd)}</span>${l.note?" · "+esc(l.note):""}</div></div>`).join("")||'<div class="mut">No trades yet</div>';
+$("venues").innerHTML=(L.venues||[]).map(v=>`<div class="item"><div class="row"><span>${v.live===true?"✅":v.live===false?"⛔":"🔎"} ${esc(v.venue)}</span></div><div class="mut">${esc(v.status)}</div></div>`).join("")}catch(e){}
+bars("days",s.days||[]);
 $("open").innerHTML=d.open.length?d.open.map(o=>`<div class="item"><div class="row"><a href="${esc(o.url)}" target="_blank">${esc(o.symbol)}</a><span class="${sg(o.pnl_pct)}">${pc(o.pnl_pct)}</span></div><div class="mut">${o.minutes_open}m open${o.trail_armed?" · riding the trail":""}</div></div>`).join(""):'<div class="mut">None right now</div>';
 $("recent").innerHTML=d.recent.length?d.recent.map(t=>`<div class="item"><div class="row"><a href="${esc(t.url)}" target="_blank">${esc(t.symbol)}</a><span class="${sg(t.pnl_pct)}">${pc(t.pnl_pct)}</span></div><div class="mut">${esc(String(t.reason||"").split(" (")[0].split(" - ")[0])} · ${esc(t.closed_local)}</div></div>`).join(""):'<div class="mut">No closed trades yet</div>';
 }catch(e){$("st").textContent="OFFLINE"}}load();setInterval(load,10000);
@@ -176,6 +181,9 @@ def make_handler(desk):
                 if path == "/api/iq":
                     from . import iq
                     return self._send(200, json.dumps(iq.build(desk), default=str))
+                if path == "/api/lines":
+                    from . import lines
+                    return self._send(200, json.dumps(lines.build(desk), default=str))
                 if path == "/api/simple":
                     from . import simple
                     return self._send(200, json.dumps(simple.build(desk), default=str))
