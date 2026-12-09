@@ -27,7 +27,7 @@ from . import clock
 log = logging.getLogger("desk.aitrader")
 
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 0.60, "monthly_usd": 18.0,
-            "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 60,
+            "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 5.0, "dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
             "rug_liq_keep": 0.40, "rug_floor": 0.50, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
@@ -470,20 +470,22 @@ class AITrader:
     def _entry(self, tok, snap):
         if self.over_cap():
             return
+        reoffer = str(snap.get("note") or "").startswith("re-offer")
+        if reoffer and activity(tok) not in ("normal", "busy"):
+            return   # asleep follow-up: free check first, no chart fetch, no AI call, stays queued (Grok #8 19:29Z)
         try:
             tv = tape_view(self.desk, tok.get("mint"))
             if tv:
                 snap["live_tape"] = tv
         except Exception:
             log.exception("ai tape view failed")
-        cw = self._chart(tok)
+        cw = self._chart(tok, ttl=180) if reoffer else self._chart(tok)   # follow-ups: one candle fetch per coin per 3 min
         if cw:
             snap["chart"] = cw
-        reoffer = str(snap.get("note") or "").startswith("re-offer")
         orig_sv = None
         if reoffer:
-            if not cw or "floor is forming" not in cw or activity(tok) not in ("normal", "busy"):
-                return   # no floor yet or asleep: stays queued, no AI call spent
+            if not cw or "floor is forming" not in cw:
+                return   # no floor yet: stays queued, no AI call spent
             with self.lock:
                 orig_sv = self.skipped_vertical.pop(tok["mint"], None)
         out = self._call("Candidate coin (JSON). BUY or SKIP?\n" + json.dumps(snap, default=str), ENTRY_SCHEMA)
@@ -527,10 +529,11 @@ class AITrader:
         if self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"), dev_seller=dev_seller):
             self._count_call("bought", (tok.get("_src") or {}).get("signal") or "scan")
 
-    def _chart(self, tok):
+    def _chart(self, tok, ttl=None):
         try:
             from . import data
-            return chart_words(data.candles(tok.get("pair"), limit=15, max_wait_s=2.0))
+            kw = {"ttl": ttl} if ttl else {}
+            return chart_words(data.candles(tok.get("pair"), limit=15, max_wait_s=2.0, **kw))
         except Exception:
             return None
 
