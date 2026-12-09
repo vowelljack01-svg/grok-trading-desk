@@ -518,7 +518,12 @@ class Executor(_Agent):
             return self.log(c.mint, c.symbol, "NOT_FILLED", [f"tape: {tape_why}"], {"tape": tape_info}, ref=t.trade_id)
         try:   # early X read (score input, no gate): distinct accounts posting the CA since ~2 h before the pool opened
             from . import xread
-            if xread.enabled():
+            from . import plans as pl_
+            pcx = pl_.conf(self.cfg)
+            # read X only where +10 can change the plan (Grok #8 11:39Z: per-buy reads would blow the $10/month cap).
+            # Scalps never wait on X; no read = no penalty.
+            pre_ = pl_.score(tok, tape_info, None)["score"] if pcx["enabled"] else 999
+            if xread.enabled() and pre_ >= float(pcx.get("x_min_score", pcx["day_at"] - 10)):
                 age_ = float(tok.get("pair_age_min") or 0)
                 xr = xread.early_authors(c.mint, time.time() - (age_ + 120) * 60, self.cfg)
                 if xr is not None:
