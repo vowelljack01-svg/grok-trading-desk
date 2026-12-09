@@ -13,7 +13,7 @@ FIELDS = ("id", "symbol", "mint", "stage", "strategy", "playbook", "round", "ope
           "entry_chg_5m", "entry_chg_1h", "entry_vol_5m", "entry_vol_1h", "entry_pair_age_min", "entry_buys_5m",
           "entry_sells_5m", "entry_dist_high", "entry_score", "decision", "confirmed", "conviction", "conviction_level",
           "regime_heat", "signal_strength", "hold_minutes", "mfe_at_min", "mae_at_min", "first_green_min",
-          "exit_buys_5m", "exit_sells_5m", "went_green", "entry_tape", "hold_reason", "entry_reason", "rt_cov", "exit_tells", "sf_pool_ratio", "flow_held", "flow_grace")
+          "exit_buys_5m", "exit_sells_5m", "went_green", "entry_tape", "hold_reason", "entry_reason", "rt_cov", "exit_tells", "sf_pool_ratio", "flow_held", "flow_grace", "pullback")
 DUMP_FLAG = "tradelog_history_dumped_v2"   # v2 adds entry features: dumps once more
 
 

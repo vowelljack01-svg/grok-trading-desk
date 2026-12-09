@@ -68,3 +68,9 @@ def test_rug_dump_ignores_selling_before_our_fill(desk):
     flow = [(now - 10, False, 30.0, "w1"), (now - 1, True, 0.5, "w2")]
     assert desk.r5._flow_rule(t, flow, 0.0098, now) is None
     assert "rug dump" in desk.r5._flow_rule(t, flow + [(now - 0.5, False, 25.0, "w3")], 0.0098, now)
+
+
+def test_no_deep_hold_right_after_a_rug_size_dump():
+    t = {"trade_style": "core_hold", "liq_at_entry": 17000.0, "entry_tape": {"sell_sol": 32.5}}   # Whopper: 1.9 per $1k
+    assert deep_hold_plan(t, {}) is None
+    assert deep_hold_plan(dict(t, entry_tape={"sell_sol": 5.0}), {}) is not None

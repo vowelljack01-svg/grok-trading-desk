@@ -511,6 +511,37 @@ class R5:
         if done:
             self._save_trig()
 
+    def _pullback_shadow(self, t, px, flow, mins, now):
+        """PULLBACK ENTRY, SHADOW (Grok #8, Dec 8 night). Instead of buying the signal tick, wait for a >= dip_pct dip from
+        the post-signal high, then a higher low that holds hold_s with 30 s flow >= min_ratio and >= min_buyers buyers;
+        if no pullback within window_min but flow still holds, take it at window_min (a real runner). Records the price it
+        would have paid (t["pullback"]) for the Dec 9 grade vs our actual fill; never trades."""
+        c = {"dip_pct": 5.0, "hold_s": 15.0, "min_ratio": 1.3, "min_buyers": 30, "window_min": 3.0, **(self.cfg.get("pullback") or {})}
+        pb = t.get("pullback")
+        if not isinstance(pb, dict):
+            pb = t["pullback"] = {"hi": t.get("fill_price") or t["entry_ref"]}
+        if pb.get("px") or pb.get("miss") or mins > c["window_min"] + 0.5:
+            return
+        pb["hi"] = max(pb["hi"], px)
+        cut = now - 30
+        b = sum(x[2] for x in flow if x[0] >= cut and x[1])
+        s_ = sum(x[2] for x in flow if x[0] >= cut and not x[1])
+        nb = len({x[3] for x in flow if x[0] >= cut and x[1]})
+        flow_ok = b >= c["min_ratio"] * max(s_, 0.01) and nb >= c["min_buyers"]
+        if px <= pb["hi"] * (1 - c["dip_pct"] / 100):
+            if pb.get("lo") is None or px < pb["lo"]:
+                pb["lo"], pb["lo_ts"] = px, now
+        elif pb.get("lo") is not None and px > pb["lo"] and now - pb["lo_ts"] >= c["hold_s"] and flow_ok:
+            pb.update(px=px, at_min=round(mins, 2), how="pullback")
+        if not pb.get("px") and mins >= c["window_min"]:
+            if flow_ok and pb.get("lo") is None:
+                pb.update(px=px, at_min=round(mins, 2), how="runner")
+            else:
+                pb["miss"] = True
+        if pb.get("px"):
+            f = t.get("fill_price") or t["entry_ref"]
+            pb["vs_fill_pct"] = round((pb["px"] / f - 1) * 100, 2)
+
     def _tick_one(self, t, now, book, open_ids):
         if (t.get("strategy") or "pump") != "pump" or not t.get("entry_ref"):
             return
@@ -526,6 +557,10 @@ class R5:
         self.cov["live"] += 1
         rc["live"] = rc.get("live", 0) + 1
         mins = clock.minutes_since(t["opened_at"])
+        try:
+            self._pullback_shadow(t, px, flow, mins, now)
+        except Exception:
+            log.exception("pullback shadow failed")
         # a new high must hold for two live ticks (SHITCAT 13:55 CT: one +68% tick 3 s after entry raised the core lock to
         # +20%, the next normal tick "broke" it and closed the trade at -7.6% in 11 s). The confirmed high is the lower of
         # this tick and the previous one, so a one-tick spike never moves the stop; a real run lags by one tick (~1 s).

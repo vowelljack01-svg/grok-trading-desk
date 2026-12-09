@@ -712,6 +712,12 @@ def deep_hold_plan(trade, cfg):
     c = {**DEEP_HOLD, **((cfg or {}).get("deep_hold") or {})}
     if not c["enabled"] or trade.get("trade_style") not in c["styles"]:
         return None
+    # STATE CHECK (Grok #8, Dec 8 night): right after a rug-size dump (>= 1 SOL sold per $1k pool in the 30 s tape) the
+    # trade still goes, but as a normal core/runner with normal exits; the -40..-70% ride waits for proof (Whopper x2).
+    tp = trade.get("entry_tape") or {}
+    liq = float(trade.get("liq_at_entry") or 0)
+    if liq > 0 and float(tp.get("sell_sol") or 0) / (liq / 1000) >= float(c.get("dump_ratio", 1.0)):
+        return None
     return c
 
 
