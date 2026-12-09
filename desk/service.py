@@ -424,6 +424,21 @@ class Desk:
             from . import data as data_
             src = {"signal": (c.signal or {}).get("source") or "scan", "found_by": data_.LAST_SRC.get(c.mint),
                    "text": str((c.signal or {}).get("text") or "")[:140]}
+            # CALL SCORE + SWARM (desk/callscore.py, docs/GOOD_COIN.md; Jack Dec 9 4:52 PM CT "call bot dialed in")
+            from . import callscore as cs_
+            cb = {**cs_.DEFAULTS, **(self.cfg.get("call_bot") or {})}
+            sc, parts = cs_.score(tok, hold if isinstance(hold, dict) else {})
+            src["call_score"], src["score_parts"] = sc, parts
+            exempt = src["signal"] in ("manual", "desk_call")
+            if not exempt:
+                sw = getattr(self, "call_swarm", None) or cs_.Swarm()
+                self.call_swarm = sw
+                if sw.copy_of(tok, minutes=float(cb["swarm_min"])):
+                    self.stats_calls_swarm = getattr(self, "stats_calls_swarm", 0) + 1
+                    return
+                if cb.get("min_score") is not None and sc < float(cb["min_score"]):
+                    self.stats_calls_lowscore = getattr(self, "stats_calls_lowscore", 0) + 1
+                    return
             ai.consider(tok, rules_read=list(getattr(a, "reasons", None) or []) + list(sk.hard or []),
                         soft=list(sk.soft or []), holders={k: hold.get(k) for k in hk
                                                            if isinstance(hold, dict) and hold.get(k) not in (None, [], 0)},

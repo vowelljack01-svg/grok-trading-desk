@@ -1,0 +1,90 @@
+"""CALL SCORE (Jack Dec 9 4:52 PM CT: "make the call bot as smart as possible about what a good coin is", no new spend).
+
+One 0-100 score per call from free data the scan already has (DexScreener pair + RugCheck holders). Every part comes from a
+measured lesson (docs/GOOD_COIN.md has the evidence):
+  flow     5m buy share. Tookie buyers_lead (Oct 31, both halves); coin study Dec 9: buys/sells 5m < 1.1 rarely ran 2x.
+  money    $ per trade (Tookie checklist: $50+; under $20 = micro-bot churn).
+  depth    pool vs market cap. Same study: pool < 10% of mcap almost never ran 2x.
+  awake    5m volume in $. Dec 9 AI trades: asleep coins (5m < $1k) 9 trades, 0 green.
+  pace     5m volume vs the coin's own 1h pace. A coin speeding up vs fading.
+  candle   5m change. Dec 9 calls: 5m >= +50% averaged -31.9% at 10 min, +20..50% -20.1%, < +20% -1.4%.
+  late     1h change over +300%: the easy part of the move is gone.
+  holders  top-10 wallets / creator holding a lot = one dump away from a rug.
+  young    pair under 5 min: rug rate 35-43% in the study (small minus, never a block); fresh graduations more so.
+The call bot drops calls below call_bot.min_score and copies of a coin already called (same ticker, less volume) - the
+leader of a ticker swarm gets the call (Oct 27 meta backtest: leaders doubled ~2x as often, copies no better than random).
+"""
+import time
+
+DEFAULTS = {"min_score": 35, "swarm_min": 30}
+
+
+def _f(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def score(tok, holders=None):
+    """(score 0-100, parts {name: points}) for one call."""
+    t = tok or {}
+    h = holders or {}
+    parts = {}
+    b5, s5 = _f(t.get("buys_5m")), _f(t.get("sells_5m"))
+    if b5 is not None and s5 is not None and b5 + s5 > 0:
+        share = b5 / (b5 + s5)   # Tookie buyers_lead (Oct 31): 60%+ buys n34 -0.3%/tr vs n24 -16.9%, both halves
+        parts["flow"] = 20 if share >= 0.60 else 10 if share >= 0.55 else 0 if share >= 0.50 else -15
+        v5_ = _f(t.get("vol_5m"))
+        if v5_ is not None and b5 + s5 >= 10:   # Tookie 'money': $50+ a trade; under $20 = micro-bot churn (#66)
+            per = v5_ / (b5 + s5)
+            parts["money"] = 10 if per >= 50 else 0 if per >= 20 else -10
+    liq, mc = _f(t.get("liq_usd")), _f(t.get("mcap"))
+    if liq and mc:
+        d = liq / mc
+        parts["depth"] = 15 if d >= 0.10 else 0 if d >= 0.05 else -15
+    v5, v1 = _f(t.get("vol_5m")), _f(t.get("vol_1h"))
+    if v5 is not None:
+        parts["awake"] = 15 if v5 >= 20000 else 10 if v5 >= 5000 else 0 if v5 >= 1000 else -25
+        if v1:
+            pace = v5 / (v1 / 12)
+            parts["pace"] = 10 if pace >= 1.5 else 0 if pace >= 0.5 else -10
+    c5 = _f(t.get("chg_5m"))
+    if c5 is not None:
+        parts["candle"] = -20 if c5 >= 50 else -10 if c5 >= 20 else 5 if c5 >= 0 else 0 if c5 >= -15 else -10
+    c1 = _f(t.get("chg_1h"))
+    if c1 is not None and c1 > 300:
+        parts["late"] = -10
+    t10, cr = _f(h.get("top10_pct")), _f(h.get("creator_pct"))
+    if (t10 is not None and t10 > 40) or (cr is not None and cr > 10):   # Tookie checklist: top 10 under 40%
+        parts["holders"] = -10
+    age = _f(t.get("pair_age_min"))
+    if age is not None and age < 5:
+        parts["young"] = -5
+        # first minutes after graduation (Tookie: dev-bought grads rugged 82% in 1 h; Dec 9 graduation calls n3 -41.5% at 10 min)
+        if str(t.get("stage") or "") == "graduated":
+            parts["fresh_grad"] = -10
+    return max(0, min(100, 30 + sum(parts.values()))), parts
+
+
+class Swarm:
+    """Ticker swarm filter: one call per ticker per swarm_min minutes, unless the new coin has more 1h volume (the leader)."""
+
+    def __init__(self):
+        self.seen = {}
+
+    def copy_of(self, tok, now=None, minutes=30):
+        now = now or time.time()
+        sym = str(tok.get("symbol") or "").strip().lower()
+        if not sym:
+            return None
+        v1 = _f(tok.get("vol_1h")) or 0.0
+        prev = self.seen.get(sym)
+        if prev and prev["mint"] != tok.get("mint") and now - prev["t"] < minutes * 60 and prev["vol_1h"] >= v1:
+            return prev["mint"]
+        if not prev or prev["mint"] == tok.get("mint") or v1 > prev["vol_1h"] or now - prev["t"] >= minutes * 60:
+            self.seen[sym] = {"mint": tok.get("mint"), "t": now, "vol_1h": v1}
+        if len(self.seen) > 5000:
+            cut = now - minutes * 60
+            self.seen = {k: v for k, v in self.seen.items() if v["t"] >= cut}
+        return None

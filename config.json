@@ -153,7 +153,9 @@
   },
   "call_bot": {
     "trade": false,
-    "max_chg_5m": 20
+    "max_chg_5m": 20,
+    "min_score": 35,
+    "swarm_min": 30
   },
   "multichain": {
     "paper": {
