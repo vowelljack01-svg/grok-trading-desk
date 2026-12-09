@@ -61,6 +61,12 @@ class Desk:
         self.r5 = R5(self, self.cfg)
         from .postexit import PostExit
         self.postexit = PostExit(self, self.cfg)   # 'sold too early' watch: 30 min after every exit
+        if os.environ.get("HOLD_CHECK", "1") != "0" and not os.environ.get("PYTEST_CURRENT_TEST"):
+            try:
+                from . import holdcheck
+                holdcheck.start_once(self, self.cfg)   # one-time "would holding have turned green?" backfill (Jack, Dec 9)
+            except Exception as e:
+                log.warning("hold check start failed: %s", e)
         from .roundguard import RoundGuard
         self.guard = RoundGuard(self, self.cfg)   # round-level capital protection (drawdown brake, cooldown, profit floor)
         from .convrun import ConvRun
@@ -563,7 +569,17 @@ class Desk:
                 wt = (st_ or {}).get("watch") or {}
                 out_ = sum(1 for v in wt.values() if len(v) > 2 and v[2] and v[1] >= 0.8 * v[2])
                 if out_ >= 3:
+                    if t.get("deep_hold"):
+                        from .agents import DEEP_HOLD
+                        dc = {**DEEP_HOLD, **((self.cfg or {}).get("deep_hold") or {})}
+                        if not dc.get("key_holder_exit"):
+                            if not t.get("holders_out"):   # record when it would have fired, for the day-end grade
+                                t["holders_out"] = {"n": out_, "at_min": round(minutes_open, 2),
+                                                    "vs_fill_pct": round((mid / t["entry_ref"] - 1) * 100, 2)}
+                            raise StopIteration
                     return f"core broke: {out_} key holders sold out", mid
+            except StopIteration:
+                pass
             except Exception:
                 pass
         tp, frac = t.get("partial_tp_pct"), t.get("partial_frac")

@@ -698,7 +698,10 @@ def runner_hold_plan(tok, cfg):
 
 DEEP_HOLD = {"enabled": True, "styles": ["core_hold", "runner_hold"], "floor_pct": 70.0, "activation_pct": 50.0,
              "trail_pct": 30.0, "time_stop_minutes": 1440, "profit_locks": [[50.0, 15.0], [100.0, 50.0], [200.0, 120.0]],
-             "dead_vol_frac": 0.1, "dead_after_min": 20.0}
+             "dead_vol_frac": 0.1, "dead_after_min": 20.0,
+             # Dec 9: "3 key holders sold out" closed 5 deep holds (ASML x3, LDR x2) that were +8..+182% higher 30 min later:
+             # on hot coins early buyers rotate. Deep holds only log it (t.holders_out) unless this is turned back on.
+             "key_holder_exit": False}
 
 
 def deep_hold_plan(trade, cfg):
