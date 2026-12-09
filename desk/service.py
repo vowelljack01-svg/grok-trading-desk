@@ -411,6 +411,14 @@ class Desk:
             if any(w in h for h in hard for w in self.AI_SAFETY_WORDS):
                 return
             tok = dict(getattr(a, "token", None) or c.token or {})
+            # COOL-DOWN CALLS (Dec 9 3:45 PM CT, 111 calls graded 10 min later): calls sent while 5m was +50% or more
+            # averaged -31.9% (n37), +20..50% -20.1% (n34), under +20% -1.4% (n29). The call waits for the spike to cool;
+            # the scan keeps finding the coin, so it is called on a later cycle instead of at the top of the candle.
+            cap = (self.cfg.get("call_bot") or {}).get("max_chg_5m", 20)
+            c5 = tok.get("chg_5m")
+            if cap is not None and c5 is not None and c5 >= cap and (c.signal or {}).get("source") not in ("manual", "desk_call"):
+                self.stats_calls_cooling = getattr(self, "stats_calls_cooling", 0) + 1
+                return
             hold = getattr(sk, "holders", None) or {}
             hk = ("top1_pct", "top10_pct", "total_holders", "creator_pct", "creator_tokens", "insider_holders", "warn_risks")
             from . import data as data_
