@@ -56,6 +56,8 @@ class Desk:
         self.regime = Regime(self, self.cfg)
         self.edge = EdgeSizer(self, self.cfg)
         self.lab = ShadowLab(self, self.cfg)
+        from .aitrader import AITrader
+        self.aitrader = AITrader(self, self.cfg)   # AI trader: Haiku's own $500 paper wallet (Jack Dec 9 10:31 AM CT)
         from .r5 import R5
         self._mark_toks = {}   # last DexScreener quote per open trade (hold checks between marks)
         self.r5 = R5(self, self.cfg)
@@ -301,6 +303,7 @@ class Desk:
             try:
                 a = self.analyst.review(c)
                 sk = self.skeptic.review(a)
+                self._ai_call(c, a, sk)   # CALL CHANNEL: every candidate past the rug-safety gates goes to the AI trader
                 is_manual = (c.signal or {}).get("source") in ("manual", "desk_call")
                 if sk.verdict == "REJECTED" or a.verdict != "SUPPORTED":
                     try:
@@ -388,7 +391,33 @@ class Desk:
                  "verdict": r["verdict"], "plain": plain_verdict(r)} for r in sorted(rows, key=key)[:25]]
 
     # ---------------------------------------------------------------- marks / exits
+    AI_SAFETY_WORDS = ("rug", "honeypot", "copycat", "authority", "holder", "wallet", "dev ", "dev:", "bundle", "lp ",
+                       "freeze", "mint ", "scam", "drain")
+
+    def _ai_call(self, c, a, sk):
+        """Post a candidate to the AI trader like a call in a call channel. Only rug-safety hard gates hold it back; the
+        rules brain's own skips (scores, waits, filters) don't - the AI makes that call itself."""
+        ai = getattr(self, "aitrader", None)
+        if ai is None:
+            return
+        try:
+            hard = [str(h).lower() for h in (sk.hard or [])]
+            if any(w in h for h in hard for w in self.AI_SAFETY_WORDS):
+                return
+            tok = dict(getattr(a, "token", None) or c.token or {})
+            hold = getattr(sk, "holders", None) or {}
+            ai.consider(tok, rules_read=list(getattr(a, "reasons", None) or []) + list(sk.hard or []),
+                        soft=list(sk.soft or []), holders={k: hold.get(k) for k in ("top1_pct", "top10_pct", "total_holders")
+                                                           if isinstance(hold, dict) and hold.get(k) is not None})
+        except Exception:
+            log.exception("ai call failed")
+
     def mark_cycle(self):
+        try:   # the AI trader's positions are marked every cycle, open rules trades or not
+            if getattr(self, "aitrader", None) is not None:
+                self.aitrader.mark()
+        except Exception:
+            log.exception("aitrader mark failed")
         if not self.book.open:
             return []
         trades = list(self.book.open.values())
