@@ -73,9 +73,10 @@ def filters(tok, cfg, size_usd=None):
     return f
 
 
-def update_marks(pos, mid):
-    """Update high/low water and trail state from a fresh mid price (mutates pos). Returns True if trail just armed."""
-    pos["high_water"] = max(pos.get("high_water") or pos["entry_ref"], mid)
+def update_marks(pos, mid, high_px=None):
+    """Update high/low water and trail state from a fresh mid price (mutates pos). Returns True if trail just armed.
+    high_px: the price the high may rise to (a confirmed high); defaults to mid."""
+    pos["high_water"] = max(pos.get("high_water") or pos["entry_ref"], mid if high_px is None else min(mid, high_px))
     if mid > pos["entry_ref"]:
         pos["went_green"] = True
     pos["low_water"] = min(pos.get("low_water") or pos["entry_ref"], mid)
@@ -124,13 +125,15 @@ def apply_locks(pos):
     return moved
 
 
-def check_exit(pos, mid, minutes_open, cfg, low=None):
+def check_exit(pos, mid, minutes_open, cfg, low=None, high_px=None):
     """Decide an exit. Returns (reason, raw_exit_price_before_slippage) or (None, None).
 
     Conservative gap-through fills: if the observed mid is already below the stop, we fill at the mid (worse than
     the stop), never at the stop. If only a candle low touched the stop while the mid is above it, we fill at the stop.
-    The initial stop always stays as a safety net under an armed trail."""
-    update_marks(pos, mid)
+    The initial stop always stays as a safety net under an armed trail.
+    high_px: confirmed-high cap for the high water (the scan path passes the previous mark, so one spiky print can't
+    arm a trail or a lock; RUMORS Dec 9: +32% mark spike -> sold +0.4% on the next mark)."""
+    update_marks(pos, mid, high_px)
     probe = min(mid, low) if low is not None else mid
     eff, kind = pos["stop"], "stop"
     if pos.get("trail_armed") and pos.get("trail_stop") and pos["trail_stop"] > eff:
