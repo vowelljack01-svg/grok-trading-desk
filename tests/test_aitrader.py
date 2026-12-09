@@ -99,7 +99,7 @@ def test_hot_x_adds_size_and_hold_never_blocks(desk, monkeypatch):
     ai._x_heat = lambda tok: {"heat": "hot", "last5": 5, "peak5": 6}
     ai._entry(dict(TOK, _src={"signal": "scan"}), {"coin": {}})
     p = ai.state["open"]["AIm1nt"]
-    assert p["plan"] == "day_hold" and p["size_pct"] == 5 and p["x"]["heat"] == "hot" and p["src"] == {"signal": "scan"}
+    assert p["plan"] == "flip" and p["size_pct"] == 5 and p["x"]["heat"] == "hot" and p["src"] == {"signal": "scan"}
 
 
 def test_rug_close_is_graded_at_minus_99(desk, monkeypatch):
@@ -126,7 +126,7 @@ def test_dev_seller_on_young_coin_is_smallest_and_sold_on_next_dev_sell(desk, mo
     ai._x_heat = lambda tok: None
     ai._entry(dict(TOK, pair_age_min=3), {"coin": {}})
     p = ai.state["open"]["AIm1nt"]
-    assert p["dev_seller"] and p["size_pct"] == 4 and p["plan"] == "scalp" and p["dev_net_sol"] == -0.3
+    assert p["dev_seller"] and p["size_pct"] == 4 and p["plan"] == "flip" and p["dev_net_sol"] == -0.3
     led.pos[("dev1", "AIm1nt")]["ss"] = 1.2
     ai._hold("AIm1nt", {"position": {"symbol": "AIC", "pnl_pct": 0}})
     assert not ai.state["open"] and "dev sold again" in ai.state["closed"][-1]["exit_reason"]
@@ -539,3 +539,34 @@ def test_first_green_sells_75_then_runner_trails(desk, monkeypatch):
     ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.65}})   # 17.5% off the high -> trail
     assert not ai.state["open"] and "runner trail" in ai.state["closed"][-1]["exit_reason"]
     assert ai.state["closed"][-1]["pnl_usd"] > 0
+
+
+def test_watchlist_brings_coin_back_on_momentum_then_buys(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [{"action": "WATCH", "size_pct": 4, "watch_for": "higher low after the pullback", "rules_used": [],
+                                  "reason": "good crowd, just pumped"},
+                                 {"action": "BUY", "size_pct": 6, "watch_for": "", "rules_used": [], "reason": "momentum back"}])
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    jobs = []
+    ai._put = lambda job: jobs.append(job) or True
+    ai._entry(dict(TOK), {"coin": {}})
+    assert "AIm1nt" in ai.state["watch"] and not ai.state["open"]
+    assert ai.consider(dict(TOK)) is False   # watched coins only come back through watch_tick
+    w = ai.state["watch"]["AIm1nt"]
+    w["last_look"] = 0
+    # dipped and asleep: no look
+    assert ai.watch_tick({"AIm1nt": dict(TOK, price_usd=0.85, vol_5m=300, vol_1h=20000, chg_5m=-5)}) == []
+    assert w["lo"] == -15.0
+    # waking up, green but not vertical, buyers leading: brought back with what changed
+    assert ai.watch_tick({"AIm1nt": dict(TOK, price_usd=0.95, vol_1h=120000, chg_5m=8)}) == ["AIm1nt"]
+    assert "WATCHED COIN, look 1" in jobs[-1][2]["note"] and jobs[-1][2]["call"]["watched"]
+    ai._entry(*jobs[-1][1:])
+    assert "AIm1nt" in ai.state["open"] and "AIm1nt" not in ai.state["watch"]
+    assert ai.state["open"]["AIm1nt"]["plan"] == "flip"
+
+
+def test_watch_ends_after_window(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [])
+    ai.state["watch"]["X"] = {"symbol": "X", "t0": time.time() - 100 * 60, "px0": 1.0, "liq0": 1000, "looks": 0, "last_look": 0}
+    ai.watch_tick({})
+    assert "X" not in ai.state["watch"]

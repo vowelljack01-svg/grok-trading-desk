@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -43,8 +43,9 @@ HOLD_NOTE = ("This note overrides any playbook rule about percent stops. Early d
              "automatically at the first +15% and trails the other half 15% off its high (never below entry). Before +15%, "
              "sell only if the buyers turn; after it, sell the rest into the push when buying slows. Never wait for a "
              "second green.\n"
-             "SCALPS STAY SCALPS (Jack Dec 9 4:47 PM CT): a scalp is a quick flip. A scalp that never went green and is down "
-             "15% or more with sellers leading or buyers gone: SELL it; never turn a losing scalp into a hold.\n")
+             "EVERY TRADE IS A QUICK FLIP (Jack Dec 9 4:47 / 5:10 PM CT): one way to trade, no long holds. A trade that never "
+             "went green and is down 15% or more with sellers leading or buyers gone: SELL it; never turn a loser into a hold. "
+             "The trailing half after +15% is what rides a runner.\n")
 
 SYSTEM = (
     "You are an aggressive but disciplined Solana meme-coin day trader running your own $500 paper wallet. You make the "
@@ -77,6 +78,11 @@ SYSTEM = (
     "not perfect, BUY SMALL (4%) instead of skipping - a small loss teaches more than a skip. Skip only real problems: "
     "asleep, the vertical candle itself, sellers clearly in control, a dumping dev, an obvious rug. "
     "Missing data (unknown stage or age, no live tape) is never on its own a reason to buy or to skip. "
+    "THREE CHOICES (Jack Dec 9 5:09 PM CT, how the old bot found its best entries): BUY = the entry is here now. WATCH = a "
+    "good coin but not the entry yet (just pumped, no floor yet, buyers resting): say in watch_for what entry you want "
+    "(e.g. 'higher low after this pullback', 'buyers come back with volume'). The code watches it for up to 90 minutes and "
+    "brings it back to you, with what changed, when momentum starts or it bounces off a low - up to 5 looks. Buy right "
+    "before the pop and sell into the pump. SKIP = a bad coin you never want (rug signs, dumping dev, dead). "
     "Give one short plain-English reason.")
 
 EARLY_CUT = re.compile(r"(exit|sell|cut|stop)[^.;]{0,60}?(-|down |loss of |losing )\s?([1-2]?\d)\s?%", re.I)
@@ -107,12 +113,12 @@ PLAYBOOK_SCHEMA = {"type": "object", "properties": {
     "required": ["rules", "dropped", "summary"], "additionalProperties": False}
 
 ENTRY_SCHEMA = {"type": "object", "properties": {
-    "action": {"type": "string", "enum": ["BUY", "SKIP"]},
+    "action": {"type": "string", "enum": ["BUY", "WATCH", "SKIP"]},
     "size_pct": {"type": "integer", "description": "percent of wallet to spend: 4 = small/risky young coin, 8 = normal, 12-15 = high conviction"},
-    "plan": {"type": "string", "enum": ["scalp", "day_hold", "long_hold"]},
+    "watch_for": {"type": "string", "description": "WATCH only: the entry you are waiting for, one short line; empty otherwise"},
     "rules_used": {"type": "array", "items": {"type": "string"}, "description": "ids of your playbook rules behind this call"},
     "reason": {"type": "string"}},
-    "required": ["action", "size_pct", "plan", "rules_used", "reason"], "additionalProperties": False}
+    "required": ["action", "size_pct", "watch_for", "rules_used", "reason"], "additionalProperties": False}
 
 HOLD_SCHEMA = {"type": "object", "properties": {
     "verdict": {"type": "string", "enum": ["HOLD", "SELL", "TRIM"]},
@@ -299,6 +305,7 @@ class AITrader:
                           "since": clock.iso()}
         self.state.setdefault("open", {})
         self.state.setdefault("closed", [])
+        self.state.setdefault("watch", {})   # WATCHLIST: mint -> what the AI is waiting for (Jack Dec 9 5:09 PM CT)
         self.spend = self._load("aitrader_spend") or {}
         # call/exit grade queues survive deploys (Jack Dec 9 2:02 PM CT "we need proof now": each deploy used to wipe them)
         _q = self._load("aitrader_gradeq")
@@ -412,7 +419,7 @@ class AITrader:
         return True
 
     # ---------------------------------------------------------------- entries
-    def consider(self, tok, rules_read=None, soft=None, holders=None, src=None):
+    def consider(self, tok, rules_read=None, soft=None, holders=None, src=None, watch_note=None):
         """Called from the scan pipeline for each candidate that passed the hard safety gates. Never blocks."""
         if not self.ready() or not tok or not tok.get("mint") or not tok.get("price_usd"):
             self._nope("not_ready" if not self.ready() else "no_price")
@@ -426,7 +433,10 @@ class AITrader:
             # FOLLOW-UP CALLS (Grok #8 19:23Z, top call-bot upgrade; was the vertical-only re-offer #153/#155): any coin the AI
             # skipped stays queued for 60 min and is called again only at a better moment - chart 'floor is forming' and the
             # coin awake (checked in _entry before any AI call). A vertical skip also waits for a price under the skip price.
-            sv = self.skipped_vertical.get(m)
+            sv = None if watch_note else self.skipped_vertical.get(m)
+            if m in self.state["watch"] and not watch_note:
+                self._nope("watching")   # watched coins come back through watch_tick with what changed
+                return False
             if sv and now - sv[0] >= 3600:
                 self.skipped_vertical.pop(m, None)
                 sv = None
@@ -441,6 +451,8 @@ class AITrader:
                 snap_note = f"re-offer: you skipped this {round((now - sv[0]) / 60)} min ago" \
                             f"{' as too vertical' if vertical else ''}; it is " \
                             f"{(tok['price_usd'] / sv[1] - 1) * 100:+.0f}% from that price now and the chart shows a floor forming"
+            elif watch_note:
+                snap_note = watch_note
             elif now - self.asked.get(m, 0) < self.cfg["reask_min"] * 60:
                 self._nope("asked_recently")
                 return False
@@ -465,7 +477,8 @@ class AITrader:
         snap["call"] = {k: v for k, v in {"trigger": sr.get("signal") or "scan", "why_called": sr.get("text") or None,
                                           "found_by": sr.get("found_by"), "activity": activity(tok), "stage": tok.get("stage"),
                                           "pair_age_min": _r(tok.get("pair_age_min"), 1) if tok.get("pair_age_min") is not None else None,
-                                          "follow_up": bool(snap_note)}.items() if v is not None}
+                                          "follow_up": bool(snap_note) and not watch_note,
+                                          "watched": bool(watch_note)}.items() if v is not None}
         past = [r for r in (self.state.get("closed") or [])[-400:] if r.get("mint") == m][-3:]
         if past:   # COIN MEMORY (ROADMAP call channel #2): what happened the last times we traded this coin
             snap["your_history_with_this_coin"] = [
@@ -480,7 +493,7 @@ class AITrader:
         ok = self._put(("entry", tok, snap))
         self._nope("queued" if ok else "queue_full")
         if ok:
-            trig = "follow_up" if snap_note else ((src or {}).get("signal") or "scan")
+            trig = "watch_entry" if watch_note else "follow_up" if snap_note else ((src or {}).get("signal") or "scan")
             self._count_call("offered", trig)
             with self.lock:
                 self.call_log.append({"mint": m, "symbol": tok.get("symbol"), "t": now, "px": tok["price_usd"], "trigger": trig,
@@ -521,6 +534,82 @@ class AITrader:
         with self.lock:
             for c in pend:
                 self._track(c, (toks.get(c["mint"]) or {}).get("price_usd"), now)
+
+    @staticmethod
+    def watch_trigger(tok, w):
+        """Cheap code check between AI looks (no AI spend): is the entry the AI is waiting for showing up?
+        momentum starting = coin awake, 5m green but not vertical (+3..+20%), buyers 55%+; or a bounce off the watch low."""
+        act = activity(tok)
+        if act in (None, "asleep"):
+            return None
+        b5, s5 = float(tok.get("buys_5m") or 0), float(tok.get("sells_5m") or 0)
+        share = b5 / (b5 + s5) if b5 + s5 >= 10 else None
+        c5 = tok.get("chg_5m")
+        if share is None or c5 is None or share < 0.55:
+            return None
+        if act in ("normal", "busy") and 3 <= float(c5) < 20:
+            return f"momentum starting: 5m {float(c5):+.0f}%, buys {share * 100:.0f}% of trades, coin {act}"
+        pct = (tok["price_usd"] / w["px0"] - 1) * 100
+        if w.get("lo", 0) <= -12 and pct >= w["lo"] + 8 and float(c5) >= 0:
+            return f"bounced off its low: {w['lo']:+.0f}% -> {pct:+.0f}% since you started watching, buys {share * 100:.0f}%"
+        return None
+
+    def watch_tick(self, toks, lookup=None, now=None):
+        """WATCHLIST (Jack Dec 9 5:09 PM CT: "monitor the good ones, and then if it sees an entry, go in on it"). Each scan:
+        update every watched coin from the scan's quotes (lookup for up to 30 the scan missed), drop it after watch_min or
+        watch_looks or if the pool is pulled, and bring it back to the AI when watch_trigger fires."""
+        now = now or time.time()
+        c = self.cfg
+        with self.lock:
+            W = dict(self.state["watch"])
+        if not W:
+            return []
+        toks = dict(toks or {})
+        miss = [m for m in W if m not in toks][:30]
+        if miss and lookup is not None:
+            try:
+                toks.update(lookup(miss) or {})
+            except Exception:
+                pass
+        fire, ended = [], []
+        with self.lock:
+            for m, w in W.items():
+                tok = toks.get(m)
+                age = (now - w["t0"]) / 60
+                px = (tok or {}).get("price_usd")
+                if px and w.get("px0"):
+                    pct = (px / w["px0"] - 1) * 100
+                    w["hi"], w["lo"] = round(max(w.get("hi", 0), pct), 1), round(min(w.get("lo", 0), pct), 1)
+                lq = (tok or {}).get("liq_usd")
+                why_end = ("time" if age >= float(c["watch_min"]) else "looks" if w["looks"] >= int(c["watch_looks"])
+                           else "pool pulled" if lq and w.get("liq0") and lq < 0.6 * float(w["liq0"]) else None)
+                if why_end:
+                    self.state["watch"].pop(m, None)
+                    ended.append((m, w, why_end))
+                    continue
+                if not px or m in self.state["open"] or now - w.get("last_look", 0) < float(c["watch_gap_s"]):
+                    continue
+                trig = self.watch_trigger(tok, w)
+                if trig:
+                    w["looks"] += 1
+                    w["last_look"] = now
+                    fire.append((tok, w, trig, age))
+        for m, w, why_end in ended:
+            log.info("WATCH_END %s", json.dumps({"symbol": w.get("symbol"), "mint": m, "how": why_end, "looks": w.get("looks"),
+                                                 "best_pct": w.get("hi"), "worst_pct": w.get("lo")}))
+        out = []
+        for tok, w, trig, age in fire:
+            pct = (tok["price_usd"] / w["px0"] - 1) * 100
+            note = (f"WATCHED COIN, look {w['looks']} of {int(c['watch_looks'])}: you put this on watch {age:.0f} min ago "
+                    f"waiting for: '{w.get('watch_for') or '-'}'. Since then price {pct:+.0f}% (low {w.get('lo', 0):+.0f}%, "
+                    f"high {w.get('hi', 0):+.0f}%). What changed now: {trig}. BUY if this is the entry, WATCH to keep waiting, "
+                    f"SKIP to drop it.")
+            src = dict(w.get("src") or {})
+            src["signal"] = "watch_entry"
+            log.info("WATCH_LOOK %s", json.dumps({"symbol": w.get("symbol"), "mint": tok["mint"], "look": w["looks"], "trigger": trig}))
+            if self.consider(tok, src=src, watch_note=note):
+                out.append(tok["mint"])
+        return out
 
     @staticmethod
     def score_bucket(sc):
@@ -693,6 +782,32 @@ class AITrader:
                 with self.lock:
                     self.skipped_vertical[tok["mint"]] = orig_sv
             return
+        m_ = tok["mint"]
+        watching = m_ in self.state["watch"]
+        if out.get("action") == "WATCH":
+            with self.lock:
+                w = self.state["watch"].get(m_)
+                if w is None and len(self.state["watch"]) < int(self.cfg["watch_max"]):
+                    lq = tok.get("liq_usd")
+                    w = self.state["watch"][m_] = {"symbol": tok.get("symbol"), "t0": time.time(), "px0": tok["price_usd"],
+                                                   "liq0": lq, "looks": 0, "last_look": time.time(), "hi": 0.0, "lo": 0.0,
+                                                   "src": {k: v for k, v in (tok.get("_src") or {}).items() if k != "score_parts"}}
+                if w is not None:
+                    w["watch_for"] = str(out.get("watch_for") or "")[:160]
+                    w["why"] = str(out.get("reason") or "")[:200]
+            log.info("AI_WATCH %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "look": (w or {}).get("looks", 0),
+                                                "watch_for": out.get("watch_for", "")[:160], "reason": out.get("reason", "")[:200]}))
+            return
+        if watching:
+            with self.lock:
+                w = self.state["watch"].pop(m_, None)
+            log.info("WATCH_END %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "how": out.get("action", "").lower(),
+                                                 "looks": (w or {}).get("looks"), "best_pct": (w or {}).get("hi"),
+                                                 "worst_pct": (w or {}).get("lo")}))
+            if out.get("action") != "BUY":
+                log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "watched": 1,
+                                                   "reason": out.get("reason", "")[:240]}))
+                return
         if out.get("action") != "BUY":
             kind = "vertical" if any(w in (out.get("reason") or "").lower()
                                      for w in ("vertical", "chas", "top of", "spike", "parabolic")) else "other"
@@ -709,20 +824,19 @@ class AITrader:
                                                "reason": out.get("reason", "")[:240]}))
             return
         size_pct = max(4, min(int(self.cfg["max_size_pct"]), int(out.get("size_pct") or 8)))
-        plan = out.get("plan") or "scalp"
+        plan = "flip"   # one way to trade (Jack Dec 9 5:10 PM CT): half at +15%, trail the rest
         # X HEAT (Grok #8 16:41Z, 557 desk trades, both halves): "hot" CA talk -$0.09/trade vs -$0.63 for the rest; X may only
         # ADD size or hold time, never be the reason to skip, so it is read only after a BUY (keeps the X spend small).
         xh = self._x_heat(tok)
         if xh and str(xh.get("heat", "")).startswith("hot"):
             size_pct = min(int(self.cfg["max_size_pct"]), max(size_pct + 1, int(round(size_pct * self.cfg["x_size_mult"]))))
-            if plan == "scalp":
-                plan = "day_hold"
+            pass
         # DEV NET SELLER on a young coin (Grok #8 17:04Z): not a skip (Jack: trade better, not less) but the smallest,
         # shortest trade, and the next dev sell closes it. Graded at day end by dev_net_sol, both halves.
         dn = _dev_net(snap.get("live_tape"))
         dev_seller = dn is not None and dn < 0 and float(tok.get("pair_age_min") or 99) < 10
         if dev_seller:
-            size_pct, plan = 4, "scalp"
+            size_pct = 4
         tok["_rules_used"] = [str(r)[:12] for r in (out.get("rules_used") or [])][:6]
         tok["_reoffer"] = int(reoffer)
         if self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"), dev_seller=dev_seller):
@@ -795,7 +909,7 @@ class AITrader:
                                            "plan": plan, "why": p["why"], "price": tok["price_usd"], "src": p["src"],
                                            "x": x, "tape0": p["tape0"], "dev_net_sol": p["dev_net_sol"],
                                            "dev_seller": p["dev_seller"], "reoffer": p.get("reoffer", 0)}))
-        self._notify(f"🤖 AI 🟢 BUY {p['symbol']} ${size:.2f} · {plan.replace('_', ' ')} · {p['why'][:110]}")
+        self._notify(f"🤖 AI 🟢 BUY {p['symbol']} ${size:.2f} · {p['why'][:120]}")
         return p
 
     # ---------------------------------------------------------------- holding
@@ -872,7 +986,7 @@ class AITrader:
             # ask blocked by an in-flight call or a full queue is retried on the next tick instead of being used up.
             # SCALPS ask earlier (Jack Dec 9 4:47 PM CT "scalp at -40%? that's nuts"): a scalp is a quick flip, so its dip ask
             # comes at -15%; day/long holds keep the -25% room.
-            dip_at = self.cfg.get("scalp_dip_pct", self.cfg["dip_pct"]) if p.get("plan") == "scalp" else self.cfg["dip_pct"]
+            dip_at = self.cfg.get("scalp_dip_pct", self.cfg["dip_pct"]) if p.get("plan") in ("scalp", "flip") else self.cfg["dip_pct"]
             if pct <= dip_at and not p.get("dipped"):
                 moment, mark_sent = "first dip", {"dipped": True}
             # PEAK ASKS (hourly review 12 PM CT Dec 9: QLOCK +27 -> -6.5, P=NIS +20 -> +2, dolkangi +18 -> +6 gave back between
@@ -1187,7 +1301,10 @@ class AITrader:
                          for p in self.state["open"].values()],
                 "recent": rows[-10:][::-1], "spend": {k: self.spend.get(k) for k in ("day_usd", "day_calls", "usd")},
                 "ready": self.ready(), "capped": self.over_cap(), "playbook": self.playbook_view(),
-                "calls": self.state.get("calls") or {}, "curve": self.curve(rows)}
+                "calls": self.state.get("calls") or {}, "curve": self.curve(rows),
+                "watch": [{"symbol": w.get("symbol"), "watch_for": w.get("watch_for"), "looks": w.get("looks", 0),
+                           "min": round((time.time() - w["t0"]) / 60), "pct": w.get("hi"), "lo": w.get("lo")}
+                          for w in list(self.state.get("watch", {}).values())[-12:]]}
 
     @staticmethod
     def open_pct(p):
