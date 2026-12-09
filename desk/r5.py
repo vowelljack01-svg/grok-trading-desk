@@ -791,6 +791,8 @@ def spike_half(desk, t, px):
     (H1 +$3.61 -> +$9.64, H2 -$5.60 -> -$2.17). The other half keeps its exits. Config spike_half {pct, frac}; off when pct 0."""
     c = (desk.cfg or {}).get("spike_half") or {}
     pct, frac = float(c.get("pct") or 0), float(c.get("frac") or 0.5)
+    if t.get("spike_pct"):   # conviction plan sets its own spike sell (desk/plans.py: long hold sells a third at +50)
+        pct, frac = float(t["spike_pct"]), float(t.get("spike_frac") or frac)
     if pct <= 0 or t.get("spike_half_taken") or t.get("partial_taken"):
         return False
     if (t.get("partial_frac") or 0) >= 0.999:   # scalps sell everything at their own target

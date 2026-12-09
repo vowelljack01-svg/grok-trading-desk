@@ -16,6 +16,7 @@ import collections, datetime, itertools, html, json, logging, os, queue, re, thr
 from zoneinfo import ZoneInfo
 
 from . import clock, data, progress
+from .plans import LABEL as PLAN_LABEL
 
 # health alert debounce (seconds)
 HEALTH_CONFIRM_S = 180     # a problem must persist this long before Telegram gets an alert
@@ -141,6 +142,7 @@ def reason_bucket(reason):
 
 
 # ------------------------------------------------------------------ HTTP client
+
 class TelegramAPI:
     def __init__(self, token):
         self._token = token
@@ -494,7 +496,10 @@ class TelegramFeed:
         return "\n".join(lines)
 
     def buy_text(self, t):
-        return (f"🟢 BUY {coin_link(t.get('symbol'), t.get('url'), t.get('mint'))} · {usd(t.get('size_usd'))}")
+        from .plans import label
+        pl = label(t)
+        return (f"🟢 BUY {coin_link(t.get('symbol'), t.get('url'), t.get('mint'))} · {usd(t.get('size_usd'))}"
+                + (f" · {esc(pl)}" if pl else ""))
 
     def buy_text_full(self, t):
         sig = _loads(t.get("signal"), {}) or {}
@@ -535,7 +540,8 @@ class TelegramFeed:
         except Exception:
             tot = ""
         return (f"{'✅' if pnl > 0 else '🔻'} SELL {coin_link(t.get('symbol'), t.get('url'), t.get('mint'))} "
-                f"<b>{pct(t.get('pnl_pct'))}</b> ({money(pnl, True)}){tot}")
+                f"<b>{pct(t.get('pnl_pct'))}</b> ({money(pnl, True)}){tot}"
+                + (f" · {esc(PLAN_LABEL.get(t.get('plan'), t.get('plan')))}" if t.get("plan") else ""))
 
     def sell_text_full(self, t):
         hold = None
