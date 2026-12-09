@@ -186,3 +186,15 @@ def test_crowd_gate_waits_for_30_buyers():
     many = [(5, True, 0.5, f"w{i}") for i in range(31)]
     ok, why, info = run(0.01 / 100.0, trades=many, cfg=cfg)
     assert ok and info["rule"] is None
+
+
+def test_record_only_fragile_does_not_skip_crowd_gate():
+    """#101: a record-only 'fragile' pop used to end the rule chain before the crowd check (ForeFork/LDR overnight)."""
+    crew = [(5, True, 2.46, "a"), (10, True, 2.43, "b"), (20, True, 2.36, "c"), (25, True, 0.3, "d")]
+    sm = FakeSmart(sol_usd=60.0)
+    now = time.time()
+    sm.put(MINT, 0.01 / 60.0, crew, 1.0, now)
+    d = D(sm)
+    d.cfg["tape"].update(min_buyers_all=30, enforce_rules=["crowd"])
+    ok, why, info = tape.check(d, tok(price=0.01, liq=6000.0), now=now)
+    assert not ok and info["rule"] == "crowd" and info["top_pool_pct"] > 7

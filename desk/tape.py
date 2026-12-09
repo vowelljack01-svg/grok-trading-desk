@@ -148,7 +148,9 @@ def check(desk, tok, cfg=None, now=None):
             rule = "buyers"
             why = f"only {len(buyers)} buyer(s) in {c['flow_s']}s"
         elif info["top_pool_pct"] is not None and tok.get("stage") != "bonding_curve" \
-                and info["top_pool_pct"] >= float(c["fragile_pool_pct"]):
+                and info["top_pool_pct"] >= float(c["fragile_pool_pct"]) and "fragile" in (c.get("enforce_rules") or ()):
+            # #101: only when enforced. As a record-only rule it used to end this elif chain, so the thin and crowd
+            # checks below never ran (Dec 9 overnight: 16 of 32 trades bought with 3-29 buyers past the #99 crowd gate).
             rule = "fragile"
             why = (f"fragile pop: top {int(c['fragile_top_n'])} fresh buyers hold {info['top_pool_pct']:.1f}% of the "
                    f"${liq_:,.0f} pool, enough to dump it through our stop; wait for the pullback")
