@@ -179,6 +179,11 @@ class R5:
         self.cfg = {**DEFAULTS, **(cfg.get("r5") or {})}
         self.flags = {k: False for k in FLAGS}
         self.flags.update({k: bool(v) for k, v in (self.db.get_meta("r5_flags") or {}).items() if k in FLAGS})
+        # TRADE MORE (Jack Dec 9 9:42 AM CT: "we are missing opportunities"): gates whose own evidence shows no gain stay off.
+        # ml_gate's walk-forward was -4.74% -> -4.75%/trade on gated trades (no gain) yet it was skipping ~1 in 3 candidates.
+        for k in self.cfg.get("never_on") or ():
+            if k in self.flags:
+                self.flags[k] = False
         self.state = self.db.get_meta("r5_state") or {"evaluations": []}
         self.trig = {"rt_exits": {}, "rt_flow": {}, "rt_flow_early": {}}   # rule -> trade_id -> first trigger (persisted: deploys are frequent)
         for k, v in (self.db.get_meta("r5_trig") or {}).items():
@@ -727,7 +732,7 @@ class R5:
             base = sum(t["pnl_pct"] for t in trades[-30:]) / len(trades[-30:]) if trades else 0.0
             enabled = []
             for name in FLAGS:
-                if ev[name]["ok"] and not self.flags.get(name):
+                if ev[name]["ok"] and not self.flags.get(name) and name not in (self.cfg.get("never_on") or ()):
                     self.set_flag(name, True)
                     enabled.append(name)
                     if learner is not None:
