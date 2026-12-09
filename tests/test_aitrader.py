@@ -452,3 +452,18 @@ def test_no_buy_nudge_in_entry_ask(desk, monkeypatch):
     ai.asked.clear()
     ai._entry(dict(TOK, mint="AIm2"), {"coin": {}})
     assert "have not bought anything" not in json.dumps(ai.client.calls[-1])
+
+
+def test_call_waits_while_5m_spike_is_hot(desk):
+    # Dec 9 3:45 PM CT: calls sent at 5m >= +50% averaged -31.9% at 10 min, under +20% -1.4%
+    import types
+    seen = []
+    desk.aitrader = types.SimpleNamespace(consider=lambda tok, **kw: seen.append(tok["mint"]) or True)
+    desk.cfg.setdefault("call_bot", {})["max_chg_5m"] = 20
+    sk = types.SimpleNamespace(hard=[], soft=[], holders={})
+    a = types.SimpleNamespace(reasons=[], token=None)
+    hot = types.SimpleNamespace(mint="HOTm", signal={"source": "scan"}, token=dict(TOK, mint="HOTm", chg_5m=60.0))
+    cool = types.SimpleNamespace(mint="COOLm", signal={"source": "scan"}, token=dict(TOK, mint="COOLm", chg_5m=5.0))
+    desk._ai_call(hot, a, sk)
+    desk._ai_call(cool, a, sk)
+    assert seen == ["COOLm"]

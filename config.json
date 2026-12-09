@@ -152,7 +152,8 @@
     "window": 150
   },
   "call_bot": {
-    "trade": false
+    "trade": false,
+    "max_chg_5m": 20
   },
   "multichain": {
     "paper": {
