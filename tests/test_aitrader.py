@@ -367,3 +367,15 @@ def test_playbook_data_rules_are_reasked_and_dropped(desk, monkeypatch):
     rules = ai.state["playbook"]["rules"]
     assert len(ai.client.calls) == 2 and [r["rule"] for r in rules] == ["Buy busy coins at a higher low"]
     assert rules[0]["id"] == "R2.1"
+
+
+def test_calls_are_graded_30_min_later(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [])
+    jobs = []
+    ai._put = lambda job: jobs.append(job) or True
+    assert ai.consider(dict(TOK), src={"signal": "graduation"}) is True
+    t0 = ai.call_log[0]["t"]
+    assert ai.grade_calls(lookup=lambda ms: {}, now=t0 + 60) == []
+    g = ai.grade_calls(lookup=lambda ms: {"AIm1nt": {"price_usd": 1.2}}, now=t0 + 1801)
+    assert g[0]["trigger"] == "graduation" and round(g[0]["pct_30m"]) == 20 and not g[0]["bought"]
+    assert ai.state["calls"]["graded"]["graduation"]["n"] == 1 and not ai.call_log
