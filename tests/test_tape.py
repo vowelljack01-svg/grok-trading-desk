@@ -175,3 +175,14 @@ def test_fragile_pop_waits_deep_pool_or_crowd_buys():
     assert ok and info["top_pool_pct"] < 1 and info["would_fragile_tight"] is False
     ok, why, info = tape.check(d, tok(price=0.01, liq=10400.0, stage="bonding_curve"), now=now)
     assert info["rule"] != "fragile"   # curve coins have their own 'thin' floor
+
+
+def test_crowd_gate_waits_for_30_buyers():
+    """#99: under 30 distinct buyers in the 30 s window the buy waits (re-checked next scan); 30+ buys."""
+    cfg = {"min_buyers_all": 30, "enforce_rules": ["crowd"]}
+    few = [(5, True, 0.5, f"w{i}") for i in range(12)]
+    ok, why, info = run(0.01 / 100.0, trades=few, cfg=cfg)
+    assert not ok and info["rule"] == "crowd"
+    many = [(5, True, 0.5, f"w{i}") for i in range(31)]
+    ok, why, info = run(0.01 / 100.0, trades=many, cfg=cfg)
+    assert ok and info["rule"] is None
