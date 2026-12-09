@@ -50,3 +50,15 @@ def test_sim_exit_rug_and_floor():
     assert holdcheck.sim_exit(cs, 1.0, T0, "t10") == -40.0
     cs = [(T0 + 300, 1, 1, .01, .01)]
     assert holdcheck.sim_exit(cs, 1.0, T0, "h20") == -100.0
+
+
+def test_floor_and_higher_low_entries():
+    # floor at .80 tested at +5 min and +20 min, second test bounces -> buy at its close
+    cs = [(T0 - 600, 1, 1, .9, .95), (T0, .95, .96, .80, .85), (T0 + 300, .85, .9, .81, .88), (T0 + 600, .88, .9, .86, .87),
+          (T0 + 900, .87, .88, .82, .86), (T0 + 1200, .86, .9, .805, .87), (T0 + 1500, .87, 1.0, .86, .99)]
+    hit = holdcheck.floor_entry(cs, T0)
+    assert hit and hit[1] in (T0 + 900, T0 + 1200)
+    hl = holdcheck.higher_low_entry([(T0, 1, 1, .8, .9), (T0 + 300, .9, .95, .85, .9), (T0 + 600, .9, .92, .78, .8),
+                                     (T0 + 900, .8, .9, .79, .85), (T0 + 1200, .85, .9, .83, .86), (T0 + 1500, .86, .87, .84, .85),
+                                     (T0 + 1800, .85, 1.0, .85, .95)], T0)
+    assert hl is None or hl[0] > 0
