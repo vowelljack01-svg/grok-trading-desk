@@ -529,9 +529,11 @@ def test_first_green_sells_75_then_runner_trails(desk, monkeypatch):
     ai = _ai(desk, monkeypatch, [])
     ai.open({**TOK, "pair_age_min": 60.0}, 4, "day_hold", "test")
     q0 = ai.state["open"]["AIm1nt"]["qty"]
-    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.11}})
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.11}})   # +11%: under the +15% lock, nothing
+    assert not ai.state["open"]["AIm1nt"].get("first_take")
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.16}})
     p = ai.state["open"]["AIm1nt"]
-    assert p["first_take"] and abs(p["qty"] - q0 * 0.25) < 1e-9
+    assert p["first_take"] and abs(p["qty"] - q0 * 0.5) < 1e-9
     ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 2.0}})    # runner rides to +100%
     assert "AIm1nt" in ai.state["open"]
     ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.65}})   # 17.5% off the high -> trail
