@@ -737,7 +737,9 @@ def deep_hold_plan(trade, cfg):
     # trade still goes, but as a normal core/runner with normal exits; the -40..-70% ride waits for proof (Whopper x2).
     tp = trade.get("entry_tape") or {}
     liq = float(trade.get("liq_at_entry") or 0)
-    if liq > 0 and float(tp.get("sell_sol") or 0) / (liq / 1000) >= float(c.get("dump_ratio", 1.0)):
+    # NET selling (Dec 9, LDR 10:41Z: 46.7 SOL sold vs 49.8 bought in 30 s = a busy two-sided tape, not a dump, but the gross
+    # count called it a rug-size dump and dropped the deep hold)
+    if liq > 0 and (float(tp.get("sell_sol") or 0) - float(tp.get("buy_sol") or 0)) / (liq / 1000) >= float(c.get("dump_ratio", 1.0)):
         return None
     return c
 
@@ -778,7 +780,7 @@ def seasoned_hold_plan(trade, cfg):
     d = {**DEEP_HOLD, **((cfg or {}).get("deep_hold") or {})}
     tp = trade.get("entry_tape") or {}
     liq = float(trade.get("liq_at_entry") or 0)
-    if liq > 0 and float(tp.get("sell_sol") or 0) / (liq / 1000) >= float(d.get("dump_ratio", 1.0)):
+    if liq > 0 and (float(tp.get("sell_sol") or 0) - float(tp.get("buy_sol") or 0)) / (liq / 1000) >= float(d.get("dump_ratio", 1.0)):
         return None   # just after a rug-size dump: normal exits
     return c
 

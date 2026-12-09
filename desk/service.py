@@ -570,7 +570,7 @@ class Desk:
                 wt = (st_ or {}).get("watch") or {}
                 out_ = sum(1 for v in wt.values() if len(v) > 2 and v[2] and v[1] >= 0.8 * v[2])
                 if out_ >= 3:
-                    if t.get("deep_hold"):
+                    if t.get("deep_hold") or t.get("trade_style") == "core_hold":   # LDR 10:44Z: core hold sold -6.6% in 3 min on it
                         from .agents import DEEP_HOLD
                         dc = {**DEEP_HOLD, **((self.cfg or {}).get("deep_hold") or {})}
                         if not dc.get("key_holder_exit"):
