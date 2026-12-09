@@ -586,3 +586,34 @@ def test_rug_screen_blocks_dec9_rug_shapes():
     assert rug_block({"dev": {"bought_sol": 0.28, "sold_sol": 0.0}, "5m": {"buyers": 67, "sellers": 39, "sol_bought": 30.4, "sol_sold": 27.5}}) is None
     assert rug_block({"dev": {"bought_sol": 4.88, "sold_sol": 0.0}}) is None
     assert rug_block(None) is None and rug_block({"dev": "no dev buy seen"}) is None
+
+
+def test_ai_instant_rug_exit_from_stream(desk, monkeypatch):
+    import collections
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 8, "watch_for": "", "rules_used": [], "reason": "crowd"}])
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    ai._entry(dict(TOK), {"coin": {}})
+    p = ai.state["open"]["AIm1nt"]
+    now = time.time()
+    led = type("L", (), {})()
+    # pool $30k: 20 SOL sold in 20 s = 0.67/$1k (hold), then 35 SOL = 1.17/$1k (rug)
+    led.mints = {"AIm1nt": {"flow": collections.deque([(now - 5, False, 20.0, "w1"), (now - 4, True, 2.0, "w2")]), "px": 0.004}}
+    led.pos = {}
+    desk.smart = type("S", (), {"led": led, "sol_usd": 150.0})()
+    p["opened_ts"] = now - 60
+    assert ai.rug_watch(now) == [] and "AIm1nt" in ai.state["open"]
+    led.mints["AIm1nt"]["flow"].append((now - 1, False, 15.0, "w3"))
+    assert ai.rug_watch(now) == ["AIm1nt"]
+    row = ai.state["closed"][-1]
+    assert "rug dump" in row["exit_reason"] and row["pnl_pct"] < -35   # filled at the stream price (0.6), not the stale mark
+
+
+def test_watch_trigger_buy_acceleration():
+    from desk.aitrader import AITrader
+    w = {"px0": 1.0, "liq0": 30000, "lo": 0}
+    tok = dict(TOK, vol_5m=300, vol_1h=20000, chg_5m=0)   # asleep by DexScreener, but the stream shows the burst
+    tv = {"live": True, "30s": {"sol_bought": 3.0, "buyers": 12, "sellers": 4}, "5m": {"sol_bought": 6.0}}
+    assert "speeding up" in AITrader.watch_trigger(tok, w, tv)
+    tv["5m"]["sol_bought"] = 40.0   # 3 SOL in 30 s is below the 5-min pace
+    assert AITrader.watch_trigger(tok, w, tv) is None

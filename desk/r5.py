@@ -385,6 +385,12 @@ class R5:
         while not self._stop.is_set():
             try:
                 self.tick()
+                ai = getattr(self.desk, "aitrader", None)
+                if ai is not None:   # AI positions get the same 1 s rug-dump exit (Grok #8 Dec 9 23:24Z)
+                    try:
+                        ai.rug_watch()
+                    except Exception:
+                        log.exception("ai rug watch failed")
                 if self._eval_round is not None:
                     rnd, self._eval_round = self._eval_round, None
                     self.evaluate_round(rnd)
