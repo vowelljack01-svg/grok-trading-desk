@@ -403,7 +403,7 @@ def test_no_routine_check_in_before_15_min_and_dip_ask_at_minus_25(desk, monkeyp
     ai = AITrader(desk, {"ai_trader": {"followup_gap_s": 0}})
     ai.client = _Client([])
     ai._start = lambda: None
-    ai.open(dict(TOK), 5, "scalp", "test")
+    ai.open(dict(TOK), 5, "day_hold", "test")   # scalps ask at -15 (#179)
     p = ai.state["open"]["AIm1nt"]
     moments = []
     ai._put = lambda job: moments.append(job[2]["position"]["moment"]) or True
