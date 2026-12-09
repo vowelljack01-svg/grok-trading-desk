@@ -23,7 +23,7 @@ Research-based core rules (Dec 7 research pass; sources in the report / docs):
      dump; median coin is -60% ten minutes after graduation) -> wait for a confirmed higher print instead.
   R4 thin crowds: fewer than 50 holders is a red flag (feature); RugCheck concentration rules stay as SKEPTIC hard rejects.
 """
-import logging, math, random, threading, time
+import json, logging, math, random, threading, time
 
 from . import clock
 
@@ -484,6 +484,14 @@ class Brain:
             for m, w in list(self.waitlist.items()):
                 if time.time() - w["since"] > self.cfg["wait_minutes"] * 60:
                     self.waitlist.pop(m, None)
+                    try:   # grade: did the coin run without us (never pulled back) or fade? (Jack Dec 9: trading more)
+                        last = (toks.get(m) or {}).get("price_usd") or w["last"]
+                        log.info("WAIT_EXPIRED %s", json.dumps({"mint": m, "symbol": w.get("symbol"), "kind": w["kind"],
+                                 "playbook": w.get("playbook"), "vs_ref_pct": round((last / w["ref"] - 1) * 100, 1),
+                                 "high_pct": round((w["high"] / w["ref"] - 1) * 100, 1),
+                                 "low_pct": round((w["low"] / w["ref"] - 1) * 100, 1)}))
+                    except Exception:
+                        pass
                     continue
                 tok = toks.get(m)
                 if not tok or not tok.get("price_usd"):
