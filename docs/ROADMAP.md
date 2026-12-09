@@ -36,7 +36,7 @@ NEXT (in this order)
 2. DONE (#151) **Coin memory**: "we traded this coin before: bought X, sold Y, it then did Z", so re-entries learn from the last trip.
 3. DONE (#152) **Smart-money calls as their own source**: coins tracked wallets just bought (`smart.recent_mints`) get posted to the AI with who bought.
 4. DONE (#153) **New pump.fun graduations straight from PumpPortal** at the moment they graduate, not only when DexScreener lists them.
-5. DONE (#153) **Re-offer queue**: a coin the AI skipped as "too vertical" comes back on the first 5-10% pullback instead of whenever the scan sees it again.
+5. DONE (#153) **Re-offer queue**: a coin the AI skipped as "too vertical" comes back on the first 5-10% pullback instead of whenever the scan sees it again. Update (Grok, Dec 9): no fixed 8%. It stays queued 60 min and is offered only when the price is below the skip price AND the chart reads "floor is forming"; "no floor yet" skips re-queue it. Tagged reoffer=1 for day-end grading.
 6. Later, and asked first if it costs money: an X CA-mention feed (coins being called on X before they move).
 
 ## 2. Grok's role (light usage)
