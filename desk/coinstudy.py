@@ -212,3 +212,94 @@ def start_once(desk, delay_s=120.0):
     th = threading.Thread(target=go, name="coinstudy", daemon=True)
     th.start()
     return th
+
+
+FLAG_X = "coin_study_x_dec9_v1"
+
+
+def combos(rows, split_t):
+    """Early-read combos (first-sight only) x early X authors -> ran2x / ran50 / rug by half."""
+    def early(f):
+        return (f.get("age_min") or 1e9) < 15 and (f.get("bs5") or 0) >= 1.3 and (f.get("v5_mcap") or 0) >= 0.05 \
+            and (f.get("liq_mcap") or 0) >= 0.1
+    groups = {
+        "all": lambda f: True,
+        "young<15": lambda f: (f.get("age_min") or 1e9) < 15,
+        "early_read": early,
+        "x>=5": lambda f: (f.get("x_authors") or 0) >= 5,
+        "x<5": lambda f: f.get("x_authors") is not None and f["x_authors"] < 5,
+        "young&x>=5": lambda f: (f.get("age_min") or 1e9) < 15 and (f.get("x_authors") or 0) >= 5,
+        "young&x<5": lambda f: (f.get("age_min") or 1e9) < 15 and f.get("x_authors") is not None and f["x_authors"] < 5,
+        "early_read&x>=5": lambda f: early(f) and (f.get("x_authors") or 0) >= 5,
+        "early_read&x<5": lambda f: early(f) and f.get("x_authors") is not None and f["x_authors"] < 5,
+    }
+    out = {}
+    for name, fn in groups.items():
+        g = {"H1": [0, 0, 0, 0], "H2": [0, 0, 0, 0]}
+        for r in rows:
+            if not fn(r["f"]):
+                continue
+            s = g["H1" if r["t0"] < split_t else "H2"]
+            s[0] += 1
+            s[1] += 1 if r["o"]["ran"] else 0
+            s[2] += 1 if r["o"]["ran50"] else 0
+            s[3] += 1 if r["o"]["rug"] else 0
+        out[name] = {h: {"n": v[0], "ran2x": v[1], "ran50": v[2], "rug": v[3]} for h, v in g.items()}
+    return out
+
+
+def run_x(desk, sleep_s=1.0):
+    """Add early X authors (CA posts from ~2 h before the pool to first sight) to every coin in the study, then log combos."""
+    from . import xread
+    st = desk.db.get_meta("coin_study") or {}
+    rows = [{"mint": r["m"], "symbol": r.get("s"), "t0": r["t0"], "f": r["f"], "o": r["o"]} for r in st.get("rows") or []]
+    split_t = st.get("split") or 0
+    if not rows or not xread.enabled():
+        log.info("COIN_STUDY_X skipped %s", json.dumps({"rows": len(rows), "x": xread.enabled()}))
+        return None
+    done = 0
+    for r in rows:
+        if r["f"].get("x_authors") is not None:
+            continue
+        age = float(r["f"].get("age_min") or 0)
+        xr = xread.early_authors(r["mint"], r["t0"] - (age + 120) * 60, desk.cfg, until_ts=r["t0"])
+        if xr is not None:
+            r["f"]["x_authors"] = xr["authors"]
+            r["f"]["x_posts"] = xr["posts"]
+            done += 1
+        time.sleep(sleep_s)
+    cmb = combos(rows, split_t)
+    log.info("COIN_STUDY_X %s", json.dumps({"checked": done, "rows": len(rows)}))
+    log.info("COIN_STUDY_COMBOS %s", json.dumps(cmb))
+    tab = tables(rows, split_t)
+    log.info("COIN_STUDY_BUCKETS %s", json.dumps({"feature": "x_authors", "buckets": tab["x_authors"]}))
+    try:
+        desk.db.set_meta("coin_study", {**st, "rows": [{"m": r["mint"], "s": r["symbol"], "t0": r["t0"], "f": r["f"], "o": r["o"]} for r in rows],
+                                        "combos": cmb})
+        desk.db.set_meta(FLAG_X, {"at": time.time(), "n": done})
+    except Exception as e:
+        log.warning("coin study X save failed: %s", e)
+    return cmb
+
+
+def start_x_once(desk, delay_s=150.0):
+    try:
+        if desk.db.get_meta(FLAG_X):
+            return None
+    except Exception:
+        return None
+
+    def go():
+        time.sleep(delay_s)
+        for _ in range(40):   # wait for the main study's rows
+            if (desk.db.get_meta("coin_study") or {}).get("rows"):
+                break
+            time.sleep(30)
+        try:
+            run_x(desk)
+        except Exception as e:
+            log.warning("coin study X failed: %s", e)
+
+    th = threading.Thread(target=go, name="coinstudy-x", daemon=True)
+    th.start()
+    return th
