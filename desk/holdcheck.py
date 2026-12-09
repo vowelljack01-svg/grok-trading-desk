@@ -184,3 +184,129 @@ def start_once(desk, cfg=None, delay_s=60.0):
     th = threading.Thread(target=go, name="holdcheck", daemon=True)
     th.start()
     return th
+
+
+# ---- ENTRY/EXIT STUDY (Jack, Dec 9 4:23 AM CT: "you still haven't answered my question about good entries and exits on
+# those old coins"). Safe-state trades (pair >= 45 min, not a re-entry). From each buy signal, 5-minute candles:
+# entries: now (our fill) or a limit d% below it within 30 min; exits: +10 target, or half at +20 then a 25% trail; both with
+# a -40 floor, rug (< 5% of entry) = -100%, 4 h max. When a candle hits both levels the low is taken first (conservative).
+FLAG2 = "entry_exit_study_dec9_v1"
+
+
+def sim_exit(cs, e, t_in, plan, floor=40.0, max_h=4.0, rug_frac=0.05):
+    after = [c for c in cs if c[0] > t_in and c[0] <= t_in + max_h * 3600]
+    if not after:
+        return None
+    half, peak, got = 0.0, e, []
+    for c in after:
+        lo, hi = c[3], c[2]
+        if lo < e * rug_frac:
+            return (got[0] * 0.5 + -100.0 * 0.5) if got else -100.0
+        if lo <= e * (1 - floor / 100):
+            r = -floor
+            return (got[0] * 0.5 + r * 0.5) if got else r
+        if plan == "t10":
+            if hi >= e * 1.10:
+                return 10.0
+        else:   # half at +20, then trail 25% off the peak
+            if not got and hi >= e * 1.20:
+                got.append(20.0)
+                peak = hi
+            elif got:
+                if lo <= peak * 0.75:
+                    return got[0] * 0.5 + ((peak * 0.75) / e - 1) * 100 * 0.5
+                peak = max(peak, hi)
+    last = (after[-1][4] / e - 1) * 100
+    return (got[0] * 0.5 + last * 0.5) if got else last
+
+
+def entry_exit(t, cs, dips=(0, 5, 8, 12), window_min=30.0):
+    fill = float(t.get("fill_price") or 0)
+    t0 = _ts(t.get("opened_at"))
+    if not fill or not t0 or not cs:
+        return None
+    fee = (float(t.get("fees_usd") or 0) / float(t.get("size_usd") or 1)) * 100
+    out = {"id": t.get("id"), "symbol": t.get("symbol"), "actual_pct": t.get("pnl_pct"), "size_usd": t.get("size_usd"),
+           "opened_at": t.get("opened_at")}
+    for d in dips:
+        if d == 0:
+            e, t_in = fill, t0
+        else:
+            hit = next((c for c in cs if t0 <= c[0] <= t0 + window_min * 60 and c[3] <= fill * (1 - d / 100)), None)
+            if not hit:
+                out[f"d{d}"] = None
+                continue
+            e, t_in = fill * (1 - d / 100), hit[0]
+        out[f"d{d}"] = {p: (None if (r := sim_exit(cs, e, t_in, p)) is None else round(r - fee, 2)) for p in ("t10", "h20")}
+    return out
+
+
+def run_entries(desk, sleep_s=8.0):
+    from .ops import scoreboard_since
+    since = scoreboard_since(desk) or "2026-12-08T15:12:00+00:00"
+    trades = desk.db.trades("status='closed' AND opened_at >= ?", (since,), order="opened_at ASC")
+    safe = []
+    for t in trades:
+        age = t.get("entry_pair_age_min")
+        o = _ts(t.get("opened_at"))
+        re_ = any(u is not t and u.get("mint") == t.get("mint") and _ts(u.get("closed_at")) and 0 <= o - _ts(u["closed_at"]) <= 3600
+                  for u in trades)
+        if age is not None and float(age) >= 45 and not re_ and (t.get("strategy") or "pump") == "pump" and t.get("fill_price"):
+            safe.append(t)
+    log.info("ENTRY_STUDY_START %s", json.dumps({"since": since, "trades": len(trades), "safe": len(safe)}))
+    cache, rows = {}, []
+    for t in safe:
+        key = t.get("pair") or t.get("mint")
+        if key not in cache:
+            cache[key] = candles_for(t.get("pair"), t.get("mint"))
+            time.sleep(sleep_s)
+        try:
+            r = entry_exit(t, cache[key])
+        except Exception as e:
+            log.info("entry study %s failed: %s", t.get("id"), e)
+            r = None
+        if r:
+            rows.append(r)
+            log.info("ENTRY_STUDY %s", json.dumps(r))
+    summ = {}
+    for half in ("H1", "H2", "ALL"):
+        rs = [r for r in rows if half == "ALL" or (half == "H1") == (str(r["opened_at"]) < "2026-12-09T00:00")]
+        s = {"n": len(rs), "actual_usd": round(sum(r["size_usd"] * r["actual_pct"] / 100 for r in rs), 2)}
+        for d in ("d0", "d5", "d8", "d12"):
+            for p in ("t10", "h20"):
+                vals = [(r["size_usd"], r[d][p]) for r in rs if r.get(d) and r[d].get(p) is not None]
+                s[f"{d}_{p}"] = {"n": len(vals), "usd": round(sum(sz * v / 100 for sz, v in vals), 2)}
+        summ[half] = s
+    log.info("ENTRY_STUDY_SUMMARY %s", json.dumps(summ))
+    try:
+        desk.db.set_meta("entry_study", {"summary": summ, "rows": rows[-300:]})
+        desk.db.set_meta(FLAG2, {"at": time.time(), "n": len(rows)})
+    except Exception as e:
+        log.warning("entry study save failed: %s", e)
+    return summ
+
+
+def start_entry_study_once(desk, delay_s=90.0):
+    try:
+        if desk.db.get_meta(FLAG2):
+            return None
+    except Exception:
+        return None
+
+    def go():
+        time.sleep(delay_s)
+        for _ in range(80):   # let the quick-trade hold check finish first (shared GeckoTerminal budget)
+            try:
+                if desk.db.get_meta(FLAG):
+                    break
+            except Exception:
+                break
+            time.sleep(30)
+        try:
+            run_entries(desk)
+        except Exception as e:
+            log.warning("entry study failed: %s", e)
+
+    th = threading.Thread(target=go, name="entrystudy", daemon=True)
+    th.start()
+    return th

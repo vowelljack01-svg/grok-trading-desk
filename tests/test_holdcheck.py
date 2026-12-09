@@ -34,3 +34,19 @@ def test_rug_counts_minus_100():
 
 def test_no_candles():
     assert holdcheck.grade(_t(), [], now=T0) is None
+
+
+def test_entry_exit_dip_and_targets():
+    t = _t(pnl_pct=-15.0, opened_at="2026-12-09T00:00:00+00:00")
+    cs = [(T0, 1, 1, .9, .95), (T0 + 300, .95, .97, .91, .96), (T0 + 600, .96, 1.25, .95, 1.2), (T0 + 900, 1.2, 1.3, 1.1, 1.15)]
+    r = holdcheck.entry_exit(t, cs)
+    assert r["d0"]["t10"] == 10.0 and r["d0"]["h20"] is not None
+    assert r["d5"] is not None and r["d5"]["t10"] == 10.0   # filled at .95, ran to 1.25
+    assert r["d12"] is None                                  # never dipped 12%
+
+
+def test_sim_exit_rug_and_floor():
+    cs = [(T0 + 300, 1, 1, .5, .5)]
+    assert holdcheck.sim_exit(cs, 1.0, T0, "t10") == -40.0
+    cs = [(T0 + 300, 1, 1, .01, .01)]
+    assert holdcheck.sim_exit(cs, 1.0, T0, "h20") == -100.0
