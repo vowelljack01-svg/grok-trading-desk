@@ -1,5 +1,5 @@
 """Dashboard + JSON API on $PORT: /  /api/summary  /health  /api/audit/verify"""
-import json, urllib.parse, logging, signal, threading
+import json, urllib.parse, logging, signal, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import clock
 
@@ -160,6 +160,30 @@ $("recent").innerHTML=d.recent.length?d.recent.map(t=>`<div class="item"><div cl
 </script></body></html>"""
 
 
+_CACHE, _CACHE_LOCK = {}, threading.Lock()
+
+
+def _cached(key, fn, ttl=20.0):
+    """#102 (Dec 9 3:18 AM CT, Jack: "Is the dashboard down?"): /api/summary took 3-12 s and the page polls every 10 s, so
+    requests piled up, the phone gave up (499) and the page showed OFFLINE. Serve the last answer for ttl seconds and let only
+    one request rebuild it; others get the previous answer while it rebuilds."""
+    now = time.time()
+    ent = _CACHE.get(key)
+    if ent and now - ent[0] < ttl:
+        return ent[1]
+    if not _CACHE_LOCK.acquire(blocking=ent is None):
+        return ent[1]
+    try:
+        ent = _CACHE.get(key)
+        if ent and time.time() - ent[0] < ttl:
+            return ent[1]
+        body = fn()
+        _CACHE[key] = (time.time(), body)
+        return body
+    finally:
+        _CACHE_LOCK.release()
+
+
 def make_handler(desk):
     class H(BaseHTTPRequestHandler):
         def _send(self, code, body, ctype="application/json"):
@@ -180,15 +204,15 @@ def make_handler(desk):
                     return self._send(200, PAGE, "text/html; charset=utf-8")
                 if path == "/api/iq":
                     from . import iq
-                    return self._send(200, json.dumps(iq.build(desk), default=str))
+                    return self._send(200, _cached("iq", lambda: json.dumps(iq.build(desk), default=str), 60.0))
                 if path == "/api/lines":
                     from . import lines
-                    return self._send(200, json.dumps(lines.build(desk), default=str))
+                    return self._send(200, _cached("lines", lambda: json.dumps(lines.build(desk), default=str), 60.0))
                 if path == "/api/simple":
                     from . import simple
-                    return self._send(200, json.dumps(simple.build(desk), default=str))
+                    return self._send(200, _cached("simple", lambda: json.dumps(simple.build(desk), default=str)))
                 if path == "/api/summary":
-                    return self._send(200, json.dumps(desk.summary(), default=str))
+                    return self._send(200, _cached("summary", lambda: json.dumps(desk.summary(), default=str)))
                 if path == "/health":
                     ok = True
                     try:
