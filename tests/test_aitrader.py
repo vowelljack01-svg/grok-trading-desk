@@ -69,8 +69,8 @@ def test_skip_and_reask_window(desk, monkeypatch):
 
 def test_capped_ai_makes_no_new_buys(desk, monkeypatch):
     ai = _ai(desk, monkeypatch, [])
-    ai.spend = {"month": time.strftime("%Y-%m", time.gmtime()), "usd": 0.7, "day": time.strftime("%Y-%m-%d", time.gmtime()),
-                "day_usd": 0.61}
+    ai.spend = {"month": time.strftime("%Y-%m", time.gmtime()), "usd": 1.3, "day": time.strftime("%Y-%m-%d", time.gmtime()),
+                "day_usd": 1.21}
     assert ai.over_cap() and ai.consider(dict(TOK)) is False
 
 
