@@ -65,3 +65,16 @@ def test_off_by_default():
     assert plans.conf({})["enabled"] is False
     t = {"plan": "scalp", "entry_ref": 1.0}
     assert plans.rescore(t, GOOD, 2.0, 10, {}, now=5000) is None
+
+
+def test_old_and_quiet_is_fade():
+    # BITCAT (Dec 9 12:10Z): 818-min pair, 5m volume < 5% of mcap, buyers ahead -> scored 25, bought, -17% in 35 s
+    bitcat = dict(GOOD, pair_age_min=818, vol_5m=2000, vol_1h=20000, chg_1h=5)
+    p, info = plans.at_open({"hold_state": "safe", "stage": "graduated"}, bitcat, None, None, CFG)
+    assert p == "fade" and "old and quiet" in info["why"]
+    busy_old = dict(bitcat, vol_5m=30000)   # old but trading hard: not faded by this rule
+    p, _ = plans.at_open({"hold_state": "safe", "stage": "graduated"}, busy_old, None, None, CFG)
+    assert p != "fade"
+    p, _ = plans.at_open({"hold_state": "safe", "stage": "graduated"}, bitcat, None, None,
+                         {"plans": {"enabled": True, "fade_old_quiet": False}})
+    assert p != "fade"

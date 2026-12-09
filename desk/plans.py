@@ -24,6 +24,9 @@ import time
 DEFAULTS = {
     "enabled": False, "fade_live": True,
     "fade_below": 20, "day_at": 55, "long_at": 80,
+    # OLD AND QUIET = fade (Jack, Dec 9 6:21 AM CT, BITCAT: 13.6 h old pair, 5m volume < 5% of mcap, -17% in 35 s).
+    # Pairs 6 h+ won 2 of 27 since the reset, and 45 min+ pairs lost about 2x per trade on both halves ("late").
+    "fade_old_quiet": True,
     "rescore_s": 60, "up_day_pct": 10.0, "up_long_pct": 30.0, "up_min_open": 3.0,
     # exits per plan (stops/locks from the fill). Scalp keeps the playbook's own stop and exits and sells into the spike.
     "scalp": {"spike_pct": 20.0, "spike_frac": 0.5, "profit_locks": [[10.0, 5.0], [20.0, 12.0], [35.0, 22.0]]},
@@ -142,8 +145,11 @@ def at_open(trade, tok, tape, x, cfg):
     c = conf(cfg)
     sc = score(tok, tape, x)
     raw = level(sc["score"], c)
+    if c.get("fade_old_quiet") and sc["parts"].get("age", 0) < 0 and sc["parts"].get("volume", 0) < 0:
+        raw = "fade"
+        sc = {**sc, "why": "old and quiet (6 h+ pair, 5m volume < 5% of mcap)"}
     plan = raw if raw == "fade" else _min(raw, cap_for(trade))
-    info = {"score": sc["score"], "parts": sc["parts"], "raw": raw, "cap": cap_for(trade)}
+    info = {"score": sc["score"], "parts": sc["parts"], "raw": raw, "cap": cap_for(trade), **({"why": sc["why"]} if sc.get("why") else {})}
     return plan, info
 
 

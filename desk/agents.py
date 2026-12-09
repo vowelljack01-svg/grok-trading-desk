@@ -127,7 +127,7 @@ class Analyst(_Agent):
         drift = abs(tok["price_usd"] - c.token["price_usd"]) / c.token["price_usd"] * 100
         s = self.cfg["strategy"]
         stage_cfg = self.cfg["filters"][tok["stage"]]
-        checks = {"signal_still_present": sig is not None or (c.signal or {}).get("source") in ("waitlist", "conviction", "second_wave", "higher_low", "manual"),
+        checks = {"signal_still_present": sig is not None or (c.signal or {}).get("source") in ("waitlist", "conviction", "second_wave", "higher_low", "manual", "desk_call"),
                   "price_drift_ok": drift <= s["max_entry_drift_pct"],
                   "stage_tradeable": tok["stage"] in s["trade_stages"],
                   "still_trading": tok["buys_5m"] + tok["sells_5m"] >= stage_cfg["min_txns_5m"]}
@@ -422,7 +422,8 @@ class Risk(_Agent):
             new_ = round(min(size * smult, pcap, caps.get("per_coin_cap", size * smult), caps.get("cash", size * smult),
                            caps.get("total_exposure", size * smult) * 0.98), 2)
             if new_ > size:
-                tuner_info = {**tuner_info, "size_note": f"{tuner_info.get('size_note') or ''}; meta comeback x{smult:g} -> ${new_:.2f}"}
+                tuner_info = {**tuner_info, "size_note": f"{tuner_info.get('size_note') or ''}; meta comeback x{smult:g} -> ${new_:.2f}",
+                              "pre_mult_size": size}
                 size, binding = new_, "meta_comeback"
         # round guard: hard drawdown brake / cooldown / profit floor, and risk sized off the realistic (gapped) stop
         guard = getattr(self.desk, "guard", None)
@@ -647,13 +648,20 @@ class Executor(_Agent):
         trade["hold_state"] = hs["state"]
         if pc_["enabled"]:   # CONVICTION PLANS (Jack, Dec 9): every trade = score -> fade / scalp / day hold / long hold
             plan_, pinfo_ = plans_.at_open(trade, tok, tape_info, tape_info.get("x_early"), self.cfg)
-            if plan_ == "fade" and pc_["fade_live"] and (c.signal or {}).get("source") != "manual":
+            if plan_ == "fade" and pc_["fade_live"] and (c.signal or {}).get("source") != "manual":   # only Jack's own Telegram buys skip fade
                 return self.log(c.mint, c.symbol, "NOT_FILLED",
-                                [f"fade: conviction score {pinfo_['score']} < {pc_['fade_below']} "
+                                [f"fade: {pinfo_['why']} " if pinfo_.get("why") else f"fade: conviction score {pinfo_['score']} < {pc_['fade_below']} "
                                  f"({', '.join(f'{k} {v:+d}' for k, v in pinfo_['parts'].items() if v < 0) or 'weak'})"],
                                 {"plan": pinfo_}, ref=t.trade_id)
             if plan_ == "fade":
                 plan_ = "scalp"
+            pre_ = float((t.tuner or {}).get("pre_mult_size") or 0)
+            if plan_ not in ("day", "long") and 0 < pre_ < t.size_usd:
+                # BIG SIZE ONLY ON HOLD PLANS (Jack, Dec 9 6:21 AM CT: UPDOG re-buy sized 3x, plan capped to scalp, -18% in 80 s).
+                # A meta-comeback x size is for coins we mean to hold; a scalp (risk state, re-entry, low score) goes at normal size.
+                t = Ticket(**{**t.__dict__, "size_usd": round(pre_, 2), "seal": _RISK_SEAL})
+                trade.update(size_usd=t.size_usd, qty=t.size_usd / fill, entry_fee=t.size_usd * t.fee_pct / 100 + ffee)
+                trade["entry_tape"] = {**(trade.get("entry_tape") or {}), "size_note": f"x size dropped: plan {plan_}"}
             plans_.stamp(trade, plan_, pinfo_)
             plans_.apply(trade, plan_, pc_, base=base)
         dh = None if pc_["enabled"] else (deep_hold_plan(trade, self.cfg) if hs["state"] == "safe" or not hs["gate"] else None)

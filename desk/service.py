@@ -166,7 +166,9 @@ class Desk:
                 continue
             cands[:] = [c for c in cands if c.mint != m]
             note = (getattr(self, "manual_notes", None) or {}).pop(m, None)
-            sig = {"strength": 1.0, "source": "manual", "text": f"desk call: {note}" if note else "manual buy from Telegram"}
+            # Only Jack's own Telegram buy is "manual" (skips the re-buy wait and fade). Desk calls (meta comeback, Claude+Grok
+            # calls) are the bot's own idea and follow every rule (Jack, Dec 9 6:21 AM CT: UPDOG auto re-buy 15 min after selling).
+            sig = {"strength": 1.0, "source": "desk_call" if note else "manual", "text": f"desk call: {note}" if note else "manual buy from Telegram"}
             mm = (getattr(self, "manual_meta", None) or {}).pop(m, None) or {}
             if mm.get("size_mult"):
                 sig["size_mult"] = float(mm["size_mult"])
@@ -298,7 +300,7 @@ class Desk:
             try:
                 a = self.analyst.review(c)
                 sk = self.skeptic.review(a)
-                is_manual = (c.signal or {}).get("source") == "manual"
+                is_manual = (c.signal or {}).get("source") in ("manual", "desk_call")
                 if sk.verdict == "REJECTED" or a.verdict != "SUPPORTED":
                     if is_manual:
                         calls = getattr(self, "calls", None)

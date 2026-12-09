@@ -95,3 +95,29 @@ def test_generic_words_are_not_themes():
     assert "buy" not in words({"symbol": "NOTHING", "name": "Buy nothing"})
     assert "money" not in words({"symbol": "MIM", "name": "Make it money"})
     assert "401k" in words({"symbol": "401K9", "name": "401k"})
+
+
+def test_meta_comeback_x_size_dropped_on_a_scalp_plan(desk):
+    # UPDOG (Dec 9 12:20Z): meta comeback re-buy sized 3x but its plan was capped to scalp -> -18% in 80 s on 3x size
+    eq = desk.book.equity()
+    desk.cfg["plans"] = {"enabled": True}
+    t = _buy(desk, note="[meta comeback] test", size_mult=3.0, style="meta_comeback")
+    assert t["plan"] == "scalp" and t["size_usd"] <= eq * 0.05 * 2   # normal desk-call size, not 3x
+    assert "x size dropped" in str((t.get("entry_tape") or {}).get("size_note"))
+
+
+def test_desk_calls_follow_the_rebuy_wait(desk):
+    # desk calls are the bot's own idea: they wait 60 min after selling a coin like any buy. Jack's Telegram paste skips it.
+    from tests.conftest import MINT, tok
+    desk.cfg["rebuy_wait"] = {"minutes": 60}
+    t = _buy(desk, note="[meta comeback] test")
+    with desk.book.lock:
+        desk.executor.close(desk.book.open[t["id"]], t["entry_ref"], "test close")
+    assert not desk.book.open
+    desk.queue_manual_buy(MINT, "[meta comeback] again")
+    desk.md.toks = {MINT: tok(c5=-1.0, c1h=-5.0)}
+    desk.scan_cycle()
+    assert not desk.book.open
+    desk.queue_manual_buy(MINT)   # Jack's own paste
+    desk.scan_cycle()
+    assert len(desk.book.open) == 1
