@@ -387,7 +387,27 @@ class AITrader:
                                              "minutes": round((now - fl[0]) / 60, 1)}
         tok = dict(tok)
         tok["_src"] = src or {}
-        return self._put(("entry", tok, snap))
+        ok = self._put(("entry", tok, snap))
+        if ok:
+            self._count_call("offered", (src or {}).get("signal") or "scan")
+        return ok
+
+    def _count_call(self, what, sig=None):
+        """CALL BOT counters (Jack Dec 9 1:15 PM CT): how many calls the call bot sent today and how many the AI bought."""
+        try:
+            from zoneinfo import ZoneInfo
+            day = clock.now().astimezone(ZoneInfo((self.desk.cfg or {}).get("timezone", "America/Chicago"))).date().isoformat()
+        except Exception:
+            day = time.strftime("%Y-%m-%d")
+        with self.lock:
+            c = self.state.get("calls") or {}
+            if c.get("day") != day:
+                c = {"day": day, "offered": 0, "bought": 0, "by_src": {}}
+            c[what] = c.get(what, 0) + 1
+            if sig:
+                b = c["by_src"].setdefault(str(sig)[:24], {"offered": 0, "bought": 0})
+                b[what] = b.get(what, 0) + 1
+            self.state["calls"] = c
 
     def _entry(self, tok, snap):
         if self.over_cap():
@@ -445,7 +465,8 @@ class AITrader:
             size_pct, plan = 4, "scalp"
         tok["_rules_used"] = [str(r)[:12] for r in (out.get("rules_used") or [])][:6]
         tok["_reoffer"] = int(reoffer)
-        self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"), dev_seller=dev_seller)
+        if self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"), dev_seller=dev_seller):
+            self._count_call("bought", (tok.get("_src") or {}).get("signal") or "scan")
 
     def _chart(self, tok):
         try:
@@ -823,7 +844,21 @@ class AITrader:
                           "pnl_pct": round(((p.get("last_px") or p["entry_px"]) / p["entry_px"] - 1) * 100, 1)}
                          for p in self.state["open"].values()],
                 "recent": rows[-10:][::-1], "spend": {k: self.spend.get(k) for k in ("day_usd", "day_calls", "usd")},
-                "ready": self.ready(), "capped": self.over_cap(), "playbook": self.playbook_view()}
+                "ready": self.ready(), "capped": self.over_cap(), "playbook": self.playbook_view(),
+                "calls": self.state.get("calls") or {}, "curve": self.curve(rows)}
+
+    def curve(self, rows=None):
+        """P&L line for the dashboard (Jack Dec 9 1:15 PM CT: "a trend line ... a little line graph"): running total of the
+        AI wallet's closed trades, oldest first, [[closed_at, running $], ...], at most ~300 points."""
+        rows = sorted(rows if rows is not None else (self.state.get("closed") or []), key=lambda r: r.get("closed_at") or "")
+        out, run = [], 0.0
+        for r in rows:
+            run += float(r.get("pnl_usd") or 0)
+            out.append([r.get("closed_at"), round(run, 2)])
+        if len(out) > 300:
+            step = len(out) / 300.0
+            out = [out[int(i * step)] for i in range(300)] + [out[-1]]
+        return out
 
     def _notify(self, text):
         tg = getattr(self.desk, "telegram", None)

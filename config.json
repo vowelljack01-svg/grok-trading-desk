@@ -151,6 +151,14 @@
     "t_threshold": 1.0,
     "window": 150
   },
+  "call_bot": {
+    "trade": false
+  },
+  "multichain": {
+    "paper": {
+      "enabled": false
+    }
+  },
   "revival": {
     "enabled": false,
     "scan_interval_s": 120,

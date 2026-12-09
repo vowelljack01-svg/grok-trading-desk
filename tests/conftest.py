@@ -68,6 +68,7 @@ def learning_cfg():
     c = config.load(env={})
     c["costs"] = {**(c.get("costs") or {}), "impact_enabled": False}
     c["starting_balance_usd"] = 100
+    c["call_bot"] = {"trade": True}   # rules-trading mechanics tests; live config is call-bot only (Dec 9)
     c["risk"]["min_trade_usd"] = 5   # the $20 live floor (Dec 9) is for the $500 wallet; $100-basis tests keep $5
     c["risk"]["per_trade_pct_of_equity"] = 5
     c["risk"]["round_guard"] = {"enabled": False}
