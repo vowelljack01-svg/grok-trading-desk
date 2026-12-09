@@ -80,6 +80,8 @@ def score(tok, tape=None, x=None):
             parts["tape"] = -20
         elif bsol >= 25:
             parts["tape"] = 10
+    if (tape.get("cb_trend") or {}).get("match") == "mint":   # on a Coinbase trending / movers list (Jack, Dec 9)
+        parts["coinbase"] = 5
     if x and x.get("authors") is not None:
         a = int(x.get("authors") or 0)
         if a >= 9:

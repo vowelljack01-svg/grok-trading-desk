@@ -525,6 +525,14 @@ class Executor(_Agent):
                     tape_info = {**tape_info, "x_early": xr}
         except Exception:
             pass
+        cbt = getattr(self.desk, "cbtrend", None)
+        if cbt is not None:
+            try:
+                hit_ = cbt.hit(c.mint, c.symbol)
+                if hit_:
+                    tape_info = {**tape_info, "cb_trend": hit_}
+            except Exception:
+                pass
         px = tape.fill_ref(tok, tape_info, self.cfg)
         pay = tape.pay_px(tok, tape_info, self.cfg) if tape_info.get("live") else px
         if pay > px:
