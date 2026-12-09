@@ -196,6 +196,7 @@ class Desk:
         self.scan_errors = errs
         try:   # call grading: did each call touch +15% before -15%? (Jack Dec 9 5:08 PM CT)
             self.aitrader.watch_calls(toks, lookup=self.md.lookup if self.cycle_no % 2 == 0 else None)
+            self.aitrader.watch_tick(toks, lookup=self.md.lookup)
         except Exception:
             log.exception("call watch failed")
         try:
