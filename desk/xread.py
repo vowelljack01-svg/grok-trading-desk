@@ -128,7 +128,13 @@ def early_authors(mint, since_ts, cfg=None, fetch=None, now=None, until_ts=None)
         # read reaches the query start (since_ts). Page to the end, capped (max_pages); growth_ok only if it got there.
         pages = 1
         while (d or {}).get("has_next_page") and (d or {}).get("next_cursor") and pages < int(c.get("max_pages", 5)):
-            d = _get(d["next_cursor"])
+            try:
+                d2 = _get(d["next_cursor"])
+            except Exception as e:   # keep (and bill) what was read; the read stays incomplete -> growth_ok false
+                log.info("x read %s page %d failed: %s", mint[:8], pages + 1, getattr(e, "code", e))
+                pages += 1
+                break
+            d = d2
             tweets += (d or {}).get("tweets") or []
             pages += 1
     except Exception as e:

@@ -111,3 +111,15 @@ def test_spend_charged_before_store_is_added():
     xread.set_store(db)
     assert xread._budget_ok(10.0) and xread._SPEND["tweets"] == 100 and db.m["xread_spend"]["tweets"] == 100
     xread.set_store(None)
+
+
+def test_failed_later_page_keeps_and_bills_what_was_read():
+    from desk import xread
+    now = 1_800_000_000
+
+    def fetch(q, cur=None):
+        if cur:
+            raise OSError("timed out")
+        return {"tweets": [{"author": {"userName": "a"}}], "has_next_page": True, "next_cursor": "c2"}
+    out = xread.early_authors("MINTfail", now - 7200, {}, fetch=fetch, now=now)
+    assert out["authors"] == 1 and out["pages"] == 2 and not out["growth_ok"]
