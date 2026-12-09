@@ -78,3 +78,24 @@ def test_old_and_quiet_is_fade():
     p, _ = plans.at_open({"hold_state": "safe", "stage": "graduated"}, bitcat, None, None,
                          {"plans": {"enabled": True, "fade_old_quiet": False}})
     assert p != "fade"
+
+
+def test_scalp_room_then_normal_stop():
+    # Jack, Dec 9 8:36 AM CT: scalps need 20-30 min of room; only rugs end them early (QC -18% in 5 s, BURNOUT -17% in 31 s)
+    c = plans.conf(CFG)
+    t = {"entry_ref": 1.0, "stop": 0.88, "plan": "scalp", "sell_spike_ratio": 2.0, "vol_fade_frac": 0.3}
+    plans.give_room(t, c)
+    assert t["room"] == 1 and t["deep_hold"] == 1 and abs(t["stop"] - 0.60) < 1e-9
+    assert t["sell_spike_ratio"] is None and t["vol_fade_frac"] is None
+    assert not plans.end_room(t, 19.9, CFG) and t["deep_hold"] == 1
+    assert plans.end_room(t, 20.0, CFG)
+    assert t["room"] == 2 and t["deep_hold"] == 0 and abs(t["stop"] - 0.88) < 1e-9
+    assert not plans.end_room(t, 25.0, CFG)
+    # day/long plans keep their own hold exits; room is only for scalps; and it can be turned off
+    d = {"entry_ref": 1.0, "stop": 0.70, "plan": "day"}
+    plans.give_room(d, c)
+    assert "room" not in d
+    off = plans.conf({"plans": {"enabled": True, "scalp": {"room": False}}})
+    s = {"entry_ref": 1.0, "stop": 0.88, "plan": "scalp"}
+    plans.give_room(s, off)
+    assert "room" not in s and s["stop"] == 0.88

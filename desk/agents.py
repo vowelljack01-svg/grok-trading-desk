@@ -664,6 +664,7 @@ class Executor(_Agent):
                 trade["entry_tape"] = {**(trade.get("entry_tape") or {}), "size_note": f"x size dropped: plan {plan_}"}
             plans_.stamp(trade, plan_, pinfo_)
             plans_.apply(trade, plan_, pc_, base=base)
+            plans_.give_room(trade, pc_, base=base)
         dh = None if pc_["enabled"] else (deep_hold_plan(trade, self.cfg) if hs["state"] == "safe" or not hs["gate"] else None)
         if not dh and hs["state"] == "safe" and not pc_["enabled"]:
             dh = seasoned_hold_plan(trade, self.cfg)

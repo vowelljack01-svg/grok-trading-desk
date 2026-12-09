@@ -96,7 +96,7 @@ FEATURE_COLS = {  # per-trade learning features (added by migration on existing 
     "exit_tells": "TEXT", "pullback": "TEXT", "holders_out": "TEXT",   # Grok's exit tells at each live high (shadow): peaks + first two-tell price
     "sf_pool_ratio": "REAL",   # SOL sold in the sell-flow window per $1k of pool at the flow trigger (shadow rug tell)
     "plan": "TEXT", "plan_start": "TEXT", "plan_score": "{real}", "plan_score_now": "{real}", "plan_path": "TEXT",
-    "spike_pct": "{real}", "spike_frac": "{real}",   # conviction plans (desk/plans.py)
+    "spike_pct": "{real}", "spike_frac": "{real}", "room": "INTEGER",   # conviction plans (desk/plans.py)
     "flow_held": "INTEGER",   # times the reason-to-hold kept the trade through a live sell-flow exit (#55)
 }
 
