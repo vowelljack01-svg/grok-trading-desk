@@ -181,7 +181,9 @@ def early_authors(mint, since_ts, cfg=None, fetch=None, now=None, until_ts=None)
         peak5 = max(peak5, sum(1 for y in pts[i:] if y < x + 300))
     heat = "hot" if last5 >= 3 and last5 >= 0.5 * peak5 else \
         "past_half_life" if peak5 >= 4 and last5 < 0.25 * peak5 else ("none" if not pts else "ordinary")
-    out = {"heat": heat, "last5": last5, "peak5": peak5, "authors": len(handles), "posts": len(tweets), "more": bool(d.get("has_next_page")), "sample": handles[:8],
+    if heat == "hot" and not window_covered:   # truncated newest-first read: the real peak may be older and bigger (Grok 11:55Z)
+        heat = "hot_unverified"
+    out = {"heat": heat, "heat_complete": bool(window_covered), "last5": last5, "peak5": peak5, "authors": len(handles), "posts": len(tweets), "more": bool(d.get("has_next_page")), "sample": handles[:8],
            "new_10m": new10, "retweets": sum(1 for tw in tweets if tw.get("retweeted_tweet")), "rt_origs": len(orig - {None}), "growth_ok": bool(window_covered), "pages": pages}
     with _LOCK:
         _CACHE[mint] = (now, out)
