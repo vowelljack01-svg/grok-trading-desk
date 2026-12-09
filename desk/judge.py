@@ -29,7 +29,7 @@ SYSTEM = (
 
 SCHEMA = {"type": "object", "properties": {
     "verdict": {"type": "string", "enum": ["HOLD", "SELL", "TRIM"]},
-    "confidence": {"type": "integer", "minimum": 1, "maximum": 10},
+    "confidence": {"type": "integer", "description": "1 (unsure) to 10 (certain)"},   # API rejects min/max on integers
     "reason": {"type": "string"}},
     "required": ["verdict", "confidence", "reason"], "additionalProperties": False}
 
@@ -158,6 +158,7 @@ class Judge:
             return
         text = next((b.text for b in r.content if b.type == "text"), "")
         out = json.loads(text)
+        out["confidence"] = max(1, min(10, int(out.get("confidence") or 5)))
         slot.update(verdict=out["verdict"], conf=out["confidence"], reason=out["reason"][:200])
         log.info("JUDGE %s", json.dumps({"id": t.get("id"), "symbol": t.get("symbol"), "moment": slot["moment"],
                                           "min": slot["min"], "pct": slot["pct"], "verdict": out["verdict"],

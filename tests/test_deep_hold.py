@@ -67,7 +67,23 @@ def test_rug_dump_ignores_selling_before_our_fill(desk):
     t["opened_at"] = datetime.datetime.fromtimestamp(now - 2, datetime.timezone.utc).isoformat()
     flow = [(now - 10, False, 30.0, "w1"), (now - 1, True, 0.5, "w2")]
     assert desk.r5._flow_rule(t, flow, 0.0098, now) is None
-    assert "rug dump" in desk.r5._flow_rule(t, flow + [(now - 0.5, False, 25.0, "w3")], 0.0098, now)
+    assert desk.r5._flow_rule(t, flow + [(now - 0.5, False, 25.0, "w3")], 0.0098, now) is None   # -2%: not a rug (#Cupsey)
+    assert "rug dump" in desk.r5._flow_rule(t, flow + [(now - 0.5, False, 25.0, "w3")], 0.0080, now)  # -20%: rug
+
+
+def test_busy_coin_gross_selling_is_not_a_rug(desk):
+    """Cupsey Dec 9 9:29 AM CT: 30.7 SOL sold in 20 s on a $26.5k pool (1.15/$1k) at -1% while buyers dominated."""
+    import datetime
+    t = _deep(open_trade(desk, 0.01))
+    t["liq_at_entry"] = t["last_liq"] = 26542.0
+    now = time.time()
+    t["opened_at"] = datetime.datetime.fromtimestamp(now - 30, datetime.timezone.utc).isoformat()
+    flow = [(now - 5, False, 30.7, "s1"), (now - 4, True, 20.0, "b1"), (now - 3, True, 12.0, "b2")]
+    assert desk.r5._flow_rule(t, flow, 0.0099, now) is None                   # buyers absorb it, -1%
+    flow2 = [(now - 5, False, 30.7, "s1"), (now - 4, True, 1.0, "b1")]
+    assert desk.r5._flow_rule(t, flow2, 0.0099, now) is None                  # net selling but price holds, pool intact
+    t["last_liq"] = 12000.0                                                   # pool drained far beyond a -1% move
+    assert "pool drained" in desk.r5._flow_rule(t, flow2, 0.0099, now)
 
 
 def test_no_deep_hold_right_after_a_rug_size_dump():

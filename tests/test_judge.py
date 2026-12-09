@@ -90,3 +90,10 @@ def test_db_reloaded_trade_with_judge_none(monkeypatch):
     j._start = lambda: None
     t = dict(_t(), judge=None)
     assert j.maybe_ask(t, TOK, 1.0, 3.0) == "fill" and isinstance(t["judge"], list)
+
+
+def test_schema_has_no_integer_bounds():
+    """Dec 9 15:29Z prod: 400 'For integer type, properties maximum, minimum are not supported' on structured output."""
+    from desk.judge import SCHEMA
+    for v in SCHEMA["properties"].values():
+        assert "minimum" not in v and "maximum" not in v
