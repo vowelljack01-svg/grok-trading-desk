@@ -41,7 +41,8 @@ SYSTEM = (
     "Don't get hung up on exact percentages: read the whole picture like a human trader. Be decisive and trade actively - "
     "skipping everything learns nothing - but size small when unsure. Never buy the vertical candle itself: if you would "
     "call your own entry 'chasing' or 'the top of a vertical move', SKIP - the same coin is offered again in about 10 "
-    "minutes, and buying the first higher low after the pullback is the better trade (Dec 9: 6 of the first 9 AI buys were "
+    "minutes, and buying the first higher low after the pullback is the better trade (the 'chart' line describes the last "
+    "15 one-minute candles in words: VERTICAL means chasing, 'higher lows ... a floor is forming' is the setup you want) (Dec 9: 6 of the first 9 AI buys were "
     "chases on 2-8 minute old coins and lost 13-53% within minutes). "
     "Read the live tape first: ape a broad, two-sided crowd that is still growing (many distinct buyers, new buyers still "
     "arriving, pool rising since we first saw it). Go smaller or shorter when the crowd is shrinking, one or two wallets make "
@@ -155,6 +156,44 @@ def tape_view(desk, mint, now=None):
         elif st.get("create"):
             out["dev"] = "no dev buy seen"
     return out
+
+
+def chart_words(cs):
+    """Last ~15 one-minute candles in plain words for the AI (ROADMAP call channel #1, Dec 9: it kept buying vertical candles
+    because it only saw % numbers). cs = [[ts, o, h, l, c, v], ...] oldest first."""
+    cs = [c for c in (cs or []) if c and c[4] > 0][-15:]
+    if len(cs) < 4:
+        return None
+    hi = max(c[2] for c in cs)
+    lo = min(c[3] for c in cs)
+    last = cs[-1][4]
+    first = cs[0][1] or cs[0][4]
+    hi_i = max(range(len(cs)), key=lambda i: cs[i][2])
+    move = lambda a, b: (b / a - 1) * 100 if a else 0.0
+    last3 = move(cs[-4][4], last)
+    words = [f"{len(cs)} min: {move(first, last):+.0f}% overall, now {move(hi, last):+.0f}% from the high and "
+             f"{move(lo, last):+.0f}% above the low"]
+    if last3 >= 25:
+        words.append(f"VERTICAL: {last3:+.0f}% in the last 3 minutes (buying here is chasing)")
+    elif hi_i >= len(cs) - 2 and move(hi, last) > -5:
+        words.append("sitting at the top of the move")
+    lows = [c[3] for c in cs[hi_i:]] if hi_i < len(cs) - 3 else []
+    if lows and len(lows) >= 4:
+        after = lows[1:]
+        floor = min(after)
+        fi = after.index(floor)
+        rest = after[fi:]
+        if len(rest) >= 3 and all(rest[i] >= rest[i - 1] * 0.995 for i in range(1, len(rest))) and last > floor:
+            words.append(f"pulled back {move(hi, floor):+.0f}% from the high, then higher lows for {len(rest) - 1} min (a floor is forming)")
+        elif last <= floor * 1.01:
+            words.append("still making new lows after the high (no floor yet)")
+    reds = sum(1 for c in cs[-5:] if c[4] < c[1])
+    words.append(f"last 5 candles: {5 - reds} green, {reds} red")
+    v = [c[5] for c in cs]
+    if len(v) >= 8 and sum(v[:len(v) // 2]) > 0:
+        ratio = sum(v[len(v) // 2:]) / sum(v[:len(v) // 2])
+        words.append("volume rising" if ratio > 1.3 else ("volume fading" if ratio < 0.7 else "volume steady"))
+    return "; ".join(words)
 
 
 def _dev_net(tape):
@@ -310,6 +349,9 @@ class AITrader:
                 snap["live_tape"] = tv
         except Exception:
             log.exception("ai tape view failed")
+        cw = self._chart(tok)
+        if cw:
+            snap["chart"] = cw
         out = self._call("Candidate coin (JSON). BUY or SKIP?\n" + json.dumps(snap, default=str), ENTRY_SCHEMA)
         if not out:
             return
@@ -335,6 +377,13 @@ class AITrader:
             size_pct, plan = 4, "scalp"
         tok["_rules_used"] = [str(r)[:12] for r in (out.get("rules_used") or [])][:6]
         self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"), dev_seller=dev_seller)
+
+    def _chart(self, tok):
+        try:
+            from . import data
+            return chart_words(data.candles(tok.get("pair"), limit=15, max_wait_s=2.0))
+        except Exception:
+            return None
 
     def _x_heat(self, tok):
         try:
@@ -477,6 +526,11 @@ class AITrader:
                     snap["live_tape"] = tv
             except Exception:
                 tv = None
+            with self.lock:
+                pair_ = (self.state["open"].get(m) or {}).get("pair")
+            cw = self._chart({"pair": pair_})
+            if cw:
+                snap["chart"] = cw
             with self.lock:
                 p0 = dict(self.state["open"].get(m) or {})
             d1 = ((tv or {}).get("dev") or {}) if isinstance((tv or {}).get("dev"), dict) else {}

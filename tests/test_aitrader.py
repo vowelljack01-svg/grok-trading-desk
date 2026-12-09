@@ -158,3 +158,17 @@ def test_losing_rule_is_flagged_for_drop(desk, monkeypatch):
     ai.state["closed"] = [{"pnl_usd": -1.0, "rules_used": ["R2"]} for _ in range(6)]
     st = ai.rule_stats()
     assert st["R2"]["n"] == 6 and st["R2"]["net"] == -6.0
+
+
+def test_chart_words_reads_vertical_and_floor():
+    from desk.aitrader import chart_words
+    flat = [[i, 1.0, 1.01, 0.99, 1.0, 100] for i in range(10)]
+    vert = flat + [[10, 1.0, 1.15, 1.0, 1.15, 500], [11, 1.15, 1.35, 1.15, 1.35, 800], [12, 1.35, 1.6, 1.35, 1.6, 900]]
+    w = chart_words(vert)
+    assert "VERTICAL" in w and "volume rising" in w
+    pull = [[i, 1.0, 1.0, 1.0, 1.0, 100] for i in range(3)] + [[3, 1.0, 2.0, 1.0, 2.0, 500]]
+    pull += [[4, 2.0, 2.0, 1.6, 1.6, 300], [5, 1.6, 1.62, 1.5, 1.55, 200], [6, 1.55, 1.6, 1.52, 1.58, 200],
+             [7, 1.58, 1.65, 1.55, 1.63, 200], [8, 1.63, 1.7, 1.6, 1.68, 200]]
+    w2 = chart_words(pull)
+    assert "higher lows" in w2 and "VERTICAL" not in w2
+    assert chart_words([[0, 1, 1, 1, 1, 1]]) is None
