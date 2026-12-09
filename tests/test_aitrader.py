@@ -429,3 +429,16 @@ def test_ai_after_exit_grade(desk, monkeypatch):
     assert len(ai.exit_log) == 1
     out = ai._grade_exits(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.3}}, now=time.time() + 1801)
     assert out and out[0]["after_30m_pct"] == 30.0 and not ai.exit_log
+
+
+def test_call_grade_10m_and_queue_survives_restart(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [])
+    now = time.time()
+    ai.call_log.append({"mint": "AIm1nt", "symbol": "AIC", "t": now - 700, "px": 1.0, "trigger": "scan"})
+    out = ai._grade_calls_10m(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.5}}, now=now)
+    assert out and out[0]["pct_10m"] == 50.0 and not out[0]["bought"]
+    assert ai._grade_calls_10m(lookup=lambda m: {}, now=now) == []      # graded once
+    ai._gq_saved = 0
+    ai.grade_calls(lookup=lambda m: {}, now=now)
+    ai2 = _ai(desk, monkeypatch, [])
+    assert [c["mint"] for c in ai2.call_log] == ["AIm1nt"]

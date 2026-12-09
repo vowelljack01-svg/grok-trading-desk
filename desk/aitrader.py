@@ -266,6 +266,11 @@ class AITrader:
         self.state.setdefault("open", {})
         self.state.setdefault("closed", [])
         self.spend = self._load("aitrader_spend") or {}
+        # call/exit grade queues survive deploys (Jack Dec 9 2:02 PM CT "we need proof now": each deploy used to wipe them)
+        _q = self._load("aitrader_gradeq")
+        self.call_log = list(_q.get("calls") or [])[-3000:]
+        self.exit_log = list(_q.get("exits") or [])[-500:]
+        self._gq_saved = 0.0
 
     # ---------------------------------------------------------------- persistence / spend
     def _load(self, k):
@@ -432,6 +437,16 @@ class AITrader:
         Logs CALL_GRADE and keeps today's tally per trigger in state calls.graded."""
         now = now or time.time()
         self._grade_exits(lookup, now)
+        self._grade_calls_10m(lookup, now)
+        if now - self._gq_saved >= 60:
+            self._gq_saved = now
+            try:
+                if self.db is not None:
+                    with self.lock:
+                        q = {"calls": list(self.call_log), "exits": list(self.exit_log)}
+                    self.db.set_meta("aitrader_gradeq", q)
+            except Exception:
+                log.exception("grade queue save failed")
         with self.lock:
             due = [c for c in self.call_log if now - c["t"] >= 1800][:40]
             if not due:
@@ -460,6 +475,30 @@ class AITrader:
                 gr["up"] += 1 if pct > 0 else 0
                 gr["rugs"] += 1 if rug else 0
                 self.state["calls"] = cs
+        return out
+
+    def _grade_calls_10m(self, lookup=None, now=None):
+        """CALL_GRADE_10: quick read 10 min after each call (bought or skipped), plain price change Fast proof of missed runners / dodged dumps; the 30-min grade stays the score."""
+        now = now or time.time()
+        with self.lock:
+            due = [c for c in self.call_log if now - c["t"] >= 600 and not c.get("g10")][:40]
+            for c in due:
+                c["g10"] = True
+        if not due:
+            return []
+        try:
+            toks = (lookup or self.desk.md.lookup)(sorted({c["mint"] for c in due})) or {}
+        except Exception:
+            toks = {}
+        bought = {r.get("mint") for r in (self.state.get("closed") or [])[-300:]} | set(self.state["open"])
+        out = []
+        for c in due:
+            px = (toks.get(c["mint"]) or {}).get("price_usd")
+            pct = -99.0 if not px else max(-99.0, (px / c["px"] - 1) * 100)
+            g = {"symbol": c["symbol"], "mint": c["mint"], "trigger": c["trigger"], "pct_10m": round(pct, 1),
+                 "bought": c["mint"] in bought}
+            out.append(g)
+            log.info("CALL_GRADE_10 %s", json.dumps(g))
         return out
 
     def _grade_exits(self, lookup=None, now=None):
