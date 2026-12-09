@@ -63,3 +63,30 @@ def test_retweet_wave_and_paging():
     assert not out["growth_ok"] and out["new_10m"] == 15   # a5's -30 min post (page 3) unread: looks new, so no +10
     from desk import plans
     assert plans.score({"mcap": 1e5, "liq_usd": 2.5e4}, None, {"new_10m": 20, "growth_ok": False})["parts"].get("x_growth") is None
+
+
+def test_spend_survives_restart():
+    import importlib
+    from desk import xread
+
+    class DB:
+        def __init__(self):
+            self.m = {}
+
+        def get_meta(self, k):
+            return self.m.get(k)
+
+        def set_meta(self, k, v):
+            self.m[k] = dict(v)
+    db = DB()
+    xread._SPEND.update(month=None, tweets=0)
+    xread.set_store(db)
+    xread._charge(70)
+    assert db.m["xread_spend"]["tweets"] == 70
+    importlib.reload(xread)                 # a deploy: fresh module state
+    xread.set_store(db)
+    assert xread._budget_ok(10.0)
+    assert xread._SPEND["tweets"] == 70
+    xread._charge(66667)
+    assert not xread._budget_ok(10.0)
+    xread.set_store(None)
