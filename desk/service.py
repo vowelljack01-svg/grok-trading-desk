@@ -543,7 +543,14 @@ class Desk:
         (5m sells >= sell_spike_ratio x buys, at least 10 sells) before the trail has armed. Returns (reason, px) to close."""
         if t.get("dev_exit"):
             return t["dev_exit"], mid
-        if t.get("trade_style") == "core_hold" and not t.get("trail_armed"):   # core breaks on evidence, not on noise
+        if t.get("deep_hold") and not t.get("trail_armed"):   # deep hold: a red coin that went dead breaks the thesis
+            from .agents import DEEP_HOLD
+            dc = {**DEEP_HOLD, **((self.cfg or {}).get("deep_hold") or {})}
+            v0_, v5_ = t.get("entry_vol_5m"), tok.get("vol_5m")
+            if v0_ and v5_ is not None and minutes_open >= dc["dead_after_min"] and mid < t["entry_ref"] \
+                    and v5_ < v0_ * dc["dead_vol_frac"]:
+                return f"thesis broke: coin went dead (5m volume ${v5_:,.0f} vs ${v0_:,.0f} at entry)", mid
+        if (t.get("trade_style") == "core_hold" or t.get("deep_hold")) and not t.get("trail_armed"):   # core breaks on evidence, not on noise
             liq = tok.get("liq_usd")
             # USD pool value falls with price alone (constant product: ~sqrt(price)), so the old "pool < 90% of entry"
             # was a hidden -19% price stop (HOE 12:37 CT closed in 34 s, then ran +39%). Only liquidity pulled beyond what
@@ -576,7 +583,8 @@ class Desk:
         if vf and v0 and v5 is not None and not t.get("trail_armed") and minutes_open >= 5 and v5 < v0 * vf:
             return f"volume faded (5m volume ${v5:,.0f} vs ${v0:,.0f} at entry)", mid
         sm = self.smart   # exit hint: tracked smart wallets dumping this coin since our entry (before the trail arms)
-        if sm is not None and t.get("mint") and t.get("opened_at") and not t.get("trail_armed") and minutes_open >= 0.5:
+        if sm is not None and t.get("mint") and t.get("opened_at") and not t.get("trail_armed") and minutes_open >= 0.5 \
+                and not t.get("deep_hold"):
             n = sm.sellers_since(t["mint"], clock.parse(t["opened_at"]).timestamp())
             if n >= sm.cfg["exit_min_sellers"]:
                 return f"smart money selling ({n} tracked wallets sold since entry)", mid
