@@ -44,6 +44,7 @@ def _ai(desk, monkeypatch, bodies):
 def test_ai_buys_and_sells_on_its_own_wallet(desk, monkeypatch):
     ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "plan": "day_hold", "reason": "buyers stepping in"},
                                  {"verdict": "SELL", "reason": "buyers gone"}])
+    ai.cfg["first_take_pct"] = None   # this test is about the AI's own sell; the mechanical first take has its own test
     ai._entry(dict(TOK), {"coin": {}})
     assert "AIm1nt" in ai.state["open"] and abs(ai.state["cash"] - 480.0) < 0.01
     ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.2}})
@@ -522,3 +523,17 @@ def test_scalp_dip_ask_at_minus_15(desk, monkeypatch):
     ai2.open({**TOK, "mint": "AIm2"}, 4, "day_hold", "test")
     ai2.mark(lookup=lambda m: {"AIm2": {**TOK, "mint": "AIm2", "price_usd": 0.84}})
     assert ai2.q.empty()
+
+
+def test_first_green_sells_75_then_runner_trails(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [])
+    ai.open({**TOK, "pair_age_min": 60.0}, 4, "day_hold", "test")
+    q0 = ai.state["open"]["AIm1nt"]["qty"]
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.11}})
+    p = ai.state["open"]["AIm1nt"]
+    assert p["first_take"] and abs(p["qty"] - q0 * 0.25) < 1e-9
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 2.0}})    # runner rides to +100%
+    assert "AIm1nt" in ai.state["open"]
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.65}})   # 17.5% off the high -> trail
+    assert not ai.state["open"] and "runner trail" in ai.state["closed"][-1]["exit_reason"]
+    assert ai.state["closed"][-1]["pnl_usd"] > 0

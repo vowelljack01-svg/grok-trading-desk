@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 8.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "first_take_pct": 10.0, "first_take_frac": 0.75, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -792,6 +792,23 @@ class AITrader:
             if why:
                 self.close(m, why, frac=1.0)
                 continue
+            # FIRST GREEN, MECHANICAL (Jack Dec 9 4:39 PM CT "sell into the first green push"; Grok #8 22:53Z: the +8% AI ask
+            # still waits on the queue and the model while launches dump in 1-3 min). At the first +10% mark, code sells 75%
+            # with no AI call; the last 25% rides a trail 15% off the high with a floor at entry (keeps a STRKFUN runner).
+            ft = self.cfg.get("first_take_pct")
+            if px and ft is not None:
+                pct_now = (px / p["entry_px"] - 1) * 100
+                if not p.get("first_take") and pct_now >= float(ft):
+                    p["first_take"] = True
+                    self.close(m, f"first green: sold {int(self.cfg['first_take_frac'] * 100)}% at +{pct_now:.0f}%",
+                               frac=float(self.cfg["first_take_frac"]))
+                    continue
+                if p.get("first_take"):
+                    trail = max(p["entry_px"], p["high"] * (1 - float(self.cfg["runner_trail_pct"]) / 100))
+                    if px <= trail:
+                        self.close(m, f"runner trail: {self.cfg['runner_trail_pct']:.0f}% off the high or back to entry "
+                                      f"(high +{(p['high'] / p['entry_px'] - 1) * 100:.0f}%)", frac=1.0)
+                        continue
             if not px or not self.ready() or self.over_cap():
                 continue
             mins = (now - p["opened_ts"]) / 60
@@ -912,7 +929,7 @@ class AITrader:
             if frac < 0.999:
                 self._save()
                 log.info("AI_TRIM %s", json.dumps({"id": p["id"], "symbol": p["symbol"], "proceeds": round(proceeds, 2), "reason": reason}))
-                self._notify(f"🤖 AI ✂️ SOLD HALF {p['symbol']} · {reason.replace('AI trim: ', '')[:110]}")
+                self._notify(f"🤖 AI ✂️ SOLD {'HALF' if abs(frac - 0.5) < 0.01 else str(int(round(frac * 100))) + '%'} {p['symbol']} · {reason.replace('AI trim: ', '')[:110]}")
                 return p
             pnl = round(p["realized_usd"] - p["size_usd"], 2)
             row = {"id": p["id"], "symbol": p["symbol"], "mint": m, "opened_at": p["opened_at"], "closed_at": clock.iso(),
