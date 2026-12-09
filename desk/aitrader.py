@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -570,9 +570,17 @@ class AITrader:
                 self._track(c, (toks.get(c["mint"]) or {}).get("price_usd"), now)
 
     @staticmethod
-    def watch_trigger(tok, w):
+    def watch_trigger(tok, w, tv=None):
         """Cheap code check between AI looks (no AI spend): is the entry the AI is waiting for showing up?
         momentum starting = coin awake, 5m green but not vertical (+3..+20%), buyers 55%+; or a bounce off the watch low."""
+        # BUY ACCELERATION (Grok #8 23:24Z): the flow comes before the candle. Last 30 s of buying >= 2x the 5-min pace,
+        # 1+ SOL, buyers at least matching sellers, and the pool no smaller than when the watch started.
+        if isinstance(tv, dict) and tv.get("live") and isinstance(tv.get("30s"), dict) and isinstance(tv.get("5m"), dict):
+            b30, b5m = float(tv["30s"].get("sol_bought") or 0), float(tv["5m"].get("sol_bought") or 0)
+            lq, l0 = tok.get("liq_usd"), w.get("liq0")
+            if (b30 >= 1.0 and b30 >= 0.2 * b5m and (tv["30s"].get("buyers") or 0) >= (tv["30s"].get("sellers") or 0)
+                    and (not lq or not l0 or float(lq) >= float(l0))):
+                return f"buying is speeding up: {b30:.1f} SOL bought in the last 30 s vs {b5m:.1f} in 5 min, pool holding"
         act = activity(tok)
         if act in (None, "asleep"):
             return None
@@ -623,7 +631,11 @@ class AITrader:
                     continue
                 if not px or m in self.state["open"] or now - w.get("last_look", 0) < float(c["watch_gap_s"]):
                     continue
-                trig = self.watch_trigger(tok, w)
+                try:
+                    tv = trust_tape(tape_view(self.desk, m, now), coin_view(tok))
+                except Exception:
+                    tv = None
+                trig = self.watch_trigger(tok, w, tv)
                 if trig:
                     w["looks"] += 1
                     w["last_look"] = now
@@ -1059,6 +1071,46 @@ class AITrader:
                     p["pending"] = False
                     p["asks"].pop()
         self._save()
+
+    def rug_watch(self, now=None):
+        """INSTANT RUG EXIT for AI positions, every second from the r5 loop (Grok #8 23:24Z: Every went -80% in 36 s, but AI
+        safety exits only ran on the ~30 s mark loop at -50%). Same rule as the rules bot's deep-hold rug dump (#98/#135):
+        gross SOL sold since our fill in the last 20 s per $1k of pool >= 1.0 closes the trade. Fill = the lower of the last
+        mark and the stream price (never flatter the exit)."""
+        now = now or time.time()
+        with self.lock:
+            P = {m: (p.get("opened_ts") or 0, p.get("last_liq") or p.get("liq0"), p.get("last_px")) for m, p in self.state["open"].items()}
+        sm = getattr(self.desk, "smart", None)
+        led = getattr(sm, "led", None)
+        if not P or led is None:
+            return []
+        lock = getattr(sm, "lock", None)
+        out = []
+        for m, (t0, liq, lpx) in P.items():
+            if not liq:
+                continue
+            with (lock if lock is not None else threading.RLock()):
+                st = led.mints.get(m) or {}
+                flow = list(st.get("flow") or ())
+                spx = st.get("px")
+            cut = max(now - float(self.cfg["rug_window_s"]), t0)
+            sold = sum(x[2] for x in flow if x[0] >= cut and not x[1])
+            bought = sum(x[2] for x in flow if x[0] >= cut and x[1])
+            r = sold / (float(liq) / 1000)
+            if r < float(self.cfg["rug_flow_ratio"]):
+                continue
+            sol_usd = getattr(sm, "sol_usd", None)
+            live = spx * sol_usd if spx and sol_usd else None
+            with self.lock:
+                p = self.state["open"].get(m)
+                if p and live and lpx and 0.2 <= live / lpx <= 1.0:
+                    p["last_px"] = live
+            log.info("AI_RUG_EXIT %s", json.dumps({"mint": m, "sold_sol": round(sold, 2), "bought_sol": round(bought, 2),
+                                                   "ratio": round(r, 2), "live_px": live, "mark_px": lpx}))
+            self.close(m, f"safety: rug dump ({sold:.1f} SOL sold vs {bought:.1f} bought in {self.cfg['rug_window_s']:.0f}s "
+                          f"= {r:.2f} SOL per $1k pool)")
+            out.append(m)
+        return out
 
     def _safety(self, p, tok, now):
         c = self.cfg
