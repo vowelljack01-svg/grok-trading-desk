@@ -466,10 +466,15 @@ class AITrader:
         bought = {r.get("mint") for r in (self.state.get("closed") or [])[-300:]} | set(self.state["open"])
         for c in due:
             px = (toks.get(c["mint"]) or {}).get("price_usd")
-            pct = -99.0 if not px else max(-99.0, (px / c["px"] - 1) * 100)
+            g = {"symbol": c["symbol"], "mint": c["mint"], "trigger": c["trigger"], "bought": c["mint"] in bought}
+            if not px:   # lookup miss (Dec 9 2:35 PM CT: every 30-min grade came back -99 = no price, McAfee +226% at 10 min)
+                g["no_price"] = True
+                out.append(g)
+                log.info("CALL_GRADE %s", json.dumps(g))
+                continue
+            pct = max(-99.0, (px / c["px"] - 1) * 100)
             rug = pct <= -90
-            g = {"symbol": c["symbol"], "mint": c["mint"], "trigger": c["trigger"], "pct_30m": round(pct, 1),
-                 "rug": rug, "bought": c["mint"] in bought}
+            g.update(pct_30m=round(pct, 1), rug=rug)
             out.append(g)
             log.info("CALL_GRADE %s", json.dumps(g))
             with self.lock:
@@ -499,8 +504,9 @@ class AITrader:
         out = []
         for c in due:
             px = (toks.get(c["mint"]) or {}).get("price_usd")
-            pct = -99.0 if not px else max(-99.0, (px / c["px"] - 1) * 100)
-            g = {"symbol": c["symbol"], "mint": c["mint"], "trigger": c["trigger"], "pct_10m": round(pct, 1),
+            # no price = the lookup did not return the coin (often just out of the scan set), not proof of a rug
+            g = {"symbol": c["symbol"], "mint": c["mint"], "trigger": c["trigger"],
+                 "pct_10m": round(max(-99.0, (px / c["px"] - 1) * 100), 1) if px else None, "no_price": not px,
                  "bought": c["mint"] in bought}
             out.append(g)
             log.info("CALL_GRADE_10 %s", json.dumps(g))
@@ -523,7 +529,7 @@ class AITrader:
         out = []
         for c in due:
             px = (toks.get(c["mint"]) or {}).get("price_usd")
-            g = dict(c, after_30m_pct=round(-99.0 if not px else max(-99.0, (px / c["px"] - 1) * 100), 1))
+            g = dict(c, after_30m_pct=round(max(-99.0, (px / c["px"] - 1) * 100), 1) if px else None, no_price=not px)
             g.pop("t", None)
             out.append(g)
             log.info("AI_AFTER_EXIT %s", json.dumps(g))
