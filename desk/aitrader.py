@@ -29,7 +29,7 @@ DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "d
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0,
             "every_min": 5.0, "dip_pct": -15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
             "rug_liq_keep": 0.40, "rug_floor": 0.50, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
-            "min_size_usd": 5.0}
+            "min_size_usd": 5.0, "x_daily_reads": 40, "x_size_mult": 1.25}
 
 SYSTEM = (
     "You are an aggressive but disciplined Solana meme-coin day trader running your own $500 paper wallet. You make the "
@@ -38,7 +38,12 @@ SYSTEM = (
     "meta people are trading. Bad trades: buying the very top of a vertical candle, sellers in control, thin pools, dying "
     "volume, obvious copycats. Meme dips of 30-50% are normal while volume, buyers and the pool are intact; a rug is a rug. "
     "Don't get hung up on exact percentages: read the whole picture like a human trader. Be decisive and trade actively - "
-    "skipping everything learns nothing - but size small when unsure. Give one short plain-English reason.")
+    "skipping everything learns nothing - but size small when unsure. "
+    "Read the live tape first: ape a broad, two-sided crowd that is still growing (many distinct buyers, new buyers still "
+    "arriving, pool rising since we first saw it). Go smaller or shorter when the crowd is shrinking, one or two wallets make "
+    "the move, or the price sits flat while heavy selling goes through (that is distribution: treat it like a rug). A dev "
+    "who sold most of their bag is a warning; a dev still holding is neutral. X/Twitter talk (when shown) may only add size "
+    "or hold time and is never a reason to skip: no X talk is NOT bad. Give one short plain-English reason.")
 
 ENTRY_SCHEMA = {"type": "object", "properties": {
     "action": {"type": "string", "enum": ["BUY", "SKIP"]},
@@ -74,6 +79,58 @@ def coin_view(tok):
     return out
 
 
+def tape_view(desk, mint, now=None):
+    """Live on-chain tape for the AI (Grok #8, Dec 9 16:41Z): distinct buyers / sellers and SOL in the last 30 s and 5 min,
+    new buyers arriving (last 10 min vs the 10 before), and the dev wallet's buys vs sells. {} when the stream lacks the coin."""
+    sm = getattr(desk, "smart", None)
+    led = getattr(sm, "led", None)
+    if led is None or not mint:
+        return {}
+    now = now or time.time()
+    lock = getattr(sm, "lock", None)
+    try:
+        with (lock if lock is not None else threading.RLock()):
+            st = led.mints.get(mint)
+            if not st:
+                return {"live": False}
+            flow = list(st.get("flow") or ())
+            dev = st.get("dev")
+            dp = dict(led.pos.get((dev, mint)) or {}) if dev else {}
+            last = st.get("last") or 0
+    except Exception:
+        return {}
+    out = {"live": True, "last_trade_s_ago": round(now - last, 1), "trades_seen": len(flow)}
+    for lab, win in (("30s", 30), ("5m", 300)):
+        b = s_ = 0.0
+        bw, sw = set(), set()
+        for ts, buy, sol, w in flow:
+            if ts >= now - win:
+                if buy:
+                    b += sol
+                    bw.add(w)
+                else:
+                    s_ += sol
+                    sw.add(w)
+        out[lab] = {"buyers": len(bw), "sellers": len(sw), "sol_bought": round(b, 2), "sol_sold": round(s_, 2)}
+    seen, new10, prev10 = set(), 0, 0
+    for ts, buy, sol, w in sorted(flow, key=lambda x: x[0]):
+        if buy and w not in seen:
+            seen.add(w)
+            if ts >= now - 600:
+                new10 += 1
+            elif ts >= now - 1200:
+                prev10 += 1
+    out["new_buyers_10m"], out["new_buyers_prev_10m"] = new10, prev10
+    if flow and now - flow[0][0] < 1200:
+        out["note"] = f"stream only saw the last {round((now - flow[0][0]) / 60, 1)} min of trades"
+    if dev:
+        if dp:
+            out["dev"] = {"bought_sol": round(dp.get("bs", 0.0), 2), "sold_sol": round(dp.get("ss", 0.0), 2)}
+        elif st.get("create"):
+            out["dev"] = "no dev buy seen"
+    return out
+
+
 class AITrader:
     def __init__(self, desk, cfg):
         self.desk, self.cfg = desk, conf(cfg)
@@ -82,6 +139,8 @@ class AITrader:
         self.q = queue.Queue(maxsize=self.cfg["queue_max"])
         self.thread, self.client = None, None
         self.asked = {}           # mint -> last time the AI was asked to buy it
+        self.first_liq = {}       # mint -> (first time considered, pool USD then): pool trend for the AI
+        self.x_reads = {"day": None, "n": 0}
         self.state = self._load("aitrader_state") or {}
         if not self.state.get("cash") and not self.state.get("open"):
             self.state = {"start": self.cfg["start_usd"], "cash": self.cfg["start_usd"], "open": {}, "closed": [],
@@ -171,7 +230,7 @@ class AITrader:
         return True
 
     # ---------------------------------------------------------------- entries
-    def consider(self, tok, rules_read=None, soft=None, holders=None):
+    def consider(self, tok, rules_read=None, soft=None, holders=None, src=None):
         """Called from the scan pipeline for each candidate that passed the hard safety gates. Never blocks."""
         if not self.ready() or not tok or not tok.get("mint") or not tok.get("price_usd"):
             return False
@@ -185,23 +244,71 @@ class AITrader:
             if self.over_cap():
                 return False
             self.asked[m] = now
+            fl = self.first_liq.setdefault(m, (now, tok.get("liq_usd")))
+            if len(self.first_liq) > 5000:
+                for k in list(self.first_liq)[:1000]:
+                    self.first_liq.pop(k, None)
         snap = {"coin": coin_view(tok), "rules_brain_read": (rules_read or [])[:4], "soft_flags": (soft or [])[:4],
                 "holders": holders or {}, "wallet_cash_usd": round(self.state["cash"], 2),
                 "open_positions": len(self.state["open"])}
-        return self._put(("entry", dict(tok), snap))
+        if fl[1] and tok.get("liq_usd") and now - fl[0] >= 60:
+            snap["pool_since_first_seen"] = {"change_pct": round((tok["liq_usd"] / fl[1] - 1) * 100, 1),
+                                             "minutes": round((now - fl[0]) / 60, 1)}
+        tok = dict(tok)
+        tok["_src"] = src or {}
+        return self._put(("entry", tok, snap))
 
     def _entry(self, tok, snap):
         if self.over_cap():
             return
+        try:
+            tv = tape_view(self.desk, tok.get("mint"))
+            if tv:
+                snap["live_tape"] = tv
+        except Exception:
+            log.exception("ai tape view failed")
         out = self._call("Candidate coin (JSON). BUY or SKIP?\n" + json.dumps(snap, default=str), ENTRY_SCHEMA)
         if not out:
             return
         if out.get("action") != "BUY":
-            log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "reason": out.get("reason", "")[:160]}))
+            log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "src": tok.get("_src"),
+                                               "reason": out.get("reason", "")[:240]}))
             return
-        self.open(tok, max(1, min(10, int(out.get("size_pct") or 3))), out.get("plan") or "scalp", out.get("reason") or "")
+        size_pct = max(1, min(10, int(out.get("size_pct") or 3)))
+        plan = out.get("plan") or "scalp"
+        # X HEAT (Grok #8 16:41Z, 557 desk trades, both halves): "hot" CA talk -$0.09/trade vs -$0.63 for the rest; X may only
+        # ADD size or hold time, never be the reason to skip, so it is read only after a BUY (keeps the X spend small).
+        xh = self._x_heat(tok)
+        if xh and str(xh.get("heat", "")).startswith("hot"):
+            size_pct = min(10, max(size_pct + 1, int(round(size_pct * self.cfg["x_size_mult"]))))
+            if plan == "scalp":
+                plan = "day_hold"
+        self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"))
 
-    def open(self, tok, size_pct, plan, reason):
+    def _x_heat(self, tok):
+        try:
+            from . import xread
+            if not xread.enabled():
+                return None
+            day = time.strftime("%Y-%m-%d", time.gmtime())
+            with self.lock:
+                if self.x_reads.get("day") != day:
+                    self.x_reads = {"day": day, "n": 0}
+                if self.x_reads["n"] >= self.cfg["x_daily_reads"]:
+                    return None
+                self.x_reads["n"] += 1
+            age = float(tok.get("pair_age_min") or 0)
+            cfg = {**(self.desk.cfg or {}), "xread": {**((self.desk.cfg or {}).get("xread") or {}), "max_pages": 1,
+                                                      "timeout_s": 4.0, "deadline_s": 6.0}}
+            xr = xread.early_authors(tok["mint"], time.time() - (age + 120) * 60, cfg)
+            if not xr:
+                return None
+            return {k: xr.get(k) for k in ("heat", "last5", "peak5", "posts", "authors", "new_10m")}
+        except Exception:
+            log.exception("ai x read failed")
+            return None
+
+    def open(self, tok, size_pct, plan, reason, x=None, tape=None):
         c = self.cfg
         with self.lock:
             m = tok["mint"]
@@ -218,12 +325,15 @@ class AITrader:
                  "pair": tok.get("pair"), "url": tok.get("url"), "opened_at": clock.iso(), "opened_ts": time.time(),
                  "entry_px": tok["price_usd"], "fill": fill, "qty": qty, "size_usd": size, "realized_usd": 0.0,
                  "liq0": tok.get("liq_usd"), "plan": plan, "why": reason[:200], "last_px": tok["price_usd"],
-                 "last_seen": time.time(), "high": tok["price_usd"], "asks": [], "dipped": False}
+                 "last_seen": time.time(), "high": tok["price_usd"], "asks": [], "dipped": False,
+                 "src": tok.get("_src") or {}, "x": x, "size_pct": size_pct,
+                 "tape0": {k: (tape or {}).get(k) for k in ("30s", "5m", "new_buyers_10m", "dev") if (tape or {}).get(k) is not None}}
             self.state["cash"] = round(self.state["cash"] - size, 4)
             self.state["open"][m] = p
             self._save()
         log.info("AI_OPEN %s", json.dumps({"id": p["id"], "symbol": p["symbol"], "mint": m, "size_usd": size, "size_pct": size_pct,
-                                           "plan": plan, "why": p["why"], "price": tok["price_usd"]}))
+                                           "plan": plan, "why": p["why"], "price": tok["price_usd"], "src": p["src"],
+                                           "x": x, "tape0": p["tape0"]}))
         self._notify(f"🤖 AI BUY {p['symbol']} · ${size:.2f} · {plan.replace('_', ' ')}\nWhy: {p['why']}")
         return p
 
@@ -272,6 +382,8 @@ class AITrader:
                                      "pool_now_vs_entry": _r((p.get("last_liq") or 0) / p["liq0"], 2) if p.get("liq0") else None,
                                      "moment": moment, "trimmed": p["realized_usd"] > 0},
                         "coin_now": coin_view(tok)}
+                if p.get("x"):
+                    snap["x_talk_at_buy"] = p["x"]
                 if not self._put(("hold", m, snap)):
                     p["pending"] = False
         self._save()
@@ -292,6 +404,12 @@ class AITrader:
 
     def _hold(self, m, snap):
         try:
+            try:
+                tv = tape_view(self.desk, m)
+                if tv:
+                    snap["live_tape"] = tv
+            except Exception:
+                pass
             out = self._call("Open position (JSON). HOLD, SELL, or TRIM (sell half)?\n" + json.dumps(snap, default=str), HOLD_SCHEMA)
         finally:
             with self.lock:
@@ -334,7 +452,12 @@ class AITrader:
                    "size_usd": p["size_usd"], "pnl_usd": pnl, "pnl_pct": round(pnl / p["size_usd"] * 100, 2) if p["size_usd"] else 0.0,
                    "plan": p["plan"], "why": p["why"], "exit_reason": reason[:200],
                    "held_min": round((time.time() - p["opened_ts"]) / 60, 1),
-                   "high_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1)}
+                   "high_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1), "src": p.get("src") or {},
+                   "x_heat": (p.get("x") or {}).get("heat"), "size_pct": p.get("size_pct")}
+            # grading (Grok #8): rugs count at -99% on the part still held, same as the rules bot's scorecard
+            if reason.startswith("safety: rug") or reason.startswith("safety: pool drained"):
+                row["rug"] = True
+                row["pnl_usd_rug99"] = round(p["realized_usd"] - proceeds + q * p["fill"] * 0.01 - p["size_usd"], 2)
             self.state["open"].pop(m, None)
             self.state["closed"] = (self.state["closed"] + [row])[-2000:]
             self._save()
