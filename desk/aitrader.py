@@ -708,7 +708,8 @@ class AITrader:
             "rules. Each rule must be specific and checkable on the data you see at a buy or while holding (tape, age, "
             "stage, pool, holders, dev, X talk), with the evidence behind it. Keep rules your results back, change ones that "
             "half-work, drop ones the results don't back (every id in losing_rules_must_drop_or_fix must be dropped or "
-            "changed). Small samples are weak evidence: say so in the evidence line. Rugs count at -99%.\n"
+            "changed). Small samples are weak evidence: say so in the evidence line. Rugs count at -99%. Every rule must be "
+            "about TRADING (when to buy, how big, when to hold or sell): never a complaint about missing data.\n"
             + json.dumps(body, default=str), PLAYBOOK_SCHEMA)
         if not out or not isinstance(out.get("rules"), list):
             return
