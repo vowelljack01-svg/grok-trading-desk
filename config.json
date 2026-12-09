@@ -152,7 +152,7 @@
     "window": 150
   },
   "revival": {
-    "enabled": true,
+    "enabled": false,
     "scan_interval_s": 120,
     "discovery_cache_s": 600,
     "universe": {
@@ -183,7 +183,8 @@
       "per_trade_pct_of_equity": 10,
       "max_open": 3
     },
-    "cooldown_minutes": 180
+    "cooldown_minutes": 180,
+    "_note_dec9_off": "Dec 9 cleanup (ROADMAP.md): 0 trades opened since it shipped (scans every 2 min, 0 candidates). Off; code kept until the Dec 12 cleanup."
   },
   "brain": {
     "enabled": true,
