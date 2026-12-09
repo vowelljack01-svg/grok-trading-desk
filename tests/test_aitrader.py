@@ -125,11 +125,8 @@ def test_dev_seller_on_young_coin_is_smallest_and_sold_on_next_dev_sell(desk, mo
     ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 6, "plan": "day_hold", "reason": "crowd"}])
     ai._x_heat = lambda tok: None
     ai._entry(dict(TOK, pair_age_min=3), {"coin": {}})
-    p = ai.state["open"]["AIm1nt"]
-    assert p["dev_seller"] and p["size_pct"] == 4 and p["plan"] == "flip" and p["dev_net_sol"] == -0.3
-    led.pos[("dev1", "AIm1nt")]["ss"] = 1.2
-    ai._hold("AIm1nt", {"position": {"symbol": "AIC", "pnl_pct": 0}})
-    assert not ai.state["open"] and "dev sold again" in ai.state["closed"][-1]["exit_reason"]
+    # rug screen (Jack Dec 9 5:16 PM CT): a dev who sold more than they bought is no longer bought at all
+    assert not ai.state["open"] and ai.why_not.get("rug_screen") == 1 and not ai.client.calls
 
 
 def test_ai_writes_lessons_and_its_own_playbook(desk, monkeypatch):
@@ -577,3 +574,15 @@ def test_no_quick_rebuy_after_a_sell(desk, monkeypatch):
     ai = _ai(desk, monkeypatch, [])
     ai.state["closed"].append({"mint": "AIm1nt", "closed_at": clock.iso()})
     assert ai.consider(dict(TOK)) is False and ai.why_not.get("sold_recently")
+
+
+def test_rug_screen_blocks_dec9_rug_shapes():
+    from desk.aitrader import rug_block
+    assert "big bag" in rug_block({"dev": {"bought_sol": 28.0, "sold_sol": 0.0}})                      # Every, Bridge
+    assert "sold more" in rug_block({"dev": {"bought_sol": 11.5, "sold_sol": 13.7}})                   # GI
+    assert "unloading" in rug_block({"5m": {"buyers": 57, "sellers": 9, "sol_bought": 6.18, "sol_sold": 14.26}})
+    assert rug_block({}, soft=["copycat of X"]) == "copycat flag"
+    # winners from the same day pass: STRKFUN +56% (dev 0.28 bought), PROGENY +12% (dev 4.88)
+    assert rug_block({"dev": {"bought_sol": 0.28, "sold_sol": 0.0}, "5m": {"buyers": 67, "sellers": 39, "sol_bought": 30.4, "sol_sold": 27.5}}) is None
+    assert rug_block({"dev": {"bought_sol": 4.88, "sold_sol": 0.0}}) is None
+    assert rug_block(None) is None and rug_block({"dev": "no dev buy seen"}) is None

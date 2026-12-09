@@ -276,6 +276,34 @@ def chart_words(cs):
     return "; ".join(words)
 
 
+def rug_block(tv, soft=None, rb=None):
+    """RUG SCREEN before any AI buy (Jack Dec 9 5:16 PM CT: "we cannot buy rugs and get rugged"). Dec 9 AI trades: 7 of 54
+    closed at -40% or worse = -$68.31 of the day's -$133.14. From the live tape at the buy, all with zero winners:
+      dev bought 10+ SOL (dev owns the supply): GI, HIVE, Bridge, Every - 4 trades, -$34.79, 3 rugs
+      dev sold more than they bought (dev exiting): GI, QLOCK, QEYS, TOGI - 4 trades, -$22.59, 2 rugs
+      many small buyers but 1.5x more SOL sold (a few wallets unloading into them): Every -80%
+      copycat flag: Every.
+    Returns the reason to block, or None. Missing tape blocks nothing."""
+    rb = {**{"dev_bag_sol": 10.0, "dump_ratio": 1.5}, **(rb or {})}
+    for f in soft or []:
+        if "copycat" in str(f).lower():
+            return "copycat flag"
+    if not isinstance(tv, dict):
+        return None
+    dv = tv.get("dev") if isinstance(tv.get("dev"), dict) else {}
+    b, sd = float(dv.get("bought_sol") or 0), float(dv.get("sold_sol") or 0)
+    if sd > 0.05 and sd > b:
+        return f"dev sold more than they bought ({sd:.2f} vs {b:.2f} SOL)"
+    if b >= float(rb["dev_bag_sol"]):
+        return f"dev bought {b:.1f} SOL (dev holds a big bag)"
+    f5 = tv.get("5m") if isinstance(tv.get("5m"), dict) else {}
+    nb, ns = f5.get("buyers") or 0, f5.get("sellers") or 0
+    sb, ss = float(f5.get("sol_bought") or 0), float(f5.get("sol_sold") or 0)
+    if nb >= 2 * max(ns, 1) and ss >= 1 and ss >= float(rb["dump_ratio"]) * max(sb, 0.01):
+        return f"{nb} buyers vs {ns} sellers but {ss:.1f} SOL sold vs {sb:.1f} bought (a few wallets unloading)"
+    return None
+
+
 def _dev_net(tape):
     d = (tape or {}).get("dev")
     if isinstance(d, dict):
@@ -764,6 +792,13 @@ class AITrader:
                 snap["live_tape"] = tv
         except Exception:
             log.exception("ai tape view failed")
+        why_rug = rug_block(snap.get("live_tape"), snap.get("soft_flags"), self.cfg.get("rug_screen"))
+        if why_rug:
+            self._nope("rug_screen")
+            with self.lock:
+                self.state["watch"].pop(tok.get("mint"), None)
+            log.info("AI_RUG_BLOCK %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "why": why_rug}))
+            return
         cw = self._chart(tok, ttl=180) if reoffer else self._chart(tok)   # follow-ups: one candle fetch per coin per 3 min
         if cw:
             snap["chart"] = cw
