@@ -70,6 +70,8 @@ class _Agent:
         self.desk = desk
 
     def log(self, mint, symbol, verdict, reasons, data=None, ref=None):
+        if verdict == "NOT_FILLED":   # REJECT_SUMMARY shows the executor's real reason (Dec 9: was "executor/tape said no")
+            self.last_reject = "executor: " + str((list(reasons) or ["?"])[0])
         self.db.insert("signals", {"ts": clock.iso(), "cycle": self.cycle(), "trade_ref": ref, "mint": mint, "symbol": symbol,
                                    "agent": self.name, "verdict": verdict, "reasons": list(reasons), "data": data or {}})
         self.audit.append(self.name, verdict, ref or mint, {"symbol": symbol, "reasons": list(reasons)})

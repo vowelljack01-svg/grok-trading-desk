@@ -81,7 +81,10 @@ def test_r6_needs_buyers_ahead(desk):
 def test_r5_skips_confirmed_curve_entries_only(desk):
     b, base = _picky_brain(desk, 20.0)
     tok_ = {**base, "stage": "bonding_curve", "pair_age_min": 30.0, "chg_5m": 5.0, "buys_5m": 60, "sells_5m": 30}
-    assert b.decide(tok_, {"source": "waitlist"})["rule"] == "R5"
+    d_ = b.decide(tok_, {"source": "waitlist"})
+    assert d_["rule"] == "R5_small" and 0 < d_["size_mult"] <= 0.5   # Dec 9: half-size try instead of a skip
+    b.cfg["curve_confirmed_mult"] = 0
+    assert b.decide(tok_, {"source": "waitlist"})["rule"] == "R5"   # 0 = the old skip
     g = b.decide({**tok_, "stage": "graduated", "pair_age_min": 300.0}, {"source": "waitlist"})
     assert g["size_mult"] > 0
 

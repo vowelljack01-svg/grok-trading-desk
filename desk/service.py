@@ -321,12 +321,13 @@ class Desk:
                 with self.book.lock:
                     t = self.risk.review(a, sk)
                     if t:
+                        self.executor.last_reject = None
                         tr = self.executor.execute(t)
                         if tr:
                             opened.append(tr)
                             self.shadow.mark_entered(tr["mint"])
                     if not (t and tr):
-                        why_ = getattr(self.risk, "last_reject", None) if not t else "executor/tape said no"
+                        why_ = getattr(self.risk, "last_reject", None) if not t else (getattr(self.executor, "last_reject", None) or "executor/tape said no")
                         drops[re.sub(r"[-+]?\d[\d,.]*", "#", str(why_ or "risk: ?"))[:70] + f" [{c.symbol}]"] += 1
                     if is_manual and not (t and tr):
                         self._manual_report(c, "not bought: risk desk said no (size/limits/paused)")

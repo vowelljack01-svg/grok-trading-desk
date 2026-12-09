@@ -417,7 +417,11 @@ class Brain:
             gates = self.gates()
             if action in ("enter", "enter_small"):
                 if confirmed and f.get("stage") == "bonding_curve" and gates["skip_curve_confirmed"]:
-                    action, mult, rule = "skip", 0.0, "R5"
+                    # Dec 9 (Jack "trade more"; no buys 9:30-11:05 AM CT): R5 skipped EVERY confirmed curve entry, so the
+                    # #139/#140 judgment waits on curve coins could never fire. Now a half-size try (curve_confirmed_mult,
+                    # 0 = the old skip), tagged R5_small and graded at day end against the old -18%/trade history.
+                    cm = float(self.cfg.get("curve_confirmed_mult", 0.5) or 0.0)
+                    action, mult, rule = ("enter_small", cm, "R5_small") if cm > 0 else ("skip", 0.0, "R5")
                 elif gates["min_bsp_5m"] is not None and bsp < gates["min_bsp_5m"]:
                     action, mult, rule = ("skip" if confirmed else "wait_confirm"), 0.0, "R6"
             cell = f"{pb}|{'confirmed' if confirmed else 'direct'}"
@@ -448,6 +452,8 @@ class Brain:
             elif rule == "starter":
                 why = (f"starter: heavy crowd on the pump (5m buys {_num(f.get('buys_5m')):.0f} vs sells "
                        f"{_num(f.get('sells_5m')):.0f}) - small buy now instead of only waiting for a dip")
+            elif rule == "R5_small":
+                why = "confirmed pullback on a bonding-curve coin: half-size try (these lost -18%/trade before; graded daily)"
             elif rule == "R5":
                 why = "rule R5: confirmed pullbacks on bonding-curve coins keep losing (-18%/trade) - skipped"
             elif rule == "R6":
