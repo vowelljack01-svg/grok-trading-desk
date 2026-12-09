@@ -1103,8 +1103,10 @@ class AITrader:
             live = spx * sol_usd if spx and sol_usd else None
             with self.lock:
                 p = self.state["open"].get(m)
-                if p and live and lpx and 0.2 <= live / lpx <= 1.0:
-                    p["last_px"] = live
+                # any depth below the mark counts (Grok #8 23:28Z: a 0.2 floor kept the stale mark on the deepest rugs);
+                # a bad tiny print still books -99% at worst, never the mark
+                if p and live and lpx and live <= lpx:
+                    p["last_px"] = max(live, lpx * 0.01)
             log.info("AI_RUG_EXIT %s", json.dumps({"mint": m, "sold_sol": round(sold, 2), "bought_sol": round(bought, 2),
                                                    "ratio": round(r, 2), "live_px": live, "mark_px": lpx}))
             self.close(m, f"safety: rug dump ({sold:.1f} SOL sold vs {bought:.1f} bought in {self.cfg['rug_window_s']:.0f}s "
