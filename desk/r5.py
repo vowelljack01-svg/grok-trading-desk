@@ -26,7 +26,7 @@ from . import clock, strategy
 log = logging.getLogger("desk.r5")
 
 DEFAULTS = {"enabled": True, "rt_interval_s": 1.0, "rt_fresh_s": 15, "rt_max_dev": 0.5, "rt_max_up_anchored": 2.0, "flow_window_s": 20,
-            "flow_ratio": 3.0, "rt_anchor_n": 15, "rt_anchor_fresh_s": 2.0, "flow_min_sol": 0.5, "flow_dd_pct": 6.0, "flow_grace_min": 3.0, "rug_pool_ratio": 1.0, "rug_drop_pct": 15.0, "rug_pool_drain": 0.30, "early_flow_dd_pct": 3.0, "rt_min_n": 8, "rt_min_gain_pct": 2.0,
+            "flow_ratio": 3.0, "rt_anchor_n": 15, "rt_anchor_fresh_s": 2.0, "flow_min_sol": 0.5, "flow_dd_pct": 6.0, "flow_grace_min": 3.0, "rug_pool_ratio": 1.0, "early_flow_dd_pct": 3.0, "rt_min_n": 8, "rt_min_gain_pct": 2.0,
             "ml_alpha": 300.0, "ml_min_trades": 100, "ml_skip_q": 0.25, "chase_cap_pct": 40.0,
             "sw_min_age_min": 60, "sw_dd_lo": -40.0, "sw_dd_hi": -15.0, "sw_min_bsp": 0.2, "sw_min_vol5": 2000,
             "sw_min_hist": 10, "sw_max_per_scan": 1, "sw_lab_room": 60,
@@ -420,27 +420,15 @@ class R5:
                 pass
             sold = sum(x[2] for x in flow if x[0] >= cut and not x[1])
             bought = sum(x[2] for x in flow if x[0] >= cut and x[1])
-            # A RUG NEEDS DAMAGE, NOT JUST VOLUME (Dec 9, Cupsey 9:29 AM CT: score 100, 894 buyers vs 187 sellers, sold on
-            # 30.7 SOL gross selling = 1.15/$1k pool while price was -1%; LDR the same). Busy coins trade big both ways.
-            # Now: NET selling (sold - bought) >= rug_pool_ratio per $1k pool AND either price down >= rug_drop_pct from
-            # the high (or entry) or the pool drained beyond what price explains (rug_pool_drain).
-            net = sold - bought
-            ratio = net / (liq / 1000) if liq else 0.0
+            # GROSS selling decides (Grok #8 Dec 9, after #134 was reverted): Cupsey looked like a false rug (-1%, 894 buyers
+            # vs 187 sellers) but went -78% in 6 min and -99% (pool $26.8k -> $1.5k). Of 16 rug-dump closes, a price/drain
+            # gate would have held all 9 that fell 26-99% and still sold the 3 that rebounded. A flat price under heavy
+            # selling is the dev distributing into small buyers. Net SOL is logged in the reason for the day-end grade.
+            ratio = sold / (liq / 1000) if liq else 0.0
             if ratio < c["rug_pool_ratio"]:
                 return None
-            ref = max(t.get("high_water") or 0.0, t["entry_ref"])
-            drop = (px / ref - 1) * 100 if ref else 0.0
-            drained = False
-            try:
-                l0 = t.get("liq_at_entry")
-                if l0 and liq:
-                    drained = liq < l0 * math.sqrt(max(px / t["entry_ref"], 0.0)) * (1 - c.get("rug_pool_drain", 0.30))
-            except Exception:
-                drained = False
-            if drop > -c.get("rug_drop_pct", 15.0) and not drained:
-                return None
-            return f"rug dump (net {net:.1f} SOL sold in {c['flow_window_s']}s = {ratio:.2f} SOL per $1k pool, " \
-                   f"{drop:+.0f}% from high{', pool drained' if drained else ''})"
+            return f"rug dump ({sold:.1f} SOL sold vs {bought:.1f} bought in {c['flow_window_s']}s = {ratio:.2f} SOL per " \
+                   f"$1k pool, {(px / t['entry_ref'] - 1) * 100:+.0f}%)"
         dd = c["flow_dd_pct"] if dd_pct is None else dd_pct
         if t.get("trade_style") == "core_hold" and dd_pct is None:   # a core rides normal dips; only a deep dump exits
             dd = max(dd, 18.0)
