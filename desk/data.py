@@ -353,6 +353,9 @@ def _pumpish(m, dexid=None):
     return bool(m) and (m.endswith("pump") or dexid in ("pumpfun", "pumpswap"))
 
 
+LAST_SRC = {}   # mint -> the discovery source that found it this cycle (Grok #8 16:41Z: tag every AI call with src)
+
+
 def discover(ucfg, extra_mints=()):
     """Candidate mints from DexScreener + GeckoTerminal (+ PumpPortal migrations passed in). (mints, by_source, errors)"""
     mints, src, errs = {}, {}, []
@@ -411,6 +414,9 @@ def discover(ucfg, extra_mints=()):
                 got = hit[1]
         for m in got:
             add(m, label)
+    if len(LAST_SRC) > 20000:
+        LAST_SRC.clear()
+    LAST_SRC.update(mints)
     return list(mints)[: ucfg.get("max_universe", 90)], src, errs
 
 

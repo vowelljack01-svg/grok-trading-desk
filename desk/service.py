@@ -406,9 +406,13 @@ class Desk:
                 return
             tok = dict(getattr(a, "token", None) or c.token or {})
             hold = getattr(sk, "holders", None) or {}
+            hk = ("top1_pct", "top10_pct", "total_holders", "creator_pct", "creator_tokens", "insider_holders", "warn_risks")
+            from . import data as data_
+            src = {"signal": (c.signal or {}).get("source") or "scan", "found_by": data_.LAST_SRC.get(c.mint)}
             ai.consider(tok, rules_read=list(getattr(a, "reasons", None) or []) + list(sk.hard or []),
-                        soft=list(sk.soft or []), holders={k: hold.get(k) for k in ("top1_pct", "top10_pct", "total_holders")
-                                                           if isinstance(hold, dict) and hold.get(k) is not None})
+                        soft=list(sk.soft or []), holders={k: hold.get(k) for k in hk
+                                                           if isinstance(hold, dict) and hold.get(k) not in (None, [], 0)},
+                        src=src)
         except Exception:
             log.exception("ai call failed")
 

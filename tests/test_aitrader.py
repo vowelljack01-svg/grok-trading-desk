@@ -72,3 +72,38 @@ def test_capped_ai_makes_no_new_buys(desk, monkeypatch):
     ai.spend = {"month": time.strftime("%Y-%m", time.gmtime()), "usd": 0.7, "day": time.strftime("%Y-%m-%d", time.gmtime()),
                 "day_usd": 0.61}
     assert ai.over_cap() and ai.consider(dict(TOK)) is False
+
+
+def test_live_tape_and_dev_reach_the_ai(desk, monkeypatch):
+    import collections
+    from desk import aitrader as at
+    now = time.time()
+    led = type("L", (), {})()
+    flow = collections.deque([(now - 20, True, 1.0, "w1"), (now - 10, True, 0.5, "w2"), (now - 5, False, 0.3, "w3"),
+                              (now - 200, True, 2.0, "w4")])
+    led.mints = {"AIm1nt": {"flow": flow, "dev": "dev1", "last": now - 5, "create": now - 900}}
+    led.pos = {("dev1", "AIm1nt"): {"bs": 1.0, "ss": 0.9}}
+    desk.smart = type("S", (), {"led": led})()
+    tv = at.tape_view(desk, "AIm1nt", now=now)
+    assert tv["30s"]["buyers"] == 2 and tv["30s"]["sol_sold"] == 0.3 and tv["5m"]["buyers"] == 3
+    assert tv["dev"] == {"bought_sol": 1.0, "sold_sol": 0.9} and tv["new_buyers_10m"] == 3
+    ai = _ai(desk, monkeypatch, [{"action": "SKIP", "size_pct": 1, "plan": "scalp", "reason": "dev dumped"}])
+    ai._entry(dict(TOK, _src={"signal": "scan", "found_by": "gecko:trending_pools"}), {"coin": {}})
+    sent = ai.client.calls[0]["messages"][0]["content"]
+    assert "live_tape" in json.dumps(sent) and "no X talk is NOT bad" in ai.client.calls[0]["system"]
+
+
+def test_hot_x_adds_size_and_hold_never_blocks(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "plan": "scalp", "reason": "crowd"}])
+    ai._x_heat = lambda tok: {"heat": "hot", "last5": 5, "peak5": 6}
+    ai._entry(dict(TOK, _src={"signal": "scan"}), {"coin": {}})
+    p = ai.state["open"]["AIm1nt"]
+    assert p["plan"] == "day_hold" and p["size_pct"] == 5 and p["x"]["heat"] == "hot" and p["src"] == {"signal": "scan"}
+
+
+def test_rug_close_is_graded_at_minus_99(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [])
+    ai.open(dict(TOK), 5, "scalp", "test")
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 0.4, "liq_usd": 29000}})
+    row = ai.state["closed"][-1]
+    assert row["rug"] and row["pnl_usd_rug99"] < row["pnl_usd"] and row["pnl_usd_rug99"] <= -0.98 * row["size_usd"]
