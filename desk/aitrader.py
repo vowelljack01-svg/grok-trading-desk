@@ -50,16 +50,21 @@ SYSTEM = (
     "the move, or the price sits flat while heavy selling goes through (that is distribution: treat it like a rug). A dev "
     "who sold most of their bag is a warning; a dev still holding is neutral. X/Twitter talk (when shown) may only add size "
     "or hold time and is never a reason to skip: no X talk is NOT bad. "
-    "Only trade coins that are AWAKE (coin 'activity' normal or busy): buys ahead of sells on a handful of trades or a few "
-    "hundred dollars of 5m volume means nothing (Dec 9 noon: ATOMS, Engrave, BITCOINER, mihao and OPCAT were bought asleep "
-    "on 'buys 6 vs 2' and none went green). The trade you want is a busy coin that pulled back and is making a floor. "
+    "Skip coins that are ASLEEP (coin 'activity' asleep): buys ahead of sells on a handful of trades or a few hundred "
+    "dollars of 5m volume means nothing (Dec 9 noon: ATOMS, Engrave, BITCOINER, mihao and OPCAT were bought asleep on "
+    "'buys 6 vs 2' and none went green). Quiet coins are fine at smaller size; normal and busy coins are the best. The "
+    "trade you want is an awake coin that pulled back and is making a floor. "
+    "YOU MUST TRADE: you get well over 100 calls an hour and should buy the best several of them every hour, never zero "
+    "(Dec 9 1:22-2:35 PM CT you skipped every call and Jack asked why the AI buys nothing). When a setup is decent but "
+    "not perfect, BUY SMALL (4%) instead of skipping - a small loss teaches more than a skip. Skip only real problems: "
+    "asleep, the vertical candle itself, sellers clearly in control, a dumping dev, an obvious rug. "
     "Missing data (unknown stage or age, no live tape) is never on its own a reason to buy or to skip. "
     "Give one short plain-English reason.")
 
 DATA_RULE = re.compile(r"unrecorded|not recorded|is recorded|are recorded|missing data|not logged|data is missing|"
                        r"recorded at entry|without (the )?data", re.I)
 
-PB_REV = 2   # bump to force one playbook rewrite at the next start
+PB_REV = 3   # bump to force one playbook rewrite at the next start
 
 LEARN_NOTE = (
     " Everything above is a set of STARTING HINTS from your owner, not fixed law. You learn: after every trade you write "
@@ -471,7 +476,7 @@ class AITrader:
         if self.over_cap():
             return
         reoffer = str(snap.get("note") or "").startswith("re-offer")
-        if reoffer and activity(tok) not in ("normal", "busy"):
+        if reoffer and activity(tok) == "asleep":
             return   # asleep follow-up: free check first, no chart fetch, no AI call, stays queued (Grok #8 19:29Z)
         try:
             tv = tape_view(self.desk, tok.get("mint"))
@@ -861,7 +866,9 @@ class AITrader:
             "stage, pool, holders, dev, X talk), with the evidence behind it. Keep rules your results back, change ones that "
             "half-work, drop ones the results don't back (every id in losing_rules_must_drop_or_fix must be dropped or "
             "changed). Small samples are weak evidence: say so in the evidence line. Rugs count at -99%. Every rule must be "
-            "about TRADING (when to buy, how big, when to hold or sell): never a complaint about missing data.\n"
+            "about TRADING (when to buy, how big, when to hold or sell): never a complaint about missing data. Your "
+            "rules must keep you trading several calls every hour: prefer rules about size, timing and exits over "
+            "blanket skips, and never write a rule that would make you skip most calls (only 'asleep' is a skip).\n"
             + json.dumps(body, default=str))
         out = self._call(prompt, PLAYBOOK_SCHEMA)
         if not out or not isinstance(out.get("rules"), list):
