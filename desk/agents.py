@@ -525,9 +525,11 @@ class Executor(_Agent):
             pre_ = pl_.score(tok, tape_info, None)["score"] if pcx["enabled"] else 999
             if xread.enabled() and pre_ >= float(pcx.get("x_min_score", pcx["day_at"] - 10)):
                 age_ = float(tok.get("pair_age_min") or 0)
-                # buy path stays fast (Grok #8 11:40Z): 2 pages x 3 s at most; the study keeps 5 pages
-                xc_ = {**self.cfg, "xread": {**((self.cfg or {}).get("xread") or {}), "max_pages": int(pcx.get("x_live_pages", 2)),
-                                             "timeout_s": float(pcx.get("x_live_timeout_s", 3.0))}}
+                # buy path stays fast (Grok #8 11:40/11:44Z): up to 5 pages inside ONE 6 s deadline (busy runners need
+                # 3+ pages for growth_ok); slow reads stop at 6 s with growth_ok false. The study has no deadline.
+                xc_ = {**self.cfg, "xread": {**((self.cfg or {}).get("xread") or {}), "max_pages": int(pcx.get("x_live_pages", 5)),
+                                             "timeout_s": float(pcx.get("x_live_timeout_s", 3.0)),
+                                             "deadline_s": float(pcx.get("x_live_deadline_s", 6.0))}}
                 xr = xread.early_authors(c.mint, time.time() - (age_ + 120) * 60, xc_)
                 if xr is not None:
                     tape_info = {**tape_info, "x_early": xr}
