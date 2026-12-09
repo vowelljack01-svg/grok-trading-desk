@@ -68,6 +68,7 @@ class Desk:
                 holdcheck.start_entry_study_once(self)   # one-time entries/exits study on safe-state coins (Jack, Dec 9)
                 from . import coinstudy
                 coinstudy.start_once(self)   # one-time "why coins ran" study over all scanned coins (Jack, Dec 9)
+                coinstudy.start_x_once(self)   # + early X authors per coin once the twitterapi.io key is set
             except Exception as e:
                 log.warning("hold check start failed: %s", e)
         from .roundguard import RoundGuard

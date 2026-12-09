@@ -29,3 +29,13 @@ def test_build_outcome_tables():
             for m, c in coins.items()]
     tabs = coinstudy.tables(rows, split_t=rows[0]["t0"] + 1)
     assert ">=0.6" in tabs["v5_mcap"]
+
+
+def test_combos_split_by_x():
+    rows = [{"t0": 1, "f": {"age_min": 5, "bs5": 1.5, "v5_mcap": 0.2, "liq_mcap": 0.2, "x_authors": 9},
+             "o": {"ran": True, "ran50": True, "rug": False}},
+            {"t0": 3, "f": {"age_min": 5, "bs5": 1.5, "v5_mcap": 0.2, "liq_mcap": 0.2, "x_authors": 1},
+             "o": {"ran": False, "ran50": False, "rug": True}}]
+    c = coinstudy.combos(rows, split_t=2)
+    assert c["early_read&x>=5"]["H1"] == {"n": 1, "ran2x": 1, "ran50": 1, "rug": 0}
+    assert c["early_read&x<5"]["H2"]["rug"] == 1
