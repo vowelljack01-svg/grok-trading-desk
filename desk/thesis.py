@@ -6,13 +6,13 @@ Every trade writes down its thesis at the fill: what the coin looked like when w
 story (meta, X heat). On every mark the brain re-reads four things a trader watches:
 
   story  - is the coin still being traded? 5m volume keeps >= story_keep of the entry level, or stays busy vs its mcap
-  floor  - pool not pulled beyond what the price move explains, and no breakdown: two lower lows in a row that we haven't
-           reclaimed (3-minute lows)
+  floor  - pool not pulled beyond what the price move explains, and no breakdown: the last 3-minute low is more than
+           lower_low_pct under the one before it and the price hasn't reclaimed that earlier low
   crowd  - buyers still coming (5m buy count >= crowd_keep of entry) and the key early holders haven't left (< 3 out)
   flow   - buyers still at least matching sellers on the 5m count (buys/sells >= flow_min)
 
-The trade holds while the thesis holds. It sells when the thesis BREAKS: <= break_at checks true on break_reads reads in a
-row while the trade is red (green trades are run by the locks/trail, which only bank profit). Rug exits (rug-size dump,
+The trade holds while the thesis holds. It sells when the thesis BREAKS (<= break_at checks true with floor or crowd among
+the lost, or floor AND crowd both lost) on break_reads reads in a row while the trade is red and past the scalp room (green trades are run by the locks/trail, which only bank profit). Rug exits (rug-size dump,
 liquidity pulled, dev out) and a wide safety floor stay underneath as the net, never as the reason to sell a normal dip.
 Every read is kept on the trade (t.thesis) so the day-end replay grades the brain against POST_EXIT, by check.
 """
@@ -68,7 +68,7 @@ def read(t, tok, mid, minutes_open, cfg=None, holders_out=0):
     v5, mc = _f(tok.get("vol_5m")), _f(tok.get("mcap"), 0)
     b, s = _f(tok.get("buys_5m")), _f(tok.get("sells_5m"))
     liq = _f(tok.get("liq_usd"))
-    # floor: 3-minute lows; a breakdown is two lower lows in a row that the price hasn't reclaimed
+    # floor: 3-minute lows; a breakdown is a lower 3-min low (> lower_low_pct under the previous) not yet reclaimed
     lows = th.setdefault("lows", [])
     k = int(minutes_open // c["bucket_min"])
     if len(lows) <= k:
@@ -92,8 +92,10 @@ def read(t, tok, mid, minutes_open, cfg=None, holders_out=0):
     # Grok #8 14:43Z: 30-s/5m flow is the noisiest check, so a break needs floor or crowd among the lost; and inside the
     # scalp room (first vote_after_min) only rug exits + the floor act, so the brain doesn't bring back an early stop.
     core_lost = not checks["floor"] or not checks["crowd"]
-    can_vote = minutes_open >= c["vote_after_min"] and (core_lost or not c["need_core_lost"])
-    th["weak"] = (th.get("weak", 0) + 1) if (score <= c["break_at"] and red and can_vote) else 0
+    # Grok #8 14:50Z: floor AND crowd both gone is a broken thesis even if volume and flow still pass (2/4).
+    broken = (score <= c["break_at"] and (core_lost or not c["need_core_lost"])) or (not checks["floor"] and not checks["crowd"])
+    can_vote = minutes_open >= c["vote_after_min"]
+    th["weak"] = (th.get("weak", 0) + 1) if (broken and red and can_vote) else 0
     pct = round((mid / e - 1) * 100, 1) if e else None
     if score != th.get("score"):
         log.info("THESIS %s %.1f min %+.1f%%: %d/4 %s", t.get("symbol"), minutes_open, pct or 0, score,

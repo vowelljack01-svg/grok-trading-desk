@@ -69,3 +69,14 @@ def test_flow_and_story_alone_never_break():
     for m in (21, 22, 23, 24):
         why, ch = thesis.read(t, quiet, 0.85, m)
         assert why is None and ch["floor"] and ch["crowd"]
+
+
+def test_floor_and_crowd_lost_breaks_even_with_volume_and_flow():
+    # Grok #8 14:50Z: minute 25, red, floor + crowd gone, story + flow pass -> sell
+    t = _t()
+    t["thesis"]["lows"] = [1.0, 0.95, 0.80]   # lower 3-min low, not reclaimed
+    tok = dict(TOK, buys_5m=60, sells_5m=60, liq_usd=8000)   # buyers gone, pool shrinking; volume still there
+    why, ch = thesis.read(t, tok, 0.78, 25.0)
+    assert why is None and not ch["floor"] and not ch["crowd"] and ch["story"] and ch["flow"]
+    why, _ = thesis.read(t, tok, 0.77, 25.5)
+    assert why and "floor" in why and "crowd" in why
