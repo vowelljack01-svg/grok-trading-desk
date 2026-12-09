@@ -430,3 +430,11 @@ def test_rt_same_bad_print_read_twice_does_not_confirm(desk):
     sm.set(MINT, 0.0100)
     desk.r5.tick(now=clock.now().timestamp())
     assert t["id"] in desk.book.open and (t.get("high_water") or 0) < 0.0105
+
+
+def test_never_on_keeps_ml_gate_off(desk):
+    """Jack Dec 9 9:42 AM CT 'trade more': ml_gate had no gain in its own walk-forward (-4.74 -> -4.75%/trade)."""
+    from desk.r5 import R5
+    desk.db.set_meta("r5_flags", {"ml_gate": True, "gt_young": True})
+    r = R5(desk, {"r5": {"never_on": ["ml_gate"]}})
+    assert r.flags["ml_gate"] is False and r.flags["gt_young"] is True

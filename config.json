@@ -245,6 +245,7 @@
     "scout_min_liq_usd": 15000
   },
   "r5": {
+    "never_on": ["ml_gate"],
     "sw_live": true,
     "_note_dec8_sw_live": "Dec 8 9:40 AM CT (Grok + Claude): second_wave live paper TEST on its in-sample best slice (bsp > 0.62 and 5m vol <= $6,250: n44, +4.76% older / -3.65% newer half, +$1.22). Whole shadow set was -5.5%/trade (n116), so this is a test, not a proven winner; graded in net $ at day end. Rides winners (half at +10%, trail). Shadow lab keeps the sell-all-at-+10% plan."
   },
