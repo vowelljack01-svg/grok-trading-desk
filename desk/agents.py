@@ -91,6 +91,8 @@ class Scout(_Agent):
         except Exception:
             smart_set = set()
         smart_cands = []
+        from . import data as data_
+        grad_max = float((self.cfg.get("scout") or {}).get("graduation_call_min", 30))
         for tok in tokens:
             sig, why = strategy.signal(tok, self.cfg)
             fails = strategy.filters(tok, self.cfg)
@@ -110,16 +112,22 @@ class Scout(_Agent):
             elif not sig and tok["mint"] in smart_set:
                 sig = {"strength": 0.0, "source": "smart_money", "text": "tracked smart wallets just bought and still hold"}
                 verdict, reasons = "candidate", [sig["text"]]
+            elif not sig and data_.LAST_SRC.get(tok["mint"]) == "pumpportal:migration" \
+                    and float(tok.get("pair_age_min") or 999) <= grad_max:
+                # GRADUATION CALLS (ROADMAP call channel #4): fresh pump.fun graduations from PumpPortal go to the AI
+                sig = {"strength": 0.0, "source": "graduation", "text": f"just graduated from pump.fun "
+                                                                         f"({float(tok.get('pair_age_min') or 0):.0f}m ago)"}
+                verdict, reasons = "candidate", [sig["text"]]
             elif not sig:
                 verdict, reasons = "waiting", [why]
             else:
                 verdict, reasons = "candidate", [sig["text"]]
             rows.append({"tok": tok, "sig": sig, "verdict": verdict, "reasons": reasons})
             if verdict == "candidate":
-                (smart_cands if sig.get("source") == "smart_money" else cands).append(
+                (smart_cands if sig.get("source") in ("smart_money", "graduation") else cands).append(
                     Candidate(tok["mint"], tok["symbol"], tok["stage"], tok, sig, clock.iso()))
         cands.sort(key=lambda c: -c.signal["strength"])
-        cands = cands[: self.cfg["scout"]["max_candidates_per_cycle"]] + smart_cands[:3]
+        cands = cands[: self.cfg["scout"]["max_candidates_per_cycle"]] + smart_cands[:4]
         for c in cands:
             self.log(c.mint, c.symbol, "PROPOSE", [c.signal["text"]], {"signal": c.signal})
         return cands, rows

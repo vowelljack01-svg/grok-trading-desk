@@ -213,6 +213,7 @@ class AITrader:
         self.asked = {}           # mint -> last time the AI was asked to buy it
         self.first_liq = {}       # mint -> (first time considered, pool USD then): pool trend for the AI
         self.x_reads = {"day": None, "n": 0}
+        self.skipped_vertical = {}   # mint -> (time, price) when skipped as too vertical (re-offer on a pullback)
         self.learn_todo = []      # lesson / playbook jobs run before new candidates
         self.state = self._load("aitrader_state") or {}
         if not self.state.get("cash") and not self.state.get("open"):
@@ -322,7 +323,15 @@ class AITrader:
             if m in self.state["open"] or len(self.state["open"]) >= self.cfg["max_open"]:
                 return False
             if now - self.asked.get(m, 0) < self.cfg["reask_min"] * 60:
-                return False
+                # RE-OFFER (ROADMAP call channel #5): a coin skipped as too vertical comes back early on an 8%+ pullback
+                sv = self.skipped_vertical.get(m)
+                if not (sv and now - sv[0] < 3600 and tok["price_usd"] <= sv[1] * 0.92):
+                    return False
+                self.skipped_vertical.pop(m, None)
+                snap_note = f"re-offer: you skipped this {round((now - sv[0]) / 60)} min ago as too vertical; it has pulled back " \
+                            f"{(tok['price_usd'] / sv[1] - 1) * 100:+.0f}% since"
+            else:
+                snap_note = None
             if self.over_cap():
                 return False
             self.asked[m] = now
@@ -333,6 +342,8 @@ class AITrader:
         snap = {"coin": coin_view(tok), "rules_brain_read": (rules_read or [])[:4], "soft_flags": (soft or [])[:4],
                 "holders": holders or {}, "wallet_cash_usd": round(self.state["cash"], 2),
                 "open_positions": len(self.state["open"])}
+        if snap_note:
+            snap["note"] = snap_note
         past = [r for r in (self.state.get("closed") or [])[-400:] if r.get("mint") == m][-3:]
         if past:   # COIN MEMORY (ROADMAP call channel #2): what happened the last times we traded this coin
             snap["your_history_with_this_coin"] = [
@@ -362,6 +373,11 @@ class AITrader:
         if not out:
             return
         if out.get("action") != "BUY":
+            if any(w in (out.get("reason") or "").lower() for w in ("vertical", "chas", "top of", "spike", "parabolic")):
+                with self.lock:
+                    self.skipped_vertical[tok["mint"]] = (time.time(), tok["price_usd"])
+                    if len(self.skipped_vertical) > 2000:
+                        self.skipped_vertical.clear()
             log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "src": tok.get("_src"),
                                                "dev_net_sol": _dev_net(snap.get("live_tape")),
                                                "reason": out.get("reason", "")[:240]}))
