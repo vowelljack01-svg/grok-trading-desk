@@ -665,6 +665,11 @@ class Executor(_Agent):
             plans_.stamp(trade, plan_, pinfo_)
             plans_.apply(trade, plan_, pc_, base=base)
             plans_.give_room(trade, pc_, base=base)
+        try:   # CONVICTION BRAIN: write down the reasons to hold at the fill (desk/thesis.py)
+            from . import thesis as thesis_
+            thesis_.open_thesis(trade, tok, tape_info, self.cfg)
+        except Exception:
+            __import__("logging").getLogger("desk.thesis").exception("thesis open failed")
         dh = None if pc_["enabled"] else (deep_hold_plan(trade, self.cfg) if hs["state"] == "safe" or not hs["gate"] else None)
         if not dh and hs["state"] == "safe" and not pc_["enabled"]:
             dh = seasoned_hold_plan(trade, self.cfg)

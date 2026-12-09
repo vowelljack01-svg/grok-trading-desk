@@ -564,6 +564,29 @@ class Desk:
                              (mid / t["entry_ref"] - 1) * 100 if t.get("entry_ref") else 0.0)
             except Exception:
                 log.exception("room end failed")
+        if isinstance(t.get("thesis"), dict) and not t.get("trail_armed"):   # CONVICTION BRAIN: hold on reasons, sell when they break
+            try:
+                from . import thesis as thesis_
+                hout = 0
+                try:
+                    st_ = self.smart.led.mints.get(t["mint"]) if self.smart is not None else None
+                    wt = (st_ or {}).get("watch") or {}
+                    hout = sum(1 for v in wt.values() if len(v) > 2 and v[2] and v[1] >= 0.8 * v[2])
+                except Exception:
+                    pass
+                why_, _ = thesis_.read(t, tok, mid, minutes_open, self.cfg, holders_out=hout)
+                if why_:
+                    return why_, mid
+            except Exception:
+                log.exception("thesis read failed (trade keeps its exits)")
+        try:   # AI judge (shadow): HOLD/SELL/TRIM read at the fill, first dip and every few minutes (desk/judge.py)
+            jd = getattr(self, "judge", None)
+            if jd is None:
+                from .judge import Judge
+                jd = self.judge = Judge(self, self.cfg)
+            jd.maybe_ask(t, tok, mid, minutes_open)
+        except Exception:
+            log.exception("judge queue failed")
         if t.get("deep_hold") and not t.get("trail_armed"):   # deep hold: a red coin that went dead breaks the thesis
             from .agents import DEEP_HOLD
             dc = {**DEEP_HOLD, **((self.cfg or {}).get("deep_hold") or {})}
