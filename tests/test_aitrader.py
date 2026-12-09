@@ -199,14 +199,23 @@ def test_smart_money_mint_becomes_a_call(desk):
     assert any(c.signal.get("source") == "smart_money" for c in cands)
 
 
-def test_vertical_skip_is_reoffered_on_pullback(desk, monkeypatch):
-    ai = _ai(desk, monkeypatch, [{"action": "SKIP", "size_pct": 4, "plan": "scalp", "rules_used": [], "reason": "vertical candle, chasing"}])
+def test_vertical_skip_is_reoffered_only_at_a_floor(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [{"action": "SKIP", "size_pct": 4, "plan": "scalp", "rules_used": [], "reason": "vertical candle, chasing"},
+                                 {"action": "BUY", "size_pct": 8, "plan": "scalp", "rules_used": [], "reason": "floor"}])
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok: None
     ai._entry(dict(TOK), {"coin": {}})
     ai.asked["AIm1nt"] = time.time()
     jobs = []
     ai._put = lambda job: jobs.append(job) or True
-    assert ai.consider(dict(TOK, price_usd=0.97)) is False          # not pulled back enough
-    assert ai.consider(dict(TOK, price_usd=0.90)) is True and "re-offer" in jobs[0][2]["note"]
+    assert ai.consider(dict(TOK, price_usd=1.01)) is False            # above the skip price
+    assert ai.consider(dict(TOK, price_usd=0.97)) is True             # below it: offered to _entry
+    ai._chart = lambda tok: "still making new lows after the high (no floor yet)"
+    ai._entry(*jobs[0][1:])
+    assert "AIm1nt" in ai.skipped_vertical and len(ai.client.calls) == 1   # no AI call spent, still queued
+    ai._chart = lambda tok: "pulled back -20% from the high, then higher lows for 3 min (a floor is forming)"
+    ai._entry(*jobs[0][1:])
+    assert "AIm1nt" not in ai.skipped_vertical and ai.state["open"]["AIm1nt"]["reoffer"] == 1
 
 
 def test_fresh_graduation_becomes_a_call(desk):

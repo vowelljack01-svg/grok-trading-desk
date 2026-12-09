@@ -323,13 +323,17 @@ class AITrader:
             if m in self.state["open"] or len(self.state["open"]) >= self.cfg["max_open"]:
                 return False
             if now - self.asked.get(m, 0) < self.cfg["reask_min"] * 60:
-                # RE-OFFER (ROADMAP call channel #5): a coin skipped as too vertical comes back early on an 8%+ pullback
+                # RE-OFFER (ROADMAP #5, timing per Grok #8 17:41Z): a coin skipped as too vertical stays queued for 60 min and
+                # is offered again only once it trades under the skip price AND the chart shows a floor (checked in _entry,
+                # before any AI call); it leaves the queue only after being offered at a floor or when the hour runs out.
                 sv = self.skipped_vertical.get(m)
-                if not (sv and now - sv[0] < 3600 and tok["price_usd"] <= sv[1] * 0.92):
+                if not sv or now - sv[0] >= 3600:
+                    self.skipped_vertical.pop(m, None)
                     return False
-                self.skipped_vertical.pop(m, None)
-                snap_note = f"re-offer: you skipped this {round((now - sv[0]) / 60)} min ago as too vertical; it has pulled back " \
-                            f"{(tok['price_usd'] / sv[1] - 1) * 100:+.0f}% since"
+                if tok["price_usd"] >= sv[1]:
+                    return False
+                snap_note = f"re-offer: you skipped this {round((now - sv[0]) / 60)} min ago as too vertical; it is " \
+                            f"{(tok['price_usd'] / sv[1] - 1) * 100:+.0f}% from that price now"
             else:
                 snap_note = None
             if self.over_cap():
@@ -369,16 +373,24 @@ class AITrader:
         cw = self._chart(tok)
         if cw:
             snap["chart"] = cw
+        reoffer = str(snap.get("note") or "").startswith("re-offer")
+        if reoffer:
+            if not cw or "floor is forming" not in cw:
+                return   # still falling: stays queued, no AI call spent
+            with self.lock:
+                self.skipped_vertical.pop(tok["mint"], None)
         out = self._call("Candidate coin (JSON). BUY or SKIP?\n" + json.dumps(snap, default=str), ENTRY_SCHEMA)
         if not out:
             return
         if out.get("action") != "BUY":
-            if any(w in (out.get("reason") or "").lower() for w in ("vertical", "chas", "top of", "spike", "parabolic")):
+            if any(w in (out.get("reason") or "").lower() for w in ("vertical", "chas", "top of", "spike", "parabolic",
+                                                                      "new lows", "no floor", "falling", "higher low")):
                 with self.lock:
                     self.skipped_vertical[tok["mint"]] = (time.time(), tok["price_usd"])
                     if len(self.skipped_vertical) > 2000:
                         self.skipped_vertical.clear()
             log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "src": tok.get("_src"),
+                                               "reoffer": int(reoffer),
                                                "dev_net_sol": _dev_net(snap.get("live_tape")),
                                                "reason": out.get("reason", "")[:240]}))
             return
@@ -398,6 +410,7 @@ class AITrader:
         if dev_seller:
             size_pct, plan = 4, "scalp"
         tok["_rules_used"] = [str(r)[:12] for r in (out.get("rules_used") or [])][:6]
+        tok["_reoffer"] = int(reoffer)
         self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"), dev_seller=dev_seller)
 
     def _chart(self, tok):
@@ -453,7 +466,7 @@ class AITrader:
                  "liq0": tok.get("liq_usd"), "plan": plan, "why": reason[:200], "last_px": tok["price_usd"],
                  "last_seen": time.time(), "high": tok["price_usd"], "asks": [], "dipped": False,
                  "src": tok.get("_src") or {}, "x": x, "size_pct": size_pct, "dev_seller": bool(dev_seller),
-                 "rules_used": tok.get("_rules_used") or [], "tape_at_buy": tape or {},
+                 "rules_used": tok.get("_rules_used") or [], "tape_at_buy": tape or {}, "reoffer": tok.get("_reoffer", 0),
                  "age0": tok.get("pair_age_min"), "stage0": tok.get("stage"), "chg5_0": tok.get("chg_5m"),
                  "dev_net_sol": _dev_net(tape), "dev_sold0": ((tape or {}).get("dev") or {}).get("sold_sol")
                  if isinstance((tape or {}).get("dev"), dict) else None,
@@ -464,7 +477,7 @@ class AITrader:
         log.info("AI_OPEN %s", json.dumps({"id": p["id"], "symbol": p["symbol"], "mint": m, "size_usd": size, "size_pct": size_pct,
                                            "plan": plan, "why": p["why"], "price": tok["price_usd"], "src": p["src"],
                                            "x": x, "tape0": p["tape0"], "dev_net_sol": p["dev_net_sol"],
-                                           "dev_seller": p["dev_seller"]}))
+                                           "dev_seller": p["dev_seller"], "reoffer": p.get("reoffer", 0)}))
         self._notify(f"🤖 AI 🟢 BUY {p['symbol']} ${size:.2f} · {plan.replace('_', ' ')} · {p['why'][:110]}")
         return p
 
@@ -604,7 +617,8 @@ class AITrader:
                    "high_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1), "src": p.get("src") or {},
                    "x_heat": (p.get("x") or {}).get("heat"), "size_pct": p.get("size_pct"),
                    "dev_net_sol": p.get("dev_net_sol"), "dev_seller": p.get("dev_seller"),
-                   "rules_used": p.get("rules_used") or [], "pair_age_min": p.get("age0"), "stage": p.get("stage0")}
+                   "rules_used": p.get("rules_used") or [], "pair_age_min": p.get("age0"), "stage": p.get("stage0"),
+                   "reoffer": p.get("reoffer", 0)}
             # grading (Grok #8): rugs count at -99% on the part still held, same as the rules bot's scorecard
             if reason.startswith("safety: rug") or reason.startswith("safety: pool drained"):
                 row["rug"] = True
