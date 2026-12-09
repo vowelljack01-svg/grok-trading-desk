@@ -592,6 +592,11 @@ class R5:
             except Exception:
                 log.exception("exit tells failed")
             px = px_hi
+        if conf:
+            try:
+                spike_half(self.desk, t, conf)
+            except Exception:
+                log.exception("spike half failed")
         # shadow only (Dec 8): the same sell-flow rule at a smaller drawdown. Live sell-flow exits fire after ~-9% and
         # close at -16..-22% net; record what selling at the first heavy sell flow (-3%) would have paid, graded on close.
         early = self._flow_rule(t, flow, px, now, dd_pct=self.cfg["early_flow_dd_pct"])
@@ -778,3 +783,25 @@ class R5:
         return (f"Round-5 upgrades: on {', '.join(on) or 'none (all shadow)'}; real-time exits {rt['n']} shadow triggers, "
                 f"avg {rt['avg_gain_pct'] if rt['avg_gain_pct'] is not None else '-'} pts vs actual; live coverage "
                 f"{self.cov.get('live', 0)} checks")
+
+
+def spike_half(desk, t, px):
+    """SELL INTO THE SPIKE (Grok #8, Dec 9 4:22 AM CT): winners spike once and gap back through the trail (trail aimed
+    +28.7/+29.4%, filled +8.6/+1.3%). Selling half at the first confirmed +20% beat the actual exits on both halves
+    (H1 +$3.61 -> +$9.64, H2 -$5.60 -> -$2.17). The other half keeps its exits. Config spike_half {pct, frac}; off when pct 0."""
+    c = (desk.cfg or {}).get("spike_half") or {}
+    pct, frac = float(c.get("pct") or 0), float(c.get("frac") or 0.5)
+    if pct <= 0 or t.get("spike_half_taken") or t.get("partial_taken"):
+        return False
+    if (t.get("partial_frac") or 0) >= 0.999:   # scalps sell everything at their own target
+        return False
+    if px < t["entry_ref"] * (1 + pct / 100):
+        return False
+    book = desk.book
+    with book.lock:
+        if t["id"] not in book.open:
+            return False
+        t["spike_half_taken"] = 1
+        desk.executor.partial(t, px, frac, f"sold {frac:.0%} into the spike (+{pct:.0f}% hit), the rest rides")
+    return True
+

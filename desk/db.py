@@ -70,7 +70,7 @@ FEATURE_COLS = {  # per-trade learning features (added by migration on existing 
     # entry brain: playbook + decision + why, per-trade exit plan, partial take-profit
     "playbook": "TEXT", "decision": "TEXT", "entry_score": "{real}", "decision_reasons": "TEXT", "entry_dist_high": "{real}",
     "brain_version": "INTEGER", "confirmed": "INTEGER", "partial_tp_pct": "{real}", "partial_frac": "{real}",
-    "partial_taken": "INTEGER", "realized_usd": "{real}", "sell_spike_ratio": "{real}",
+    "partial_taken": "INTEGER", "spike_half_taken": "INTEGER", "realized_usd": "{real}", "sell_spike_ratio": "{real}",
     "entry_vol_5m": "{real}", "vol_fade_frac": "{real}", "entry_candles": "TEXT", "entry_flow": "TEXT",
     "conviction": "{real}", "conviction_level": "TEXT", "conviction_top": "TEXT", "conviction_features": "TEXT",
     "trade_style": "TEXT", "hold_state": "TEXT", "exit_buys_5m": "INTEGER", "exit_sells_5m": "INTEGER", "outcome_cause": "TEXT",

@@ -583,6 +583,11 @@ class Desk:
                 pass
             except Exception:
                 pass
+        try:   # same spike half on the mark loop (covers trades without a live stream)
+            from .r5 import spike_half
+            spike_half(self, t, mid)
+        except Exception:
+            pass
         tp, frac = t.get("partial_tp_pct"), t.get("partial_frac")
         if tp and frac and not t.get("partial_taken") and mid >= t["entry_ref"] * (1 + tp / 100):
             if frac >= 0.999:   # scalp take-profit: the whole position goes at the target

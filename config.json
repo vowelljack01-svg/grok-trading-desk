@@ -283,5 +283,6 @@
   },
   "hold_state": {"enabled": true, "_note": "Dec 9 (Claude+Grok #8): safe = pair >= 45 min old and not a re-entry within 60 min of closing the same coin. All 21 quick-exit rugs since the reset were risk-state. Deep holds need the safe state."},
   "seasoned_hold": {"enabled": true, "_note": "Dec 9 (Jack: learn to hold): safe-state graduated trades hold through dips (-40 floor, rug/LP/dev/dead exits only), +10% seen -> stop +6%. Study: 34 safe quick exits, 0 rugs, hold-to-+10 -$2.34 (to +5 -$6.11) vs -$13.73 actual."},
-  "rebuy_wait": {"minutes": 60, "_note": "Dec 9 (Jack: buy and hold, no re-buying): a coin we closed waits 60 min before another buy. Re-buys < 60 min: 44 trades -$39 since reset, red in both halves, 11 of 21 rugs."}
+  "rebuy_wait": {"minutes": 60, "_note": "Dec 9 (Jack: buy and hold, no re-buying): a coin we closed waits 60 min before another buy. Re-buys < 60 min: 44 trades -$39 since reset, red in both halves, 11 of 21 rugs."},
+  "spike_half": {"pct": 20.0, "frac": 0.5, "_note": "Dec 9 (Grok #8 replay on 45 A+ trades): sell half at the first confirmed +20%; better on both halves (+$3.61 -> +$9.64, -$5.60 -> -$2.17). Rest keeps its exits."}
 }
