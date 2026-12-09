@@ -715,6 +715,12 @@ class Desk:
             self.multichain.start()
         except Exception:
             log.exception("multichain start failed")
+        try:   # Coinbase trending memes (Jack, Dec 9 5:18 AM CT): app trending/gainers + exchange movers every 15 min
+            from .cbtrend import CBTrend
+            self.cbtrend = CBTrend(self, self.cfg.get("cbtrend"))
+            self.cbtrend.start()
+        except Exception:
+            log.exception("coinbase trend start failed")
         try:   # Claude + Grok call-chat ape calls -> paper buys through the normal pipeline (Jack, Dec 8 1:24 PM CT)
             from .calls import Calls
             self.calls = Calls(self, self.cfg.get("desk_calls"))
