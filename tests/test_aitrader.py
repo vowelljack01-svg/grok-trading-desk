@@ -232,3 +232,24 @@ def test_fresh_graduation_becomes_a_call(desk):
     finally:
         st.signal = orig
     assert any(c.signal.get("source") == "graduation" for c in cands)
+
+
+def test_reoffer_skip_keeps_original_skip_price(desk, monkeypatch):
+    # Grok #8 17:45Z: a skipped re-offer must re-queue at the ORIGINAL skip price/time, or the floor above the dip never fires
+    ai = _ai(desk, monkeypatch, [{"action": "SKIP", "size_pct": 4, "plan": "scalp", "rules_used": [], "reason": "vertical candle"},
+                                 {"action": "SKIP", "size_pct": 4, "plan": "scalp", "rules_used": [], "reason": "no floor yet"},
+                                 {"action": "BUY", "size_pct": 8, "plan": "scalp", "rules_used": [], "reason": "floor"}])
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok: None
+    ai._entry(dict(TOK, price_usd=1.00), {"coin": {}})
+    first = ai.skipped_vertical["AIm1nt"]
+    ai.asked["AIm1nt"] = time.time()
+    jobs = []
+    ai._put = lambda job: jobs.append(job) or True
+    ai._chart = lambda tok: "pulled back, higher lows for 2 min (a floor is forming)"
+    assert ai.consider(dict(TOK, price_usd=0.85)) is True
+    ai._entry(*jobs[-1][1:])
+    assert ai.skipped_vertical["AIm1nt"] == first and len(ai.client.calls) == 2
+    assert ai.consider(dict(TOK, price_usd=0.90)) is True             # above the dip, still below the 1.00 skip
+    ai._entry(*jobs[-1][1:])
+    assert len(ai.client.calls) == 3 and ai.state["open"]["AIm1nt"]["reoffer"] == 1
