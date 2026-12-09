@@ -6,7 +6,7 @@ day by day.
     gates: rug / honeypot / copycat / one-wallet supply etc. never reach the AI).
   - The AI reads each candidate's snapshot (chart numbers, 5m/1h flow, pool, holders, the rules brain's own read and soft
     flags) and decides BUY or SKIP, how big (1-10% of its wallet) and the plan (scalp / day hold / long hold).
-  - While a position is open the AI decides HOLD / SELL / TRIM at the fill+5 min, the first -15% dip, and every 5 minutes.
+  - While a position is open the AI decides HOLD / SELL / TRIM at the first -25% dip, on runs, and every 10 min from minute 15.
   - Rug-safety exits stay in code: pool drained (liquidity < 40% of entry), price under half of the entry, and price data
     gone for 10 minutes. A 24-hour cap closes forgotten positions.
 
@@ -28,10 +28,15 @@ log = logging.getLogger("desk.aitrader")
 
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 0.60, "monthly_usd": 18.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
-            "every_min": 5.0, "dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
+            "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
             "rug_liq_keep": 0.40, "rug_floor": 0.50, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
+
+HOLD_NOTE = ("Early dips are normal on meme coins: in the first 20 minutes a 10-30% dip while the pool is intact and buyers "
+             "are still trading is NOT a reason to sell (Dec 9: about 20 AI sells at minute 5 at -5..-25% were nearly all red "
+             "and many coins came back). SELL when the reason you bought is gone (pool draining, dev dumping, the crowd and "
+             "buyers gone, distribution) or into strength when buyers are paying up. TRIM to lock some of a run.\n")
 
 SYSTEM = (
     "You are an aggressive but disciplined Solana meme-coin day trader running your own $500 paper wallet. You make the "
@@ -250,6 +255,7 @@ class AITrader:
         self.asked = {}           # mint -> last time the AI was asked to buy it
         self.first_liq = {}       # mint -> (first time considered, pool USD then): pool trend for the AI
         self.call_log = []        # calls waiting for their 30-min grade (Grok #8 19:23Z)
+        self.exit_log = []        # AI sells waiting for their 30-min after-exit price (did the sell help?)
         self.x_reads = {"day": None, "n": 0}
         self.skipped_vertical = {}   # mint -> (time, price) when skipped as too vertical (re-offer on a pullback)
         self.learn_todo = []      # lesson / playbook jobs run before new candidates
@@ -425,6 +431,7 @@ class AITrader:
         vanished coins -99%). Judges the call bot's sources on the calls they send, not on how the AI traded them.
         Logs CALL_GRADE and keeps today's tally per trigger in state calls.graded."""
         now = now or time.time()
+        self._grade_exits(lookup, now)
         with self.lock:
             due = [c for c in self.call_log if now - c["t"] >= 1800][:40]
             if not due:
@@ -453,6 +460,29 @@ class AITrader:
                 gr["up"] += 1 if pct > 0 else 0
                 gr["rugs"] += 1 if rug else 0
                 self.state["calls"] = cs
+        return out
+
+    def _grade_exits(self, lookup=None, now=None):
+        """AI_AFTER_EXIT: price 30 min after each AI sell vs the sell price (positive = the coin went higher after we sold).
+        Grades the early-hold change on live data."""
+        now = now or time.time()
+        with self.lock:
+            due = [c for c in self.exit_log if now - c["t"] >= 1800][:20]
+            if not due:
+                return []
+            ids = {id(c) for c in due}
+            self.exit_log = [c for c in self.exit_log if id(c) not in ids]
+        try:
+            toks = (lookup or self.desk.md.lookup)(sorted({c["mint"] for c in due})) or {}
+        except Exception:
+            toks = {}
+        out = []
+        for c in due:
+            px = (toks.get(c["mint"]) or {}).get("price_usd")
+            g = dict(c, after_30m_pct=round(-99.0 if not px else max(-99.0, (px / c["px"] - 1) * 100), 1))
+            g.pop("t", None)
+            out.append(g)
+            log.info("AI_AFTER_EXIT %s", json.dumps(g))
         return out
 
     def _count_call(self, what, sig=None):
@@ -663,7 +693,11 @@ class AITrader:
                 moment, mark_sent = "running (new high)", {"peak_asked": hi_pct, "giveback_asked": False}
             elif hi_pct >= pk and not p.get("giveback_asked") and pct <= hi_pct / 2:
                 moment, mark_sent = "giving back half of the run", {"giveback_asked": True}
-            elif mins >= self.cfg["every_min"] and (last is None or mins - last >= self.cfg["every_min"]):
+            # EARLY HOLD (Jack Dec 9 2:57 PM CT "not trading positive"; Jack Dec 8 rule "stop 5-10 min holds"): 20 of the day's
+            # 29 AI closes were AI sells at the 5-min check-in or the -15% first dip, -5..-25%, nearly all red. No routine
+            # check-in before 15 min and the dip ask at -25%; rug floor, pool drain and dev-sold safety exits still run.
+            elif mins >= self.cfg.get("first_check_min", 0) and mins >= self.cfg["every_min"] and (
+                    last is None or mins - last >= self.cfg["every_min"]):
                 moment = "check-in"
             if moment and not p.get("pending"):
                 p["asks"].append(round(mins, 1))
@@ -715,7 +749,7 @@ class AITrader:
             if p0.get("dev_seller") and d1.get("sold_sol") is not None and d1["sold_sol"] > (p0.get("dev_sold0") or 0) + 0.01:
                 self.close(m, f"dev sold again ({d1['sold_sol']:.2f} SOL sold, was {p0.get('dev_sold0') or 0:.2f} at buy)", frac=1.0)
                 return
-            out = self._call("Open position (JSON). HOLD, SELL, or TRIM (sell half)?\n" + json.dumps(snap, default=str), HOLD_SCHEMA)
+            out = self._call("Open position (JSON). HOLD, SELL, or TRIM (sell half)?\n" + HOLD_NOTE + json.dumps(snap, default=str), HOLD_SCHEMA)
         finally:
             with self.lock:
                 p = self.state["open"].get(m)
@@ -770,6 +804,10 @@ class AITrader:
             self.state["closed"] = (self.state["closed"] + [row])[-2000:]
             self._save()
         log.info("AI_CLOSE %s", json.dumps(row))
+        with self.lock:
+            self.exit_log.append({"mint": m, "symbol": row["symbol"], "t": time.time(), "px": px, "reason": reason[:40],
+                                  "held_min": row["held_min"], "pnl_pct": row["pnl_pct"]})
+            del self.exit_log[:-500]
         self._learn_from(row, p)
         self._notify(f"🤖 AI {'✅' if pnl > 0 else '🔻'} SELL {row['symbol']} {row['pnl_pct']:+.1f}% "
                      f"({'+' if pnl >= 0 else '-'}${abs(pnl):.2f}) · {reason.replace('AI sell: ', '')[:110]}")
