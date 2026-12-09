@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -68,11 +68,10 @@ SYSTEM = (
     "dollars of 5m volume means nothing (Dec 9 noon: ATOMS, Engrave, BITCOINER, mihao and OPCAT were bought asleep on "
     "'buys 6 vs 2' and none went green). Quiet coins are fine at smaller size; normal and busy coins are the best. The "
     "trade you want is an awake coin that pulled back and is making a floor. "
-    "BRAND-NEW LAUNCHES (pair under ~15 minutes old) are NOT asleep just because they have few holders, few trades or a "
-    "quiet last minute - that is what every launch looks like. Buy them SMALL (2-3%) as lottery tickets when they pass "
-    "the rug checks, and give them 15+ minutes (Dec 9 2:10 PM CT: calls you skipped as asleep/too new ran +226% McAfee, "
-    "+98% Myron2050, +65% Pumpscribe, +46% GDAY within 10 min; your skipped calls averaged +7.7% at 10 min while your "
-    "buys averaged about -15%). "
+    "BRAND-NEW LAUNCHES: pairs under 8 minutes old are not shown to you; the code watches them and brings the good ones "
+    "back once they are 8+ minutes old and moving (Dec 9: 12 buys under 5 min old, 1 winner, about -$66). Young coins "
+    "(8-30 min) are NOT asleep just because they have few holders or a quiet minute - that is what launches look like "
+    "(Dec 9 after 5 PM: buys 9-22 min old went 4 for 4 green). "
     "YOU MUST TRADE: you get well over 100 calls an hour and should buy the best several of them every hour, never zero "
     "(Dec 9 1:22-2:35 PM CT you skipped every call and Jack asked why the AI buys nothing). When a setup is decent but "
     "not perfect, BUY SMALL (4%) instead of skipping - a small loss teaches more than a skip. Skip only real problems: "
@@ -635,7 +634,9 @@ class AITrader:
                     tv = trust_tape(tape_view(self.desk, m, now), coin_view(tok))
                 except Exception:
                     tv = None
-                trig = self.watch_trigger(tok, w, tv)
+                ag = tok.get("pair_age_min")
+                ym = c.get("young_watch_min")
+                trig = None if (ym and ag is not None and float(ag) < float(ym)) else self.watch_trigger(tok, w, tv)
                 if trig:
                     w["looks"] += 1
                     w["last_look"] = now
@@ -810,6 +811,22 @@ class AITrader:
             with self.lock:
                 self.state["watch"].pop(tok.get("mint"), None)
             log.info("AI_RUG_BLOCK %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "why": why_rug}))
+            return
+        # YOUNG LAUNCHES WAIT (Jack Dec 9 5:46 PM CT "dial in these trades"): since 5 PM, 6 buys under 5 min old = 0 wins,
+        # -$38.10 (Every, Neuralese, SpiderMan, SATOSHI, Huandog, Vyro); 9-22 min old 4/4 green. Earlier today <5 min:
+        # 6 trades, 1 win, -$27.62. Not a skip: the code puts the coin on the watchlist and offers it again once it is
+        # young_watch_min old and the watch trigger fires (momentum / bounce / buying speeding up).
+        ym = self.cfg.get("young_watch_min")
+        age = tok.get("pair_age_min")
+        if ym and age is not None and float(age) < float(ym) and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call"):
+            m_ = tok["mint"]
+            with self.lock:
+                if m_ not in self.state["watch"] and len(self.state["watch"]) < int(self.cfg["watch_max"]):
+                    self.state["watch"][m_] = {"symbol": tok.get("symbol"), "t0": time.time(), "px0": tok["price_usd"],
+                                               "liq0": tok.get("liq_usd"), "looks": 0, "last_look": 0.0, "hi": 0.0, "lo": 0.0,
+                                               "age0": float(age), "watch_for": f"launch {float(age):.0f} min old: wait until {float(ym):.0f}+ min and moving",
+                                               "src": {k: v for k, v in (tok.get("_src") or {}).items() if k != "score_parts"}}
+            self._nope("young_watch")
             return
         cw = self._chart(tok, ttl=180) if reoffer else self._chart(tok)   # follow-ups: one candle fetch per coin per 3 min
         if cw:
