@@ -311,3 +311,27 @@ def test_blocked_peak_and_giveback_asks_are_retried(desk, monkeypatch):
     at(1.09, True)     # half giveback while busy
     at(1.10, False)    # retried
     assert moments == ["running (new high)", "giving back half of the run"]
+
+
+def test_activity_word_and_prompt():
+    from desk.aitrader import activity, coin_view, SYSTEM
+    assert activity({"vol_5m": 361, "vol_1h": 9000}) == "asleep"
+    assert activity({"vol_5m": 3000, "vol_1h": 30000}) == "quiet"
+    assert activity({"vol_5m": 8000, "vol_1h": 60000}) == "normal"
+    assert activity({"vol_5m": 25000, "vol_1h": 90000}) == "busy"
+    assert coin_view({"vol_5m": 88, "vol_1h": 2900})["activity"] == "asleep"
+    assert "AWAKE" in SYSTEM
+
+
+def test_old_playbook_is_rewritten_once_after_a_prompt_change(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [])
+    ai.state["playbook"] = {"rules": [{"id": "R1", "rule": "only buy when data is recorded"}], "version": 1}
+    ai.state["closed"] = [{"pnl_usd": -1.0}] * 5
+    ai._start = lambda: None
+    ai.mark(lookup=lambda m: {})
+    assert ("playbook",) in ai.learn_todo
+    ai.learn_todo.clear()
+    ai.state["pb_rev"] = __import__("desk.aitrader", fromlist=["PB_REV"]).PB_REV
+    ai._boot_pb = False
+    ai.mark(lookup=lambda m: {})
+    assert ("playbook",) not in ai.learn_todo

@@ -48,7 +48,14 @@ SYSTEM = (
     "arriving, pool rising since we first saw it). Go smaller or shorter when the crowd is shrinking, one or two wallets make "
     "the move, or the price sits flat while heavy selling goes through (that is distribution: treat it like a rug). A dev "
     "who sold most of their bag is a warning; a dev still holding is neutral. X/Twitter talk (when shown) may only add size "
-    "or hold time and is never a reason to skip: no X talk is NOT bad. Give one short plain-English reason.")
+    "or hold time and is never a reason to skip: no X talk is NOT bad. "
+    "Only trade coins that are AWAKE (coin 'activity' normal or busy): buys ahead of sells on a handful of trades or a few "
+    "hundred dollars of 5m volume means nothing (Dec 9 noon: ATOMS, Engrave, BITCOINER, mihao and OPCAT were bought asleep "
+    "on 'buys 6 vs 2' and none went green). The trade you want is a busy coin that pulled back and is making a floor. "
+    "Missing data (unknown stage or age, no live tape) is never on its own a reason to buy or to skip. "
+    "Give one short plain-English reason.")
+
+PB_REV = 2   # bump to force one playbook rewrite at the next start
 
 LEARN_NOTE = (
     " Everything above is a set of STARTING HINTS from your owner, not fixed law. You learn: after every trade you write "
@@ -103,7 +110,28 @@ def coin_view(tok):
     out = {k: (_r(tok.get(k), 8) if isinstance(tok.get(k), (int, float)) else tok.get(k)) for k in keys if tok.get(k) is not None}
     if tok.get("price_usd") and tok.get("liq_usd") and tok.get("mcap"):
         out["pool_vs_mcap"] = _r(tok["liq_usd"] / tok["mcap"], 3)
+    act = activity(tok)
+    if act:
+        out["activity"] = act
     return out
+
+
+def activity(tok):
+    """How awake the coin is right now, in one word (hourly review Dec 9 noon: the AI kept buying asleep coins, e.g. ATOMS
+    $361/5m, Engrave $88/5m, on 'buys 6 vs 2'; none went green). asleep / quiet / normal / busy from 5m volume in $ and
+    5m volume vs the coin's own 1h pace."""
+    v5, v1 = tok.get("vol_5m"), tok.get("vol_1h")
+    if v5 is None:
+        return None
+    v5 = float(v5 or 0)
+    pace = v5 / (float(v1) / 12) if v1 else None
+    if v5 < 1000 or (pace is not None and pace < 0.3):
+        return "asleep"
+    if v5 < 5000 or (pace is not None and pace < 0.7):
+        return "quiet"
+    if v5 >= 20000 or (pace is not None and pace >= 2.0):
+        return "busy"
+    return "normal"
 
 
 def tape_view(desk, mint, now=None):
@@ -473,7 +501,7 @@ class AITrader:
                  "last_seen": time.time(), "high": tok["price_usd"], "asks": [], "dipped": False,
                  "src": tok.get("_src") or {}, "x": x, "size_pct": size_pct, "dev_seller": bool(dev_seller),
                  "rules_used": tok.get("_rules_used") or [], "tape_at_buy": tape or {}, "reoffer": tok.get("_reoffer", 0),
-                 "age0": tok.get("pair_age_min"), "stage0": tok.get("stage"), "chg5_0": tok.get("chg_5m"),
+                 "age0": tok.get("pair_age_min"), "stage0": tok.get("stage"), "act0": activity(tok), "chg5_0": tok.get("chg_5m"),
                  "dev_net_sol": _dev_net(tape), "dev_sold0": ((tape or {}).get("dev") or {}).get("sold_sol")
                  if isinstance((tape or {}).get("dev"), dict) else None,
                  "tape0": {k: (tape or {}).get(k) for k in ("30s", "5m", "new_buyers_10m", "dev") if (tape or {}).get(k) is not None}}
@@ -492,7 +520,10 @@ class AITrader:
         """Called from the desk's mark loop: price the AI positions, run the code safety exits, queue AI hold checks."""
         with self.lock:
             mints = list(self.state["open"])
-            boot = (not self.state.get("playbook") and len(self.state.get("closed") or []) >= 3
+            # PB_REV: a forced rewrite after a prompt change (Dec 9 noon: playbook v1 rule R1 'only buy when stage/age/tape are
+            # recorded' was a data rule that steered buys to asleep coins; #154 bans such rules but v1 stayed live)
+            boot = ((not self.state.get("playbook") or self.state.get("pb_rev") != PB_REV)
+                    and len(self.state.get("closed") or []) >= 3
                     and not getattr(self, "_boot_pb", False) and self.ready())
             if boot:   # first playbook from the trades it already has, instead of waiting for 8 more closes
                 self._boot_pb = True
@@ -637,7 +668,7 @@ class AITrader:
                    "high_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1), "src": p.get("src") or {},
                    "x_heat": (p.get("x") or {}).get("heat"), "size_pct": p.get("size_pct"),
                    "dev_net_sol": p.get("dev_net_sol"), "dev_seller": p.get("dev_seller"),
-                   "rules_used": p.get("rules_used") or [], "pair_age_min": p.get("age0"), "stage": p.get("stage0"),
+                   "rules_used": p.get("rules_used") or [], "pair_age_min": p.get("age0"), "stage": p.get("stage0"), "activity": p.get("act0"),
                    "reoffer": p.get("reoffer", 0)}
             # grading (Grok #8): rugs count at -99% on the part still held, same as the rules bot's scorecard
             if reason.startswith("safety: rug") or reason.startswith("safety: pool drained"):
@@ -733,7 +764,7 @@ class AITrader:
         body = {"your_recent_trades": n, "net_usd": round(sum(r.get("pnl_usd_rug99", r["pnl_usd"]) for r in rows), 2),
                 "wins": sum(1 for r in rows if r["pnl_usd"] > 0),
                 "by_plan": grp(lambda r: r.get("plan")), "by_stage": grp(lambda r: r.get("stage") or "unknown"),
-                "by_pair_age": grp(age), "by_x_heat": grp(lambda r: r.get("x_heat") or "not read"),
+                "by_pair_age": grp(age), "by_activity_at_buy": grp(lambda r: r.get("activity") or "unknown"), "by_x_heat": grp(lambda r: r.get("x_heat") or "not read"),
                 "rule_records": st, "losing_rules_must_drop_or_fix": losing, "current_playbook": old,
                 "lessons_newest_first": [f"{l['symbol']} {l['result_pct']:+.0f}%: {l['lesson']}"
                                          for l in (self.state.get("lessons") or [])[-40:][::-1]]}
@@ -758,6 +789,7 @@ class AITrader:
                 hist = (hist + [{k: self.state["playbook"].get(k) for k in ("at", "version", "summary", "rules")}])[-10:]
             self.state["playbook_history"] = hist
             self.state["playbook"] = pbk
+            self.state["pb_rev"] = PB_REV
             self._save()
         log.info("AI_PLAYBOOK %s", json.dumps(pbk))
         new = sum(1 for r in rules if r["status"] == "new")
