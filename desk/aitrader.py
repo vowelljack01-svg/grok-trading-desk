@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -434,6 +434,12 @@ class AITrader:
             # skipped stays queued for 60 min and is called again only at a better moment - chart 'floor is forming' and the
             # coin awake (checked in _entry before any AI call). A vertical skip also waits for a price under the skip price.
             sv = None if watch_note else self.skipped_vertical.get(m)
+            # NO QUICK RE-BUYS (Jack Dec 9: "buy once"; 5:12 PM CT Cupsey sold 4:25 PM -12.8%, bought again 4:34 PM, now ~-28%)
+            rb = float(self.cfg.get("rebuy_block_min", 60))
+            if rb and any(r.get("mint") == m and r.get("closed_at") and
+                          clock.now().timestamp() - clock.parse(r["closed_at"]).timestamp() < rb * 60 for r in (self.state.get("closed") or [])[-60:]):
+                self._nope("sold_recently")
+                return False
             if m in self.state["watch"] and not watch_note:
                 self._nope("watching")   # watched coins come back through watch_tick with what changed
                 return False
