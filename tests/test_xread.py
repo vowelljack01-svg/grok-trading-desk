@@ -166,3 +166,13 @@ def test_hot_on_truncated_read_is_unverified():
     p1 = {"tweets": [{"author": {"userName": f"n{i}"}, "createdAt": ct(30 * i)} for i in range(4)], "has_next_page": True, "next_cursor": "p2"}
     out = xread.early_authors("MINTtrunc", now - 7200, {"xread": {"max_pages": 1}}, fetch=lambda q, cur=None: p1, now=now)
     assert out["heat"] == "hot_unverified" and out["heat_complete"] is False
+
+
+def test_empty_read_rechecked_after_2_min():
+    """STRKFUN Dec 9: a cached 0-post read hid two CA posts at buy time. Empty reads re-check after 2 min; full ones keep 10."""
+    t = {"posts": [{"author": {"userName": "a"}, "createdAt": "Wed Dec 09 21:30:49 +0000 2026"}]}
+    r = xread.early_authors("MINTempty", 0, {}, fetch=lambda q: {"tweets": []}, now=1000.0)
+    assert r["posts"] == 0
+    assert xread.early_authors("MINTempty", 0, {}, fetch=lambda q: {"tweets": t["posts"]}, now=1060.0)["posts"] == 0  # 1 min: cached
+    assert xread.early_authors("MINTempty", 0, {}, fetch=lambda q: {"tweets": t["posts"]}, now=1130.0)["posts"] == 1  # >2 min: re-read
+    assert xread.early_authors("MINTempty", 0, {}, fetch=lambda q: {"tweets": []}, now=1400.0)["posts"] == 1  # non-empty: 10 min
