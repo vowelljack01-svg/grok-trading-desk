@@ -280,5 +280,7 @@
   "telegram": {
     "digest_seconds": 3600,
     "_note": "Dec 8 (Jack: too busy): one simple card every hour (no spam) (money since reset, trend, hour-by-hour bars, open trades) plus a one-line BUY/SELL per trade."
-  }
+  },
+  "hold_state": {"enabled": true, "_note": "Dec 9 (Claude+Grok #8): safe = pair >= 45 min old and not a re-entry within 60 min of closing the same coin. All 21 quick-exit rugs since the reset were risk-state. Deep holds need the safe state."},
+  "seasoned_hold": {"enabled": true, "_note": "Dec 9 (Jack: learn to hold): safe-state graduated trades hold through dips (-40 floor, rug/LP/dev/dead exits only), +10% seen -> stop +6%. Study: 34 safe quick exits, 0 rugs, hold-to-+10 -$2.34 (to +5 -$6.11) vs -$13.73 actual."}
 }

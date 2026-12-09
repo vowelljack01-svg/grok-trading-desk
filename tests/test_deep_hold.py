@@ -74,3 +74,28 @@ def test_no_deep_hold_right_after_a_rug_size_dump():
     t = {"trade_style": "core_hold", "liq_at_entry": 17000.0, "entry_tape": {"sell_sol": 32.5}}   # Whopper: 1.9 per $1k
     assert deep_hold_plan(t, {}) is None
     assert deep_hold_plan(dict(t, entry_tape={"sell_sol": 5.0}), {}) is not None
+
+
+def test_hold_state_and_seasoned_plan():
+    from desk import agents
+
+    class DB:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def trades(self, *a, **k):
+            return self.rows
+
+    class D:
+        def __init__(self, rows):
+            self.db = DB(rows)
+
+    t = {"mint": "m", "entry_pair_age_min": 80, "stage": "graduated", "liq_at_entry": 20000, "entry_tape": {"sell_sol": 2}}
+    on = {"hold_state": {"enabled": True}, "seasoned_hold": {"enabled": True}}
+    assert agents.hold_state(D([]), t, on)["state"] == "safe"
+    assert agents.hold_state(D([{"id": "old"}]), t, {})["state"] == "risk"          # re-entry within 60 min
+    assert agents.hold_state(D([]), {**t, "entry_pair_age_min": 20}, {})["state"] == "risk"   # new pair
+    p = agents.seasoned_hold_plan(t, on)
+    assert p and p["floor_pct"] == 40 and p["profit_locks"][0] == [10.0, 6.0]
+    assert agents.seasoned_hold_plan({**t, "entry_tape": {"sell_sol": 30}}, on) is None      # just dumped
+    assert agents.seasoned_hold_plan({**t, "stage": "bonding_curve"}, on) is None
