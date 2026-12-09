@@ -55,11 +55,11 @@ def test_retweet_wave_and_paging():
     pages = {None: {"tweets": [{"author": {"userName": f"a{i}"}, "createdAt": ct(10 * i)} for i in range(20)],
                     "has_next_page": True, "next_cursor": "c2"},
              "c2": {"tweets": [{"author": {"userName": f"a{i}"}, "createdAt": ct(900 + i)} for i in range(5)],
-                    "has_next_page": True, "next_cursor": "c3"}}
+                    "has_next_page": True, "next_cursor": "c3"},
+             "c3": {"tweets": [{"author": {"userName": "a5"}, "createdAt": ct(1800)}], "has_next_page": False}}
     out = xread.early_authors("MINTpage", now - 7200, {}, fetch=lambda q, cur=None: pages[cur], now=now)
-    assert out["pages"] == 2 and out["growth_ok"] and out["new_10m"] == 15   # a0..a4 posted 15 min ago too
-    one = {None: {"tweets": pages[None]["tweets"], "has_next_page": True, "next_cursor": "c2"}}
-    out = xread.early_authors("MINTcap", now - 7200, {"xread": {"max_pages": 1}}, fetch=lambda q, cur=None: one[cur], now=now)
-    assert not out["growth_ok"]
+    assert out["pages"] == 3 and out["growth_ok"] and out["new_10m"] == 14   # a0..a4 posted at -15 min, a5 at -30 min
+    out = xread.early_authors("MINTcap", now - 7200, {"xread": {"max_pages": 2}}, fetch=lambda q, cur=None: pages[cur], now=now)
+    assert not out["growth_ok"] and out["new_10m"] == 15   # a5's -30 min post (page 3) unread: looks new, so no +10
     from desk import plans
     assert plans.score({"mcap": 1e5, "liq_usd": 2.5e4}, None, {"new_10m": 20, "growth_ok": False})["parts"].get("x_growth") is None

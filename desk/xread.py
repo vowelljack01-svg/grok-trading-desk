@@ -81,13 +81,10 @@ def early_authors(mint, since_ts, cfg=None, fetch=None, now=None, until_ts=None)
     try:
         d = _get()
         tweets = list((d or {}).get("tweets") or [])
-        # Grok #8 (11:30Z): with only the newest page, an author whose earlier post fell off looks new. Page back (max 3)
-        # while the oldest post read is still inside the 10-min growth window.
+        # Grok #8 (11:30Z, 11:33Z): an author whose earlier post was not read looks new, so "new" is only known when the
+        # read reaches the query start (since_ts). Page to the end, capped (max_pages); growth_ok only if it got there.
         pages = 1
-        while (d or {}).get("has_next_page") and (d or {}).get("next_cursor") and pages < int(c.get("max_pages", 3)):
-            olds = [x for x in (_ts(tw.get("createdAt")) for tw in tweets) if x is not None]
-            if olds and min(olds) < end - 600:
-                break
+        while (d or {}).get("has_next_page") and (d or {}).get("next_cursor") and pages < int(c.get("max_pages", 5)):
             d = _get(d["next_cursor"])
             tweets += (d or {}).get("tweets") or []
             pages += 1
@@ -96,8 +93,7 @@ def early_authors(mint, since_ts, cfg=None, fetch=None, now=None, until_ts=None)
         return None
     if fetch is None:
         _charge(len(tweets))
-    olds = [x for x in (_ts(tw.get("createdAt")) for tw in tweets) if x is not None]
-    window_covered = not (d or {}).get("has_next_page") or (bool(olds) and min(olds) < end - 600)
+    window_covered = not (d or {}).get("has_next_page")
     handles, first = [], {}
     for tw in tweets:
         a = (tw.get("author") or {}).get("userName") or (tw.get("author") or {}).get("id")
