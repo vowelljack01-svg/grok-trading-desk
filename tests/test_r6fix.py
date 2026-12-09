@@ -15,8 +15,10 @@ def test_profit_lock_ratchets_stop_live(desk):
     assert t["exit_variant"] == "conviction_runner_v2"
     desk.md.toks[MINT] = tok(0.0125)        # +25%: partial taken, stop ratchets to +2%
     desk.mark_cycle()
+    desk.mark_cycle()                       # high confirmed by the next mark
     assert t["id"] in desk.book.open and t["stop"] == pytest.approx(0.0102)
     desk.md.toks[MINT] = tok(0.0138)        # +38%: stop to +15%
+    desk.mark_cycle()
     desk.mark_cycle()
     assert t["stop"] == pytest.approx(0.0115)
     desk.md.toks[MINT] = tok(0.0112)        # falls back: out at the lock, not at -15%

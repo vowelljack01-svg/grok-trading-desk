@@ -10,6 +10,7 @@ def test_simple_build_empty_and_with_trades(desk):
     desk.scan_cycle()
     desk.md.toks[MINT] = tok(0.0135)
     desk.mark_cycle()
+    desk.mark_cycle()   # a high counts once the next mark confirms it
     advance(5)
     desk.md.toks[MINT] = tok(0.0110)
     desk.mark_cycle()

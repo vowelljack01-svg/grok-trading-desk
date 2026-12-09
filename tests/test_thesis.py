@@ -80,3 +80,20 @@ def test_floor_and_crowd_lost_breaks_even_with_volume_and_flow():
     assert why is None and not ch["floor"] and not ch["crowd"] and ch["story"] and ch["flow"]
     why, _ = thesis.read(t, tok, 0.77, 25.5)
     assert why and "floor" in why and "crowd" in why
+
+
+def test_scan_mark_spike_cannot_arm_trail():
+    # RUMORS Dec 9 (Grok #8 15:03Z): +5% then a +32% single mark then +2% -> today the trail arms at +32 and sells at +2
+    from desk import strategy
+    cfg = {"strategy": {"stop_pct": 12.0, "lock_grace_min": 0, "time_stop_minutes": 999}}
+    pos = {"entry_ref": 1.0, "stop": 0.6, "activation_price": 1.15, "trail_pct": 10.0, "high_water": 1.0, "last_mark": 1.0}
+    for px in (1.05, 1.32, 1.02):
+        r, _ = strategy.check_exit(pos, px, 10.0, cfg, high_px=pos["last_mark"])
+        pos["last_mark"] = px
+        assert r is None
+    assert abs(pos["high_water"] - 1.05) < 1e-9 and not pos.get("trail_armed")
+    # a high confirmed by the next mark does count
+    for px in (1.30, 1.31):
+        strategy.check_exit(pos, px, 11.0, cfg, high_px=pos["last_mark"])
+        pos["last_mark"] = px
+    assert abs(pos["high_water"] - 1.30) < 1e-9 and pos.get("trail_armed")

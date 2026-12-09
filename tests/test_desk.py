@@ -151,10 +151,13 @@ def test_trail_arms_and_exits(desk):
     assert not desk.book.open[t["id"]]["trail_armed"]
     desk.md.toks[MINT] = tok(0.0135)          # +35% >= activation
     desk.mark_cycle()
+    assert not desk.book.open[t["id"]]["trail_armed"]   # one mark is not a confirmed high
+    desk.mark_cycle()
     p = desk.book.open[t["id"]]
     assert p["trail_armed"] and p["trail_stop"] == pytest.approx(0.0135 * 0.9)
     advance(60)                                # time stop no longer applies once armed
     desk.md.toks[MINT] = tok(0.0140)
+    desk.mark_cycle()
     desk.mark_cycle()
     assert t["id"] in desk.book.open
     desk.md.toks[MINT] = tok(0.0128)           # 0.0140*0.9 = 0.0126 -> not yet

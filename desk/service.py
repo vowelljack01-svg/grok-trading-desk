@@ -424,7 +424,8 @@ class Desk:
                                                       f"liquidity collapsed ({strategy.kfmt(liq)})"))
                     continue
                 was_armed = t.get("trail_armed")
-                reason, px = strategy.check_exit(t, mid, minutes_open, self.cfg, low=low)
+                # confirmed high on the scan path too (#79-#81 rule; Grok #8 15:03Z): a new high counts only up to the previous mark
+                reason, px = strategy.check_exit(t, mid, minutes_open, self.cfg, low=low, high_px=t.get("last_mark") or mid)
                 if reason and reason.startswith("stop loss") and (t.get("strategy") or "pump") == "pump":
                     # REASON TO HOLD (desk/holdreason.py): a dip with the evidence intact is held instead of sold
                     hold, note = self.hold_check(t, tok, mid)
