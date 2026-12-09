@@ -73,7 +73,7 @@ FEATURE_COLS = {  # per-trade learning features (added by migration on existing 
     "partial_taken": "INTEGER", "realized_usd": "{real}", "sell_spike_ratio": "{real}",
     "entry_vol_5m": "{real}", "vol_fade_frac": "{real}", "entry_candles": "TEXT", "entry_flow": "TEXT",
     "conviction": "{real}", "conviction_level": "TEXT", "conviction_top": "TEXT", "conviction_features": "TEXT",
-    "trade_style": "TEXT", "exit_buys_5m": "INTEGER", "exit_sells_5m": "INTEGER", "outcome_cause": "TEXT",
+    "trade_style": "TEXT", "hold_state": "TEXT", "exit_buys_5m": "INTEGER", "exit_sells_5m": "INTEGER", "outcome_cause": "TEXT",
     "outcome_factors": "TEXT", "obs_key": "TEXT", "deep_hold": "INTEGER", "deep_floor_pct": "{real}",
     # consistency upgrades (Dec 7): market heat at entry, rolling-edge multiplier, rug hard-skip version
     "regime_heat": "{real}", "regime_mult": "{real}", "edge_mult": "{real}",

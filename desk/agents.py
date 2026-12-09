@@ -597,7 +597,13 @@ class Executor(_Agent):
                          partial_frac=None, profit_locks=ch["profit_locks"], sell_spike_ratio=None, vol_fade_frac=None,
                          trade_style="core_hold")
             trade["entry_tape"] = {**trade["entry_tape"], "core": ch["why"]}
-        dh = deep_hold_plan(trade, self.cfg)
+        hs = hold_state(self.desk, trade, self.cfg)
+        trade["hold_state"] = hs["state"]
+        dh = deep_hold_plan(trade, self.cfg) if hs["state"] == "safe" or not hs["gate"] else None
+        if not dh and hs["state"] == "safe":
+            dh = seasoned_hold_plan(trade, self.cfg)
+            if dh:
+                trade["trade_style"] = trade.get("trade_style") or "seasoned_hold"
         if dh:   # DEEP HOLD (Jack, Dec 8 6:48 PM CT): conviction coins ride 40-70% drawdowns; exits on thesis break only
             trade.update(stop=base * (1 - dh["floor_pct"] / 100), activation_price=base * (1 + dh["activation_pct"] / 100),
                          trail_pct=dh["trail_pct"], time_stop_minutes=dh["time_stop_minutes"], partial_tp_pct=None,
@@ -721,6 +727,47 @@ def deep_hold_plan(trade, cfg):
     liq = float(trade.get("liq_at_entry") or 0)
     if liq > 0 and float(tp.get("sell_sol") or 0) / (liq / 1000) >= float(c.get("dump_ratio", 1.0)):
         return None
+    return c
+
+
+HOLD_STATE = {"enabled": False, "min_age_min": 45.0, "reentry_min": 60.0}
+
+# SEASONED HOLD (Jack, Dec 9 4:00 AM CT: "stop jumping in and out ... learn to hold ... have a reason to hold").
+# Study (Claude + Grok #8, 130 trades held <10 min since the Dec 8 reset, 30 min after exit): 77/98 losers traded back above
+# our fill, but blind holding lost more (-$151 vs -$62) because 21 rugged. Every rug was a NEW pair (<45 min old) or a
+# RE-ENTRY within 60 min of closing the same coin. Safe state (pair >= 45 min, not a re-entry): 34 trades, 0 rugs, hold-to-+5
+# -$6.11 vs -$13.73 actual (better both halves, Grok). So safe-state trades get the deep-hold exits (no -12 stop, no
+# sell-flow / spike / fade / smart-money exits; rug dump, LP pulled, dev out and dead coin still close) with a -40 floor and
+# an early rung that banks the recovery: +10% seen -> stop at +6% (safe state: +10 target -$2.34 vs +5 -$6.11 vs -$13.73).
+SEASONED_HOLD = {"enabled": False, "floor_pct": 40.0, "activation_pct": 50.0, "trail_pct": 25.0, "time_stop_minutes": 240,
+                 "profit_locks": [[10.0, 6.0], [20.0, 12.0], [35.0, 22.0], [50.0, 30.0], [100.0, 50.0], [200.0, 120.0]]}
+
+
+def hold_state(desk, trade, cfg):
+    """'safe' = pair >= min_age_min old and not a re-entry within reentry_min of closing the same coin; else 'risk'.
+    gate: when on, deep holds (core/runner/meta) also need the safe state (11 of 21 quick-exit rugs were re-entries)."""
+    c = {**HOLD_STATE, **((cfg or {}).get("hold_state") or {})}
+    age = trade.get("entry_pair_age_min")
+    reentry = False
+    try:
+        since = clock.iso(clock.now() - datetime.timedelta(minutes=c["reentry_min"]))
+        rows = desk.db.trades("mint=? AND status='closed' AND closed_at >= ?", (trade.get("mint"), since), limit=1)
+        reentry = bool(rows)
+    except Exception:
+        pass
+    safe = age is not None and float(age) >= c["min_age_min"] and not reentry
+    return {"state": "safe" if safe else "risk", "gate": bool(c["enabled"]), "reentry": reentry}
+
+
+def seasoned_hold_plan(trade, cfg):
+    c = {**SEASONED_HOLD, **((cfg or {}).get("seasoned_hold") or {})}
+    if not c["enabled"] or trade.get("stage") != "graduated":
+        return None
+    d = {**DEEP_HOLD, **((cfg or {}).get("deep_hold") or {})}
+    tp = trade.get("entry_tape") or {}
+    liq = float(trade.get("liq_at_entry") or 0)
+    if liq > 0 and float(tp.get("sell_sol") or 0) / (liq / 1000) >= float(d.get("dump_ratio", 1.0)):
+        return None   # just after a rug-size dump: normal exits
     return c
 
 

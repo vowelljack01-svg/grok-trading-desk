@@ -8,7 +8,7 @@ log = logging.getLogger("desk.trades")
 
 FIELDS = ("id", "symbol", "mint", "stage", "strategy", "playbook", "round", "opened_at", "closed_at", "size_usd",
           "pnl_usd", "pnl_pct", "fees_usd", "entry_ref", "fill_price", "exit_price", "exit_reason", "mfe_pct", "mae_pct",
-          "liq_at_entry", "mcap_at_entry", "p_runner", "conv_tier", "trade_style", "deep_hold", "tuner_explore",
+          "liq_at_entry", "mcap_at_entry", "p_runner", "conv_tier", "trade_style", "deep_hold", "hold_state", "tuner_explore",
           # entry features (entry study): what the coin looked like when the bot bought
           "entry_chg_5m", "entry_chg_1h", "entry_vol_5m", "entry_vol_1h", "entry_pair_age_min", "entry_buys_5m",
           "entry_sells_5m", "entry_dist_high", "entry_score", "decision", "confirmed", "conviction", "conviction_level",
