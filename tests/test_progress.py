@@ -80,7 +80,7 @@ def test_daily_scorecard_once_per_day(desk, monkeypatch):
     msgs = []
     while not f.out.empty():
         msgs.append(f.out.get()[2])
-    assert len(msgs) == 1 and "Daily scorecard" in msgs[0]
+    assert len(msgs) == 1 and "Day end" in msgs[0] and "RULES BOT" in msgs[0]
 
 
 def test_rounds_inferred_and_tagged(desk):

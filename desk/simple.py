@@ -109,3 +109,74 @@ def card(desk, open_rows=None, title=None):
             f"{o['symbol']} {o['pnl_pct']:+.0f}%" + (f" [{LABEL.get(o['plan'], o['plan'])}]" if o.get("plan") else "")
             for o in open_rows[:8]))
     return "\n".join(lines)
+
+
+def board(desk, open_rows=None):
+    """TWO SCOREBOARDS (Jack, Dec 9 10:53 AM CT: "refresh the dashboard and the Telegram bot so it's not confusing"):
+    the AI trader and the rules bot side by side, each with today's money, trades, win rate, open and last trades."""
+    s = build(desk)
+    T = s["today"]
+    tod_rows = []
+    try:
+        z = ZoneInfo(desk.cfg.get("timezone", "America/Chicago"))
+        today = clock.now().astimezone(z).date()
+        rows = desk.db.trades("status='closed'", order="closed_at DESC", limit=200)
+        tod_rows = [t for t in rows if clock.parse(t["closed_at"]).astimezone(z).date() == today]
+    except Exception:
+        pass
+    try:
+        total = desk.rounds.all_time_pnl()
+    except Exception:
+        total = None
+    if open_rows is None:
+        try:
+            open_rows = desk.summary().get("open") or []
+        except Exception:
+            open_rows = []
+    rules = {"name": "Rules bot", "today_pnl_usd": T["pnl_usd"], "today_trades": T["trades"], "today_win_rate": T["win_rate"],
+             "total_pnl_usd": round(total, 2) if total is not None else None,
+             "open": [{"symbol": o.get("symbol"), "url": o.get("url"), "pnl_pct": o.get("pnl_pct"), "pnl_usd": o.get("pnl_usd"),
+                       "size_usd": o.get("size_usd")} for o in open_rows],
+             "recent": [{"symbol": t.get("symbol"), "url": t.get("url"), "pnl_pct": t.get("pnl_pct"), "pnl_usd": t.get("pnl_usd"),
+                         "why": short_reason(t.get("exit_reason"))} for t in tod_rows[:6]]}
+    ai = None
+    A = s.get("ai")
+    if A:
+        AT = A.get("today") or {}
+        n = AT.get("trades") or 0
+        ai = {"name": "AI trader", "today_pnl_usd": AT.get("pnl_usd", 0.0), "today_trades": n,
+              "today_win_rate": round((AT.get("wins") or 0) / n * 100) if n else None, "total_pnl_usd": A.get("pnl_usd"),
+              "open": [{"symbol": o.get("symbol"), "pnl_pct": o.get("pnl_pct"), "size_usd": o.get("size_usd"), "plan": o.get("plan")}
+                       for o in A.get("open") or []],
+              "recent": [{"symbol": r.get("symbol"), "pnl_pct": r.get("pnl_pct"), "pnl_usd": r.get("pnl_usd"),
+                          "why": short_reason(r.get("exit_reason"))} for r in (A.get("recent") or [])[:6]],
+              "note": ("AI budget used up for today" if A.get("capped") else ("waiting for the API key" if A.get("ready") is False else ""))}
+    return {"label": T["label"], "ai": ai, "rules": rules}
+
+
+def short_reason(r):
+    r = str(r or "")
+    for p in ("AI sell: ", "AI trim: "):
+        if r.startswith(p):
+            r = r[len(p):]
+    return r.split(" (")[0].split(" - ")[0][:90]
+
+
+def _m(x):
+    return "–" if x is None else f"{'+' if x >= 0 else '-'}${abs(x):.2f}"
+
+
+def board_card(desk, title=None, open_rows=None):
+    """Telegram version of the two scoreboards: two short blocks, nothing else."""
+    b = board(desk, open_rows)
+    out = [title or f"⏱ <b>{clock.local_str(clock.iso(), desk.cfg, '%I:%M %p').lstrip('0')}</b> · paper · today"]
+    for icon, side in (("🤖", b["ai"]), ("📐", b["rules"])):
+        if not side:
+            continue
+        wr = f" · {side['today_win_rate']}% won" if side["today_win_rate"] is not None else ""
+        out.append(f"{icon} <b>{side['name'].upper()}</b>: <b>{_m(side['today_pnl_usd'])}</b> today · {side['today_trades']} trades{wr}"
+                   + (f" · total {_m(side['total_pnl_usd'])}" if side.get("total_pnl_usd") is not None else ""))
+        if side["open"]:
+            out.append("   open: " + ", ".join(f"{o['symbol']} {o['pnl_pct']:+.0f}%" for o in side["open"][:6]
+                                                if o.get("pnl_pct") is not None))
+    return "\n".join(out)

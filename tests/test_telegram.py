@@ -73,7 +73,7 @@ def test_buy_and_sell_detected_once(desk):
     desk.db.upsert_trade(t)
     f._check_trades()
     msgs = drain(f)
-    assert len(msgs) == 1 and "SELL" in msgs[0] and "-$1.30" in msgs[0] and "-12.7%" in msgs[0] and "since reset" in msgs[0]
+    assert len(msgs) == 1 and "SELL" in msgs[0] and "-$1.30" in msgs[0] and "-12.7%" in msgs[0] and "RULES" in msgs[0] and "stop loss" in msgs[0]
 
 
 def test_open_and_close_between_polls_sends_both(desk):
@@ -111,8 +111,8 @@ def test_commands_only_from_owner(desk):
 def test_digest_and_startup_render(desk):
     f = mk(desk)
     d = f.digest_text()
-    assert "Since reset" in d and "Scanned" not in d   # simple card (Dec 8)
-    assert "Since reset" in f.cmd_status() and "Health" in f.cmd_status()
+    assert "AI TRADER" in d and "RULES BOT" in d and "Scanned" not in d   # two scoreboards (Dec 9)
+    assert "RULES BOT" in f.cmd_status() and "Status" in f.cmd_status()
     assert "PAPER" in f.startup_text()
 
 
@@ -169,7 +169,7 @@ def test_chart_png_and_photo_card(desk):
     f.send_card(f.digest_text())
     item = drain(f)[0]
     assert isinstance(item, tuple) and item[0] == "photo" and item[1][:4] == b"\x89PNG"
-    assert f._send_photo(item[1], item[2]) is True and api.photos and "Since reset" in api.photos[0][1]
+    assert f._send_photo(item[1], item[2]) is True and api.photos and "RULES BOT" in api.photos[0][1]
     f2 = mk(desk)   # api without photo support -> plain text card
     f2.send_card("hello")
     assert drain(f2) == ["hello"]
@@ -210,3 +210,12 @@ def test_manual_buy_reports_skip_reason(desk):
     f.cmd_buy(MINT)
     desk.scan_cycle()
     assert any("no price" in m for m in drain(f) if isinstance(m, str))
+
+
+def test_data_source_hiccups_are_not_sent(desk):
+    f = mk(desk)
+    f._debounce_health({"scanerr:gecko": "gecko scan errors", "src:api.dexscreener.com": "dex failing"})
+    for e in f.health_state.values():
+        e["first_bad"] -= 600   # 10 minutes of 429s: still quiet
+    f._debounce_health({"scanerr:gecko": "gecko scan errors", "src:api.dexscreener.com": "dex failing"})
+    assert drain(f) == []
