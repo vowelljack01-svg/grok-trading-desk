@@ -84,7 +84,9 @@ class Judge:
         """Called from the mark loop. Queues a judgment at the key moments; never blocks."""
         if not self.ready() or not mid or not t.get("entry_ref"):
             return None
-        js = t.setdefault("judge", [])
+        js = t.get("judge")
+        if not isinstance(js, list):   # a trade reloaded from the db has judge=None (setdefault would return None)
+            js = t["judge"] = []
         pct = (mid / t["entry_ref"] - 1) * 100
         why = None
         if not js:
