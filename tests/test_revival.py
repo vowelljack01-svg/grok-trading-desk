@@ -77,6 +77,7 @@ def test_enrich_age_from_oldest_pool():
 
 @pytest.fixture
 def rdesk(learning_cfg, tmp_path):
+    learning_cfg["revival"]["enabled"] = True   # the strategy is off in config.json (Dec 9 cleanup); its code is still tested
     from desk.service import Desk
     from desk.db import DB
     from conftest import FakeMD, Recorder
