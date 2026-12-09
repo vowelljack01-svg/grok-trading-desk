@@ -107,3 +107,8 @@ def test_rug_close_is_graded_at_minus_99(desk, monkeypatch):
     ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 0.4, "liq_usd": 29000}})
     row = ai.state["closed"][-1]
     assert row["rug"] and row["pnl_usd_rug99"] < row["pnl_usd"] and row["pnl_usd_rug99"] <= -0.98 * row["size_usd"]
+
+
+def test_prompt_says_skip_the_vertical_candle():
+    from desk.aitrader import SYSTEM
+    assert "Never buy the vertical candle" in SYSTEM and "SKIP" in SYSTEM
