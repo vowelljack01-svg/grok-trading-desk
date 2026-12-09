@@ -244,6 +244,7 @@ class AITrader:
         self.thread, self.client = None, None
         self.asked = {}           # mint -> last time the AI was asked to buy it
         self.first_liq = {}       # mint -> (first time considered, pool USD then): pool trend for the AI
+        self.call_log = []        # calls waiting for their 30-min grade (Grok #8 19:23Z)
         self.x_reads = {"day": None, "n": 0}
         self.skipped_vertical = {}   # mint -> (time, price) when skipped as too vertical (re-offer on a pullback)
         self.learn_todo = []      # lesson / playbook jobs run before new candidates
@@ -406,8 +407,48 @@ class AITrader:
         tok["_src"] = src or {}
         ok = self._put(("entry", tok, snap))
         if ok:
-            self._count_call("offered", (src or {}).get("signal") or "scan")
+            trig = "follow_up" if snap_note else ((src or {}).get("signal") or "scan")
+            self._count_call("offered", trig)
+            with self.lock:
+                self.call_log.append({"mint": m, "symbol": tok.get("symbol"), "t": now, "px": tok["price_usd"], "trigger": trig})
+                if len(self.call_log) > 3000:
+                    del self.call_log[:1000]
         return ok
+
+    def grade_calls(self, lookup=None, now=None):
+        """CALL GRADE (Grok #8 19:23Z): every call, bought or not, is graded at its price 30 min after the call (rugs and
+        vanished coins -99%). Judges the call bot's sources on the calls they send, not on how the AI traded them.
+        Logs CALL_GRADE and keeps today's tally per trigger in state calls.graded."""
+        now = now or time.time()
+        with self.lock:
+            due = [c for c in self.call_log if now - c["t"] >= 1800][:40]
+            if not due:
+                return []
+            ids = {id(c) for c in due}
+            self.call_log = [c for c in self.call_log if id(c) not in ids]
+        try:
+            toks = (lookup or self.desk.md.lookup)(sorted({c["mint"] for c in due})) or {}
+        except Exception:
+            toks = {}
+        out = []
+        bought = {r.get("mint") for r in (self.state.get("closed") or [])[-300:]} | set(self.state["open"])
+        for c in due:
+            px = (toks.get(c["mint"]) or {}).get("price_usd")
+            pct = -99.0 if not px else max(-99.0, (px / c["px"] - 1) * 100)
+            rug = pct <= -90
+            g = {"symbol": c["symbol"], "mint": c["mint"], "trigger": c["trigger"], "pct_30m": round(pct, 1),
+                 "rug": rug, "bought": c["mint"] in bought}
+            out.append(g)
+            log.info("CALL_GRADE %s", json.dumps(g))
+            with self.lock:
+                cs = self.state.get("calls") or {}
+                gr = cs.setdefault("graded", {}).setdefault(c["trigger"][:24], {"n": 0, "sum_pct": 0.0, "up": 0, "rugs": 0})
+                gr["n"] += 1
+                gr["sum_pct"] = round(gr["sum_pct"] + pct, 1)
+                gr["up"] += 1 if pct > 0 else 0
+                gr["rugs"] += 1 if rug else 0
+                self.state["calls"] = cs
+        return out
 
     def _count_call(self, what, sig=None):
         """CALL BOT counters (Jack Dec 9 1:15 PM CT): how many calls the call bot sent today and how many the AI bought."""
@@ -569,6 +610,10 @@ class AITrader:
                 self.learn_todo.append(("playbook",))
         if boot:
             self._start()
+        try:
+            self.grade_calls(lookup)
+        except Exception:
+            log.exception("call grade failed")
         if not mints:
             return
         try:

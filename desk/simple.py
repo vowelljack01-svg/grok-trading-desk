@@ -158,7 +158,10 @@ def board(desk, open_rows=None):
         rules["calls"] = {"offered": C.get("offered", 0), "bought": C.get("bought", 0),
                           "by_src": sorted(([k, v.get("offered", 0), v.get("bought", 0)] for k, v in (C.get("by_src") or {}).items()),
                                            key=lambda x: -x[1])[:6],
-                          "results": call_results(desk)}
+                          "results": call_results(desk),
+                          "graded": sorted(([k, v.get("n", 0), round(v.get("sum_pct", 0) / v["n"], 1) if v.get("n") else None,
+                                             v.get("up", 0), v.get("rugs", 0)] for k, v in (C.get("graded") or {}).items()),
+                                           key=lambda x: -x[1])}
     return {"label": T["label"], "ai": ai, "rules": rules}
 
 

@@ -198,6 +198,7 @@ return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:90px;margin:8px 0 
 function calls(S){const C=S.calls||{};const by=C.by_src||[],rs=C.results||[];
 return `<h2>📣 ${esc(S.name)}</h2><div class="big">${C.offered||0}</div><div class="mut">calls sent to the AI today · it bought <b>${C.bought||0}</b></div>
 <h4>Calls by source</h4>${by.length?by.map(b=>`<div class="it"><span>${esc(String(b[0]).replace("_"," "))}</span><span class="mut">${b[1]} sent · ${b[2]} bought</span></div>`).join(""):'<div class="mut">None yet today</div>'}
+<h4>Call quality: price 30 min after the call</h4>${(C.graded||[]).length?C.graded.map(g=>`<div class="it"><span>${esc(String(g[0]).replace("_"," "))}<span class="why">${g[1]} calls · ${g[3]} up · ${g[4]} rugs</span></span><span class="${sg(g[2])}">${pc(g[2])}</span></div>`).join(""):'<div class="mut">First grades 30 min after the first calls</div>'}
 <h4>How the AI did on each call type today</h4>${rs.length?rs.map(r=>`<div class="it"><span>${esc(String(r[0]).replace("_"," "))}<span class="why">${r[1]} trades · ${r[2]} won</span></span><span class="${sg(r[3])}">${m(r[3])}</span></span></div>`).join(""):'<div class="mut">No closed AI trades yet today</div>'}
 ${S.open.length?`<h4>Old rules trades still open</h4>`+S.open.map(o=>`<div class="it"><span>${nm(o)}</span><span class="${sg(o.pnl_pct)}">${pc(o.pnl_pct)}</span></div>`).join(""):""}
 <div class="mut" style="margin-top:8px">The call bot finds and checks coins and posts them to the AI. It doesn't trade.</div>`}
