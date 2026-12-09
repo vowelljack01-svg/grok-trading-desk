@@ -51,7 +51,9 @@ def candles_for(pair, mint, get=None):
                 return out
         except Exception as e:
             log.info("hold check candles %s: %s", (p or mint)[:8], e)
-            time.sleep(7)
+            # Dec 9 11:15Z: the studies' 429s also knocked the scanner's GeckoTerminal coin sources out (gecko:pumpswap,
+            # trending_pools). On a 429 the study steps aside for 3 min so trading gets the budget.
+            time.sleep(180 if "429" in str(e) else 7)
     return []
 
 
@@ -131,7 +133,7 @@ def summarize(rows):
             "hold24_better": sum(1 for r in rows if (r.get("hold24_usd") or 0) > (r.get("pnl_usd") or 0))}
 
 
-def run(desk, cfg=None, max_hold_min=10.0, sleep_s=8.0):
+def run(desk, cfg=None, max_hold_min=10.0, sleep_s=25.0):
     from .ops import scoreboard_since
     since = scoreboard_since(desk) or "2026-12-08T15:12:00+00:00"
     trades = desk.db.trades("status='closed' AND closed_at >= ?", (since,), order="closed_at ASC")
@@ -294,7 +296,7 @@ def entry_exit(t, cs, dips=(0, 5, 8, 12), window_min=30.0):
     return out
 
 
-def run_entries(desk, sleep_s=8.0):
+def run_entries(desk, sleep_s=25.0):
     from .ops import scoreboard_since
     since = scoreboard_since(desk) or "2026-12-08T15:12:00+00:00"
     trades = desk.db.trades("status='closed' AND opened_at >= ?", (since,), order="opened_at ASC")
