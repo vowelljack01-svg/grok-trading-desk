@@ -85,6 +85,12 @@ class Scout(_Agent):
         rows, cands = [], []
         cr = getattr(self.desk, "convrun", None)
         conv_any = bool(cr is not None and cr.live and cr.cfg.get("any_coin", True))
+        sm_ = getattr(self.desk, "smart", None)
+        try:   # SMART-MONEY CALLS (ROADMAP call channel #3): coins tracked wallets just bought go to the AI as their own source
+            smart_set = set(sm_.recent_mints()) if sm_ is not None else set()
+        except Exception:
+            smart_set = set()
+        smart_cands = []
         for tok in tokens:
             sig, why = strategy.signal(tok, self.cfg)
             fails = strategy.filters(tok, self.cfg)
@@ -101,15 +107,19 @@ class Scout(_Agent):
                        "text": f"conviction top tier: P(runner) {float(tok.get('p_runner_scan') or 0):.0%}, 5m buys "
                                f"{tok.get('buys_5m')} / sells {tok.get('sells_5m')}, 5m vol ${tok.get('vol_5m') or 0:,.0f}"}
                 verdict, reasons = "candidate", [sig["text"]]
+            elif not sig and tok["mint"] in smart_set:
+                sig = {"strength": 0.0, "source": "smart_money", "text": "tracked smart wallets just bought and still hold"}
+                verdict, reasons = "candidate", [sig["text"]]
             elif not sig:
                 verdict, reasons = "waiting", [why]
             else:
                 verdict, reasons = "candidate", [sig["text"]]
             rows.append({"tok": tok, "sig": sig, "verdict": verdict, "reasons": reasons})
             if verdict == "candidate":
-                cands.append(Candidate(tok["mint"], tok["symbol"], tok["stage"], tok, sig, clock.iso()))
+                (smart_cands if sig.get("source") == "smart_money" else cands).append(
+                    Candidate(tok["mint"], tok["symbol"], tok["stage"], tok, sig, clock.iso()))
         cands.sort(key=lambda c: -c.signal["strength"])
-        cands = cands[: self.cfg["scout"]["max_candidates_per_cycle"]]
+        cands = cands[: self.cfg["scout"]["max_candidates_per_cycle"]] + smart_cands[:3]
         for c in cands:
             self.log(c.mint, c.symbol, "PROPOSE", [c.signal["text"]], {"signal": c.signal})
         return cands, rows
@@ -200,9 +210,12 @@ class Skeptic(_Agent):
         soft = []
         if a.verdict != "SUPPORTED":
             hard.append("analyst called it noise")
-        hc = self.md.holder_check(a.candidate.mint) if not hard else {"available": False, "error": "skipped (already rejected)"}
+        # the AI trader gets analyst-"noise" calls too (call channel), so those still get the RugCheck holder/authority read:
+        # only a real hard filter (copycat, liquidity...) skips it (Dec 9: noise calls reached the AI without rug gates)
+        real_hard = [h for h in hard if h != "analyst called it noise"]
+        hc = self.md.holder_check(a.candidate.mint) if not real_hard else {"available": False, "error": "skipped (already rejected)"}
         if not hc.get("available"):
-            if not hard:
+            if not real_hard:
                 (hard if sk.get("require_rugcheck", True) else soft).append(f"RugCheck unavailable ({hc.get('error')}) - holders/authorities unchecked")
         elif sk.get("hard_only"):
             # Learning mode: only reject coins that may be unsellable. Everything else is logged as a flag on the trade.

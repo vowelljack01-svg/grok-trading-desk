@@ -182,3 +182,18 @@ def test_coin_memory_reaches_the_ai(desk, monkeypatch):
     ai._put = lambda job: jobs.append(job) or True
     ai.consider(dict(TOK))
     assert jobs[0][2]["your_history_with_this_coin"][0]["result_pct"] == -20.0
+
+
+def test_smart_money_mint_becomes_a_call(desk):
+    from conftest import tok as mk
+    t = mk(stage="graduated")
+    t["mint"] = "SMRTmint"
+    desk.smart = type("S", (), {"recent_mints": lambda self: ["SMRTmint"]})()
+    import desk.strategy as st
+    orig = st.signal
+    st.signal = lambda tok, cfg: (None, "no momentum")
+    try:
+        cands, rows = desk.scout.scan([t], set(), set())
+    finally:
+        st.signal = orig
+    assert any(c.signal.get("source") == "smart_money" for c in cands)
