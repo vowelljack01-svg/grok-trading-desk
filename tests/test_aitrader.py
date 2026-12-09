@@ -478,3 +478,16 @@ def test_playbook_drops_fixed_small_percent_cuts(desk, monkeypatch):
     ai._playbook()
     kept = [r["rule"] for r in ai.state["playbook"]["rules"]]
     assert kept == ["Sell when the pool shrinks under 80% of entry"]
+
+
+def test_stale_tape_guard():
+    from desk.aitrader import trust_tape
+    dead = {"live": True, "last_trade_s_ago": 1260, "5m": {"buyers": 0, "sellers": 0}, "30s": {"buyers": 0, "sellers": 0}}
+    # Cupsey Dec 9: DexScreener busy, stream silent -> lagging note, not a dead tape
+    out = trust_tape(dead, {"buys_5m": 1138, "sells_5m": 515})
+    assert out["live"] is False and out["stale"] and "lagging" in out["note"]
+    # really quiet coin: stream silence agrees with DexScreener -> unchanged
+    assert trust_tape(dead, {"buys_5m": 2, "sells_5m": 1}) is dead
+    ok = {"live": True, "last_trade_s_ago": 3, "5m": {"buyers": 40, "sellers": 20}}
+    assert trust_tape(ok, {"buys_5m": 500, "sells_5m": 300}) is ok
+    assert trust_tape({}, {"buys_5m": 50}) == {}

@@ -154,6 +154,24 @@ def activity(tok):
     return "normal"
 
 
+def trust_tape(tv, coin):
+    """STALE TAPE GUARD (Dec 9 4:25 PM CT): the live stream (public RPC websocket) drops coins / disconnects, and the AI then
+    read 'no trades in 21 min' on Cupsey (DexScreener: busy, 1,100+ buys in 5m) and sold it as dead (also REVBTC, STRKFUN).
+    When the stream saw no trade in 5 min but DexScreener counts 10+ trades in 5m, the tape is lagging: hand the AI a note
+    instead of a dead tape."""
+    if not isinstance(tv, dict) or not tv.get("live"):
+        return tv
+    coin = coin or {}
+    dx = int(coin.get("buys_5m") or 0) + int(coin.get("sells_5m") or 0)
+    s5 = tv.get("5m") or {}
+    seen5 = int(s5.get("buyers") or 0) + int(s5.get("sellers") or 0)
+    if dx >= 10 and (seen5 == 0 or (tv.get("last_trade_s_ago") or 0) > 300):
+        return {"live": False, "stale": True,
+                "note": f"live stream is lagging (DexScreener shows {dx} trades in 5m, stream saw {seen5}); "
+                        "judge activity from buys_5m/sells_5m and the chart, not from this tape"}
+    return tv
+
+
 def tape_view(desk, mint, now=None):
     """Live on-chain tape for the AI (Grok #8, Dec 9 16:41Z): distinct buyers / sellers and SOL in the last 30 s and 5 min,
     new buyers arriving (last 10 min vs the 10 before), and the dev wallet's buys vs sells. {} when the stream lacks the coin."""
@@ -585,7 +603,7 @@ class AITrader:
         if reoffer and activity(tok) == "asleep":
             return   # asleep follow-up: free check first, no chart fetch, no AI call, stays queued (Grok #8 19:29Z)
         try:
-            tv = tape_view(self.desk, tok.get("mint"))
+            tv = trust_tape(tape_view(self.desk, tok.get("mint")), snap.get("coin"))
             if tv:
                 snap["live_tape"] = tv
         except Exception:
@@ -823,7 +841,7 @@ class AITrader:
     def _hold(self, m, snap):
         try:
             try:
-                tv = tape_view(self.desk, m)
+                tv = trust_tape(tape_view(self.desk, m), snap.get("coin_now"))
                 if tv:
                     snap["live_tape"] = tv
             except Exception:
