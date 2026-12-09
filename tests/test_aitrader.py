@@ -467,3 +467,14 @@ def test_call_waits_while_5m_spike_is_hot(desk):
     desk._ai_call(hot, a, sk)
     desk._ai_call(cool, a, sk)
     assert seen == ["COOLm"]
+
+
+def test_playbook_drops_fixed_small_percent_cuts(desk, monkeypatch):
+    rules = {"rules": [{"id": "R1", "rule": "Exit a losing scalp at -10% unless 5m buys are still ahead", "evidence": "x"},
+                       {"id": "R2", "rule": "Sell when the pool shrinks under 80% of entry", "evidence": "x"}],
+             "summary": "s"}
+    ai = _ai(desk, monkeypatch, [rules])
+    ai.state["closed"] = [{"pnl_usd": -1.0, "rules_used": ["R1"]}] * 3
+    ai._playbook()
+    kept = [r["rule"] for r in ai.state["playbook"]["rules"]]
+    assert kept == ["Sell when the pool shrinks under 80% of entry"]
