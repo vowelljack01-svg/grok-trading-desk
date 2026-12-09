@@ -81,3 +81,12 @@ def test_daily_cap(monkeypatch):
     c = {"moment": "check-in", "min": 10, "pct": 0}
     j._ask(t, {}, c)
     assert a["verdict"] == "HOLD" and c["verdict"] == "CAPPED" and j.spend["day_calls"] == 2
+
+
+def test_db_reloaded_trade_with_judge_none(monkeypatch):
+    # prod 14:57Z: a trade reloaded after the restart had judge=None -> 'judge queue failed' on every mark
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    j = judge.Judge(types.SimpleNamespace(db=_DB()), {})
+    j._start = lambda: None
+    t = dict(_t(), judge=None)
+    assert j.maybe_ask(t, TOK, 1.0, 3.0) == "fill" and isinstance(t["judge"], list)
