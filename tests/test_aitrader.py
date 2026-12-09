@@ -320,7 +320,7 @@ def test_activity_word_and_prompt():
     assert activity({"vol_5m": 8000, "vol_1h": 60000}) == "normal"
     assert activity({"vol_5m": 25000, "vol_1h": 90000}) == "busy"
     assert coin_view({"vol_5m": 88, "vol_1h": 2900})["activity"] == "asleep"
-    assert "AWAKE" in SYSTEM
+    assert "ASLEEP" in SYSTEM and "YOU MUST TRADE" in SYSTEM
 
 
 def test_old_playbook_is_rewritten_once_after_a_prompt_change(desk, monkeypatch):
