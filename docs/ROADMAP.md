@@ -37,6 +37,8 @@ NEXT (in this order)
 3. DONE (#152) **Smart-money calls as their own source**: coins tracked wallets just bought (`smart.recent_mints`) get posted to the AI with who bought.
 4. DONE (#153) **New pump.fun graduations straight from PumpPortal** at the moment they graduate, not only when DexScreener lists them.
 5. DONE (#153) **Re-offer queue**: a coin the AI skipped as "too vertical" comes back on the first 5-10% pullback instead of whenever the scan sees it again. Update (Grok, Dec 9): no fixed 8%. It stays queued 60 min and is offered only when the price is below the skip price AND the chart reads "floor is forming"; "no floor yet" skips re-queue it. Tagged reoffer=1 for day-end grading.
+
+**CALL BOT (Jack Dec 9 1:15 PM CT):** the rules bot no longer trades (#161, `call_bot.trade false`); it is the AI's call feed. Grok's top 3 (19:23Z): (1) FOLLOW-UP CALLS - every AI skip is re-called within 60 min only when the chart shows a floor and the coin is awake (#162); (2) CALL TAG on every call (trigger, why called, activity, stage, age; informs only) (#162); (3) more fresh sources, new Raydium/Meteora pools sent after the first dump prints a low (next). Sources are never dropped; grade each call at its price 30 min after the call (rugs -99%) and rank/size by source (day-end).
 6. Later, and asked first if it costs money: an X CA-mention feed (coins being called on X before they move).
 
 ## 2. Grok's role (light usage)
