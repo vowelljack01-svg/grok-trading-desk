@@ -28,6 +28,9 @@ DONE
 - Each call carries the live tape (buyers/sellers, SOL in 30 s and 5 min, new buyers), dev bought vs sold, pool trend, holders/RugCheck facts and X heat after a BUY (#142).
 - Every call is tagged with its source for grading (#142).
 
+Order agreed with Grok (Dec 9): chart words and the re-offer ship together (both fix the vertical-candle leak), then the
+new sources. Chart words also feed every HOLD/SELL check (#150), so "lower highs since the peak" can stop the give-backs.
+
 NEXT (in this order)
 1. DONE (#150) **Chart shape per call**: last 15 one-minute candles turned into words ("higher lows since the dump", "lower highs", "vertical last 2 min"). The AI keeps buying vertical candles because it only sees % numbers.
 2. DONE (#151) **Coin memory**: "we traded this coin before: bought X, sold Y, it then did Z", so re-entries learn from the last trip.
@@ -56,12 +59,15 @@ DONE
 - R5 curve ban replaced by a half-size try (#146).
 
 DAY END DEC 9 (graded on today's data, then deleted if they lost or never mattered)
-- Shadow experiments: convrun (live off), exit tells, shadowlab cells, hold_reason v1 shadow parts, 45 s curve-entry shadow, would_thin_all, comeback watch.
+- Shadow experiments (net positive but too few closes = keep logging to Dec 12, don't delete): convrun (live off), exit tells, shadowlab cells, hold_reason v1 shadow parts, 45 s curve-entry shadow, would_thin_all, comeback watch.
 - Multichain shadow scanner: keep only if a chain shows real runners we could trade. Hyperliquid is blocked in the US, so the HL parts go.
 - Old rounds/tuner pages and the /full dashboard pieces nobody reads.
 
 DEC 12 (after 3 full days of head-to-head)
-- **AI vs Rules decision:** if the AI wallet beats the rules bot in net $ on 2 of 3 days, the rules bot drops to benchmark only (shadow, no wallet) and its brain/tuner/learner code is pared down. If the rules bot wins, its best parts become AI playbook hints instead.
+- **AI vs Rules decision** (bar set with Grok, Dec 9): the AI must win 2 of 3 days in net $ (rugs at -99%) AND have the higher
+  3-day total, on equal sizing (#148), without winning by trading far less. A day where either side has very few closes doesn't
+  count. A split result means 2 more days, not a flip on noise. If the AI wins, the rules bot drops to benchmark only (shadow, no
+  wallet) and its brain/tuner/learner code is pared down. If the rules bot wins, its best parts become AI playbook hints.
 - Delete the code that the switches above turned off, plus its tests.
 
 ## Scoreboard for "is it working"
