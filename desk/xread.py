@@ -42,6 +42,19 @@ def _charge(n):
         _SPEND["tweets"] += max(int(n), 1)
 
 
+def _ts(v):
+    """twitterapi.io createdAt ('Tue Dec 10 07:00:30 +0000 2024') -> unix seconds, or None."""
+    import datetime
+    if not v:
+        return None
+    for fmt in ("%a %b %d %H:%M:%S %z %Y", "%Y-%m-%dT%H:%M:%S.%f%z", "%Y-%m-%dT%H:%M:%S%z"):
+        try:
+            return datetime.datetime.strptime(str(v).replace("Z", "+0000"), fmt).timestamp()
+        except ValueError:
+            continue
+    return None
+
+
 def early_authors(mint, since_ts, cfg=None, fetch=None, now=None, until_ts=None):
     """{'authors': n distinct accounts, 'posts': n, 'sample': [handles]} for CA posts since since_ts, or None."""
     c = (cfg or {}).get("xread") or {}
@@ -69,12 +82,22 @@ def early_authors(mint, since_ts, cfg=None, fetch=None, now=None, until_ts=None)
     tweets = (d or {}).get("tweets") or []
     if fetch is None:
         _charge(len(tweets))
-    handles = []
+    handles, first = [], {}
     for tw in tweets:
         a = (tw.get("author") or {}).get("userName") or (tw.get("author") or {}).get("id")
         if a and a not in handles:
             handles.append(a)
-    out = {"authors": len(handles), "posts": len(tweets), "more": bool(d.get("has_next_page")), "sample": handles[:8]}
+        ts = _ts(tw.get("createdAt"))
+        if a and ts is not None:
+            first[a] = min(first.get(a, ts), ts)
+    # X GROWTH (Grok #8, Dec 9 11:27Z): on 23 Nov-Dec coins the early author COUNT didn't separate runners from duds
+    # (raid retweets / sniper-bot templates fill it), but >= 10 NEW distinct authors in 10 min did (7/16 runners, 0/7 duds).
+    # Retweets count once per original post. Lower bound when the page is full (newest 20 posts).
+    end = until_ts or now
+    new10 = sum(1 for a, ts in first.items() if end - 600 <= ts <= end)
+    orig = {(tw.get("retweeted_tweet") or {}).get("id") for tw in tweets if tw.get("retweeted_tweet")}
+    out = {"authors": len(handles), "posts": len(tweets), "more": bool(d.get("has_next_page")), "sample": handles[:8],
+           "new_10m": new10, "retweets": sum(1 for tw in tweets if tw.get("retweeted_tweet")), "rt_origs": len(orig - {None})}
     with _LOCK:
         _CACHE[mint] = (now, out)
     return out

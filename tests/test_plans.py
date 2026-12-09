@@ -8,8 +8,8 @@ GOOD = {"mcap": 100000, "liq_usd": 25000, "vol_5m": 30000, "vol_1h": 300000, "bu
 
 
 def test_score_parts_from_study():
-    s = plans.score(GOOD, {"buy_sol": 30, "sell_sol": 5}, {"authors": 10})
-    assert s["score"] >= 80 and s["parts"]["x_talk"] == 15 and s["parts"]["runner"] == 10
+    s = plans.score(GOOD, {"buy_sol": 30, "sell_sol": 5}, {"authors": 10, "new_10m": 12})
+    assert s["score"] >= 80 and s["parts"]["x_growth"] == 10 and s["parts"]["runner"] == 10
     thin = dict(GOOD, liq_usd=5000, buys_5m=100, sells_5m=150)   # pool/mcap < 0.1 and sellers in control
     assert plans.level(plans.score(thin)["score"], plans.conf(CFG)) == "fade"
     dump = plans.score(GOOD, {"buy_sol": 1, "sell_sol": 40})
@@ -19,13 +19,13 @@ def test_score_parts_from_study():
 def test_plan_capped_by_hold_state():
     c = plans.conf(CFG)
     t = {"hold_state": "risk", "stage": "graduated"}
-    p, info = plans.at_open(t, GOOD, {"buy_sol": 30}, {"authors": 10}, CFG)
+    p, info = plans.at_open(t, GOOD, {"buy_sol": 30}, {"authors": 10, "new_10m": 12}, CFG)
     assert info["raw"] == "long" and p == "scalp"
     t = {"hold_state": "safe", "stage": "graduated"}
-    p, _ = plans.at_open(t, GOOD, {"buy_sol": 30}, {"authors": 10}, CFG)
+    p, _ = plans.at_open(t, GOOD, {"buy_sol": 30}, {"authors": 10, "new_10m": 12}, CFG)
     assert p == "long"
     t = {"hold_state": "safe", "stage": "bonding_curve"}
-    p, _ = plans.at_open(t, GOOD, {"buy_sol": 30}, {"authors": 10}, CFG)
+    p, _ = plans.at_open(t, GOOD, {"buy_sol": 30}, {"authors": 10, "new_10m": 12}, CFG)
     assert p == "day"
     assert c["day_at"] < c["long_at"]
 
