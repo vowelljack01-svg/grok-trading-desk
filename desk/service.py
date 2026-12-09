@@ -66,6 +66,8 @@ class Desk:
                 from . import holdcheck
                 holdcheck.start_once(self, self.cfg)   # one-time "would holding have turned green?" backfill (Jack, Dec 9)
                 holdcheck.start_entry_study_once(self)   # one-time entries/exits study on safe-state coins (Jack, Dec 9)
+                from . import coinstudy
+                coinstudy.start_once(self)   # one-time "why coins ran" study over all scanned coins (Jack, Dec 9)
             except Exception as e:
                 log.warning("hold check start failed: %s", e)
         from .roundguard import RoundGuard

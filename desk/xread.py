@@ -42,19 +42,19 @@ def _charge(n):
         _SPEND["tweets"] += max(int(n), 1)
 
 
-def early_authors(mint, since_ts, cfg=None, fetch=None, now=None):
+def early_authors(mint, since_ts, cfg=None, fetch=None, now=None, until_ts=None):
     """{'authors': n distinct accounts, 'posts': n, 'sample': [handles]} for CA posts since since_ts, or None."""
     c = (cfg or {}).get("xread") or {}
     if not mint or (fetch is None and not enabled()):
         return None
     now = now or time.time()
     with _LOCK:
-        hit = _CACHE.get(mint)
+        hit = _CACHE.get(mint) if until_ts is None else None
         if hit and now - hit[0] < float(c.get("cache_s", 600)):
             return hit[1]
     if fetch is None and not _budget_ok(float(c.get("monthly_usd", 10.0))):
         return None
-    q = f"{mint} since_time:{int(since_ts)}"
+    q = f"{mint} since_time:{int(since_ts)}" + (f" until_time:{int(until_ts)}" if until_ts else "")
     try:
         if fetch is not None:
             d = fetch(q)
