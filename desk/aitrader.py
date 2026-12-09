@@ -260,6 +260,8 @@ class AITrader:
         self.asked = {}           # mint -> last time the AI was asked to buy it
         self.first_liq = {}       # mint -> (first time considered, pool USD then): pool trend for the AI
         self.call_log = []        # calls waiting for their 30-min grade (Grok #8 19:23Z)
+        self.why_not = {}         # AI_STATUS: why consider() returned without asking the AI (Dec 9 2:13 PM CT freeze)
+        self._status_t = 0.0
         self.exit_log = []        # AI sells waiting for their 30-min after-exit price (did the sell help?)
         self.x_reads = {"day": None, "n": 0}
         self.skipped_vertical = {}   # mint -> (time, price) when skipped as too vertical (re-offer on a pullback)
@@ -358,6 +360,22 @@ class AITrader:
             except Exception as e:   # never let the AI trader hurt the desk
                 log.warning("aitrader call failed: %s", str(e)[:160])
 
+    def _nope(self, k):
+        self.why_not[k] = self.why_not.get(k, 0) + 1
+
+    def status_log(self, now=None):
+        """AI_STATUS every 2 min: is the AI able to trade, and why calls did not reach it."""
+        now = now or time.time()
+        if now - self._status_t < 120:
+            return
+        self._status_t = now
+        s = self.spend or {}
+        log.info("AI_STATUS %s", json.dumps({"ready": self.ready(), "over_cap": self.over_cap(), "day_usd": s.get("day_usd"),
+                                             "month_usd": s.get("usd"), "caps": [self.cfg["daily_usd"], self.cfg["monthly_usd"]],
+                                             "queue": self.q.qsize(), "worker": bool(self.thread and self.thread.is_alive()),
+                                             "open": len(self.state["open"]), "why_not_2m": self.why_not}))
+        self.why_not = {}
+
     def _put(self, job):
         try:
             self.q.put_nowait(job)
@@ -370,11 +388,13 @@ class AITrader:
     def consider(self, tok, rules_read=None, soft=None, holders=None, src=None):
         """Called from the scan pipeline for each candidate that passed the hard safety gates. Never blocks."""
         if not self.ready() or not tok or not tok.get("mint") or not tok.get("price_usd"):
+            self._nope("not_ready" if not self.ready() else "no_price")
             return False
         m = tok["mint"]
         now = time.time()
         with self.lock:
             if m in self.state["open"] or len(self.state["open"]) >= self.cfg["max_open"]:
+                self._nope("held_or_full")
                 return False
             # FOLLOW-UP CALLS (Grok #8 19:23Z, top call-bot upgrade; was the vertical-only re-offer #153/#155): any coin the AI
             # skipped stays queued for 60 min and is called again only at a better moment - chart 'floor is forming' and the
@@ -385,18 +405,22 @@ class AITrader:
                 sv = None
             if sv:
                 if now - self.asked.get(m, 0) < self.cfg["followup_gap_s"]:
+                    self._nope("followup_gap")
                     return False
                 vertical = (sv[2] if len(sv) > 2 else "vertical") == "vertical"
                 if vertical and tok["price_usd"] >= sv[1]:
+                    self._nope("followup_not_lower")
                     return False
                 snap_note = f"re-offer: you skipped this {round((now - sv[0]) / 60)} min ago" \
                             f"{' as too vertical' if vertical else ''}; it is " \
                             f"{(tok['price_usd'] / sv[1] - 1) * 100:+.0f}% from that price now and the chart shows a floor forming"
             elif now - self.asked.get(m, 0) < self.cfg["reask_min"] * 60:
+                self._nope("asked_recently")
                 return False
             else:
                 snap_note = None
             if self.over_cap():
+                self._nope("over_cap")
                 return False
             self.asked[m] = now
             fl = self.first_liq.setdefault(m, (now, tok.get("liq_usd")))
@@ -427,6 +451,7 @@ class AITrader:
         tok = dict(tok)
         tok["_src"] = src or {}
         ok = self._put(("entry", tok, snap))
+        self._nope("queued" if ok else "queue_full")
         if ok:
             trig = "follow_up" if snap_note else ((src or {}).get("signal") or "scan")
             self._count_call("offered", trig)
@@ -708,6 +733,10 @@ class AITrader:
                 self.learn_todo.append(("playbook",))
         if boot:
             self._start()
+        try:
+            self.status_log()
+        except Exception:
+            log.exception("ai status failed")
         try:
             self.grade_calls(lookup)
         except Exception:
