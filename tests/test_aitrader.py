@@ -35,7 +35,7 @@ TOK = {"mint": "AIm1nt", "symbol": "AIC", "stage": "graduated", "price_usd": 1.0
 
 def _ai(desk, monkeypatch, bodies):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
-    ai = AITrader(desk, {"ai_trader": {"every_min": 0.0}})
+    ai = AITrader(desk, {"ai_trader": {"every_min": 0.0, "followup_gap_s": 0}})
     ai.client = _Client(bodies)
     ai._start = lambda: None   # run jobs inline in tests
     return ai
@@ -335,3 +335,35 @@ def test_old_playbook_is_rewritten_once_after_a_prompt_change(desk, monkeypatch)
     ai._boot_pb = False
     ai.mark(lookup=lambda m: {})
     assert ("playbook",) not in ai.learn_todo
+
+
+def test_any_skip_gets_a_follow_up_call_at_a_floor_when_awake(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [{"action": "SKIP", "size_pct": 4, "plan": "scalp", "rules_used": [], "reason": "sellers in control"},
+                                 {"action": "BUY", "size_pct": 8, "plan": "scalp", "rules_used": [], "reason": "floor"}])
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok: None
+    ai._entry(dict(TOK, price_usd=1.00), {"coin": {}})
+    assert ai.skipped_vertical["AIm1nt"][2] == "other"
+    ai.asked["AIm1nt"] = time.time()
+    jobs = []
+    ai._put = lambda job: jobs.append(job) or True
+    ai._chart = lambda tok: "higher lows for 3 min (a floor is forming)"
+    assert ai.consider(dict(TOK, price_usd=1.05)) is True              # not a vertical skip: no price condition
+    asleep = dict(TOK, price_usd=1.05, vol_5m=300, vol_1h=20000)
+    ai._entry(asleep, jobs[-1][2])
+    assert len(ai.client.calls) == 1                                    # asleep: no AI call, still queued
+    ai._entry(*jobs[-1][1:])
+    assert len(ai.client.calls) == 2 and ai.state["open"]["AIm1nt"]["reoffer"] == 1
+    assert jobs[-1][2]["call"]["trigger"] == "scan" and jobs[-1][2]["call"]["follow_up"] is True
+
+
+def test_playbook_data_rules_are_reasked_and_dropped(desk, monkeypatch):
+    bad = {"rules": [{"id": "R1", "rule": "Skip if stage is unrecorded", "evidence": "x", "status": "kept"},
+                     {"id": "R2", "rule": "Buy busy coins at a higher low", "evidence": "y", "status": "changed"}],
+           "dropped": [], "summary": "s"}
+    ai = _ai(desk, monkeypatch, [bad, bad])
+    ai.state["closed"] = [{"symbol": "A", "pnl_usd": -1.0, "pnl_pct": -5, "rules_used": ["R2"], "closed_at": "2026-12-09T18:00:00+00:00"}] * 3
+    ai._playbook()
+    rules = ai.state["playbook"]["rules"]
+    assert len(ai.client.calls) == 2 and [r["rule"] for r in rules] == ["Buy busy coins at a higher low"]
+    assert rules[0]["id"] == "R2.1"

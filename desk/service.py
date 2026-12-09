@@ -414,7 +414,8 @@ class Desk:
             hold = getattr(sk, "holders", None) or {}
             hk = ("top1_pct", "top10_pct", "total_holders", "creator_pct", "creator_tokens", "insider_holders", "warn_risks")
             from . import data as data_
-            src = {"signal": (c.signal or {}).get("source") or "scan", "found_by": data_.LAST_SRC.get(c.mint)}
+            src = {"signal": (c.signal or {}).get("source") or "scan", "found_by": data_.LAST_SRC.get(c.mint),
+                   "text": str((c.signal or {}).get("text") or "")[:140]}
             ai.consider(tok, rules_read=list(getattr(a, "reasons", None) or []) + list(sk.hard or []),
                         soft=list(sk.soft or []), holders={k: hold.get(k) for k in hk
                                                            if isinstance(hold, dict) and hold.get(k) not in (None, [], 0)},

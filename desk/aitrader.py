@@ -15,6 +15,7 @@ total on Dec 9 10:32 AM CT: $0.60/day for this trader + $0.60/day for the shadow
 When capped, no new buys; open positions keep the code safety exits and a plain hold. Logs AI_OPEN / AI_CLOSE / AI_SKIP.
 """
 import json
+import re
 import logging
 import os
 import queue
@@ -26,7 +27,7 @@ from . import clock
 log = logging.getLogger("desk.aitrader")
 
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 0.60, "monthly_usd": 18.0,
-            "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0,
+            "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 60,
             "every_min": 5.0, "dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
             "rug_liq_keep": 0.40, "rug_floor": 0.50, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
@@ -54,6 +55,9 @@ SYSTEM = (
     "on 'buys 6 vs 2' and none went green). The trade you want is a busy coin that pulled back and is making a floor. "
     "Missing data (unknown stage or age, no live tape) is never on its own a reason to buy or to skip. "
     "Give one short plain-English reason.")
+
+DATA_RULE = re.compile(r"unrecorded|not recorded|is recorded|are recorded|missing data|not logged|data is missing|"
+                       r"recorded at entry|without (the )?data", re.I)
 
 PB_REV = 2   # bump to force one playbook rewrite at the next start
 
@@ -350,18 +354,24 @@ class AITrader:
         with self.lock:
             if m in self.state["open"] or len(self.state["open"]) >= self.cfg["max_open"]:
                 return False
-            if now - self.asked.get(m, 0) < self.cfg["reask_min"] * 60:
-                # RE-OFFER (ROADMAP #5, timing per Grok #8 17:41Z): a coin skipped as too vertical stays queued for 60 min and
-                # is offered again only once it trades under the skip price AND the chart shows a floor (checked in _entry,
-                # before any AI call); it leaves the queue only after being offered at a floor or when the hour runs out.
-                sv = self.skipped_vertical.get(m)
-                if not sv or now - sv[0] >= 3600:
-                    self.skipped_vertical.pop(m, None)
+            # FOLLOW-UP CALLS (Grok #8 19:23Z, top call-bot upgrade; was the vertical-only re-offer #153/#155): any coin the AI
+            # skipped stays queued for 60 min and is called again only at a better moment - chart 'floor is forming' and the
+            # coin awake (checked in _entry before any AI call). A vertical skip also waits for a price under the skip price.
+            sv = self.skipped_vertical.get(m)
+            if sv and now - sv[0] >= 3600:
+                self.skipped_vertical.pop(m, None)
+                sv = None
+            if sv:
+                if now - self.asked.get(m, 0) < self.cfg["followup_gap_s"]:
                     return False
-                if tok["price_usd"] >= sv[1]:
+                vertical = (sv[2] if len(sv) > 2 else "vertical") == "vertical"
+                if vertical and tok["price_usd"] >= sv[1]:
                     return False
-                snap_note = f"re-offer: you skipped this {round((now - sv[0]) / 60)} min ago as too vertical; it is " \
-                            f"{(tok['price_usd'] / sv[1] - 1) * 100:+.0f}% from that price now"
+                snap_note = f"re-offer: you skipped this {round((now - sv[0]) / 60)} min ago" \
+                            f"{' as too vertical' if vertical else ''}; it is " \
+                            f"{(tok['price_usd'] / sv[1] - 1) * 100:+.0f}% from that price now and the chart shows a floor forming"
+            elif now - self.asked.get(m, 0) < self.cfg["reask_min"] * 60:
+                return False
             else:
                 snap_note = None
             if self.over_cap():
@@ -376,6 +386,13 @@ class AITrader:
                 "open_positions": len(self.state["open"])}
         if snap_note:
             snap["note"] = snap_note
+        # CALL TAG (Grok #8 19:23Z): what kind of call this is and why the call bot sent it, so the AI can test the setup.
+        # It only informs; it never holds a call back.
+        sr = src or {}
+        snap["call"] = {k: v for k, v in {"trigger": sr.get("signal") or "scan", "why_called": sr.get("text") or None,
+                                          "found_by": sr.get("found_by"), "activity": activity(tok), "stage": tok.get("stage"),
+                                          "pair_age_min": _r(tok.get("pair_age_min"), 1) if tok.get("pair_age_min") is not None else None,
+                                          "follow_up": bool(snap_note)}.items() if v is not None}
         past = [r for r in (self.state.get("closed") or [])[-400:] if r.get("mint") == m][-3:]
         if past:   # COIN MEMORY (ROADMAP call channel #2): what happened the last times we traded this coin
             snap["your_history_with_this_coin"] = [
@@ -424,8 +441,8 @@ class AITrader:
         reoffer = str(snap.get("note") or "").startswith("re-offer")
         orig_sv = None
         if reoffer:
-            if not cw or "floor is forming" not in cw:
-                return   # still falling: stays queued, no AI call spent
+            if not cw or "floor is forming" not in cw or activity(tok) not in ("normal", "busy"):
+                return   # no floor yet or asleep: stays queued, no AI call spent
             with self.lock:
                 orig_sv = self.skipped_vertical.pop(tok["mint"], None)
         out = self._call("Candidate coin (JSON). BUY or SKIP?\n" + json.dumps(snap, default=str), ENTRY_SCHEMA)
@@ -435,12 +452,13 @@ class AITrader:
                     self.skipped_vertical[tok["mint"]] = orig_sv
             return
         if out.get("action") != "BUY":
-            if any(w in (out.get("reason") or "").lower() for w in ("vertical", "chas", "top of", "spike", "parabolic",
-                                                                      "new lows", "no floor", "falling", "higher low")):
+            kind = "vertical" if any(w in (out.get("reason") or "").lower()
+                                     for w in ("vertical", "chas", "top of", "spike", "parabolic")) else "other"
+            if True:   # every skip becomes a follow-up candidate (Grok #8 19:23Z)
                 with self.lock:
                     # a re-offer skip keeps the ORIGINAL (time, skip price) (Grok #8 17:45Z): re-queuing at the dip price would
                     # block the floor it is waiting for, and a fresh time would stretch the 60-min window
-                    self.skipped_vertical[tok["mint"]] = orig_sv or (time.time(), tok["price_usd"])
+                    self.skipped_vertical[tok["mint"]] = orig_sv or (time.time(), tok["price_usd"], kind)
                     if len(self.skipped_vertical) > 2000:
                         self.skipped_vertical.clear()
             log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "src": tok.get("_src"),
@@ -789,18 +807,38 @@ class AITrader:
                 "rule_records": st, "losing_rules_must_drop_or_fix": losing, "current_playbook": old,
                 "lessons_newest_first": [f"{l['symbol']} {l['result_pct']:+.0f}%: {l['lesson']}"
                                          for l in (self.state.get("lessons") or [])[-40:][::-1]]}
-        out = self._call(
+        prompt = (
             f"Rewrite YOUR OWN trading playbook from your real results (JSON below). At most {self.cfg['playbook_max_rules']} "
             "rules. Each rule must be specific and checkable on the data you see at a buy or while holding (tape, age, "
             "stage, pool, holders, dev, X talk), with the evidence behind it. Keep rules your results back, change ones that "
             "half-work, drop ones the results don't back (every id in losing_rules_must_drop_or_fix must be dropped or "
             "changed). Small samples are weak evidence: say so in the evidence line. Rugs count at -99%. Every rule must be "
             "about TRADING (when to buy, how big, when to hold or sell): never a complaint about missing data.\n"
-            + json.dumps(body, default=str), PLAYBOOK_SCHEMA)
+            + json.dumps(body, default=str))
+        out = self._call(prompt, PLAYBOOK_SCHEMA)
         if not out or not isinstance(out.get("rules"), list):
             return
-        rules = [{"id": str(r.get("id"))[:12], "rule": str(r.get("rule"))[:240], "evidence": str(r.get("evidence"))[:200],
-                  "status": r.get("status")} for r in out["rules"][: int(self.cfg["playbook_max_rules"])] if r.get("rule")]
+        # DATA-RULE GUARD (Grok #8 19:23Z: v3 brought back "if any of these is unrecorded ... skip" despite the prompt):
+        # re-ask once naming the bad rules, then drop any that are still about data being recorded.
+        bad = [r for r in out["rules"] if DATA_RULE.search(str(r.get("rule") or ""))]
+        if bad:
+            again = self._call(prompt + "\nYour last draft broke the rules: these are about data being recorded/missing, not "
+                               "about trading - rewrite them as trading rules or drop them: "
+                               + json.dumps([r.get("rule") for r in bad]), PLAYBOOK_SCHEMA)
+            if again and isinstance(again.get("rules"), list):
+                out = again
+            out["rules"] = [r for r in out["rules"] if not DATA_RULE.search(str(r.get("rule") or ""))]
+        ver = int((self.state.get("playbook") or {}).get("version") or 0) + 1
+        rules = []
+        for r in out["rules"][: int(self.cfg["playbook_max_rules"])]:
+            if not r.get("rule"):
+                continue
+            rid = str(r.get("id"))[:12]
+            if r.get("status") == "changed" or (r.get("status") == "new" and rid in st):
+                # a changed rule starts a fresh record (Grok: R1-R3 all showed the old R1's n=8 record)
+                rid = (rid.split(".")[0] + f".{ver}")[:12]
+            rules.append({"id": rid, "rule": str(r.get("rule"))[:240], "evidence": str(r.get("evidence"))[:200],
+                          "status": r.get("status")})
         pbk = {"ts": time.time(), "at": clock.iso(), "rules": rules, "dropped": [str(x)[:12] for x in out.get("dropped") or []],
                "summary": str(out.get("summary") or "")[:240], "version": int((self.state.get("playbook") or {}).get("version") or 0) + 1,
                "trades_seen": n}
