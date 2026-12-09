@@ -129,3 +129,32 @@ def test_dev_seller_on_young_coin_is_smallest_and_sold_on_next_dev_sell(desk, mo
     led.pos[("dev1", "AIm1nt")]["ss"] = 1.2
     ai._hold("AIm1nt", {"position": {"symbol": "AIC", "pnl_pct": 0}})
     assert not ai.state["open"] and "dev sold again" in ai.state["closed"][-1]["exit_reason"]
+
+
+def test_ai_writes_lessons_and_its_own_playbook(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [
+        {"action": "BUY", "size_pct": 4, "plan": "scalp", "rules_used": [], "reason": "crowd"},
+        {"verdict": "SELL", "reason": "sellers"},
+        {"lesson": "Coins under 5 min that just went vertical dumped within 2 min", "about": "entry"},
+        {"rules": [{"id": "R1", "rule": "Skip curve coins under 5 min old right after a vertical 5m candle",
+                    "evidence": "1 trade, -20% (weak)", "status": "new"}], "dropped": [], "summary": "first rule"}])
+    ai.cfg["playbook_every"] = 1
+    ai._x_heat = lambda tok: None
+    ai._entry(dict(TOK), {"coin": {}})
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 0.8}})
+    ai._hold(*ai.q.get_nowait()[1:])
+    while ai.learn_todo:
+        job = ai.learn_todo.pop(0)
+        ai._lesson(*job[1:]) if job[0] == "lesson" else ai._playbook()
+    assert ai.state["lessons"][-1]["about"] == "entry"
+    assert ai.state["playbook"]["rules"][0]["id"] == "R1" and ai.state["playbook"]["version"] == 1
+    assert "YOUR OWN PLAYBOOK" in ai.system_text() and "R1:" in ai.system_text()
+    assert "STARTING HINTS" in ai.system_text()
+    assert ai.summary()["playbook"]["rules"][0]["rule"].startswith("Skip curve")
+
+
+def test_losing_rule_is_flagged_for_drop(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [])
+    ai.state["closed"] = [{"pnl_usd": -1.0, "rules_used": ["R2"]} for _ in range(6)]
+    st = ai.rule_stats()
+    assert st["R2"]["n"] == 6 and st["R2"]["net"] == -6.0

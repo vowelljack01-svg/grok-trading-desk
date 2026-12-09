@@ -150,6 +150,7 @@ def board(desk, open_rows=None):
                        for o in A.get("open") or []],
               "recent": [{"symbol": r.get("symbol"), "pnl_pct": r.get("pnl_pct"), "pnl_usd": r.get("pnl_usd"),
                           "why": short_reason(r.get("exit_reason"))} for r in (A.get("recent") or [])[:6]],
+              "playbook": A.get("playbook") or {},
               "note": ("AI budget used up for today" if A.get("capped") else ("waiting for the API key" if A.get("ready") is False else ""))}
     return {"label": T["label"], "ai": ai, "rules": rules}
 
