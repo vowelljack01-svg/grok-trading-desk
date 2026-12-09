@@ -1,5 +1,5 @@
 """Long-running desk: scan loop (~45s), mark loop (~4s), equity snapshots, and the dashboard server."""
-import collections, datetime, json, logging, os, sys, threading, time
+import collections, datetime, json, logging, os, re, sys, threading, time
 from . import clock, config, copycat, data, strategy
 from .agents import Analyst, Candidate, Executor, Risk, Scout, Skeptic
 from .alerts import Alerts
@@ -288,6 +288,7 @@ class Desk:
         manual = self._manual_candidates(held, cands)   # Telegram 'paste a contract to buy' (Jack, Dec 8)
         cands = manual + cands
         opened = []
+        drops = collections.Counter()   # WHY candidates didn't open this cycle (REJECT_SUMMARY log; Jack: "trade more")
         locked, why = self.book.lock_state()
         max_new = int(self.cfg["scout"].get("max_new_entries_per_cycle", 0) or 0)   # 0 = unlimited
         for c in cands:
@@ -302,6 +303,12 @@ class Desk:
                 sk = self.skeptic.review(a)
                 is_manual = (c.signal or {}).get("source") in ("manual", "desk_call")
                 if sk.verdict == "REJECTED" or a.verdict != "SUPPORTED":
+                    try:
+                        r0 = (sk.hard or [])[:1] if sk.verdict == "REJECTED" else (a.reasons or [])[:1]
+                        k = (("skeptic: " if sk.verdict == "REJECTED" else "analyst: ") + (str(r0[0]) if r0 else "?"))
+                        drops[re.sub(r"[-+]?\d[\d,.]*", "#", k)[:70] + f" [{c.symbol}]"] += 1
+                    except Exception:
+                        pass
                     if is_manual:
                         calls = getattr(self, "calls", None)
                         if sk.hard and calls is not None and calls.disarm(c.mint, "hard:" + str(sk.hard[0])):
@@ -315,6 +322,8 @@ class Desk:
                         if tr:
                             opened.append(tr)
                             self.shadow.mark_entered(tr["mint"])
+                    if not (t and tr):
+                        drops["risk desk said no" + f" [{c.symbol}]"] += 1
                     if is_manual and not (t and tr):
                         self._manual_report(c, "not bought: risk desk said no (size/limits/paused)")
             except Exception as e:
@@ -323,6 +332,8 @@ class Desk:
                     continue
                 log.exception("pipeline error for %s", c.symbol)
                 self.audit.append("LOGGER", "PIPELINE_ERROR", c.mint, {"error": str(e)[:200]})
+        if drops:
+            log.info("REJECT_SUMMARY %s", json.dumps(dict(drops.most_common(12))))
         self.last_scan = clock.iso()
         self.db.set_meta("last_scan", self.last_scan)
         stages = collections.Counter(t["stage"] for t in toks.values())
