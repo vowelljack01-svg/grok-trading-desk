@@ -141,8 +141,11 @@ def run(desk, cfg=None, max_hold_min=10.0, sleep_s=8.0):
         if a and b and (b - a) / 60 < max_hold_min and (t.get("strategy") or "pump") == "pump" and t.get("fill_price"):
             quick.append(t)
     log.info("HOLD_CHECK_START %s", json.dumps({"since": since, "closed": len(trades), "quick": len(quick)}))
-    cache, rows = {}, []
+    cache, rows = {}, list((desk.db.get_meta("hold_check_partial") or {}).get("rows") or [])
+    done = {r.get("id") for r in rows}
     for t in quick:
+        if t.get("id") in done:   # resume after a redeploy
+            continue
         key = t.get("pair") or t.get("mint")
         if key not in cache:
             cache[key] = candles_for(t.get("pair"), t.get("mint"))
@@ -155,6 +158,10 @@ def run(desk, cfg=None, max_hold_min=10.0, sleep_s=8.0):
         if r:
             rows.append(r)
             log.info("HOLD_CHECK %s", json.dumps(r))
+            try:
+                desk.db.set_meta("hold_check_partial", {"rows": rows})
+            except Exception:
+                pass
         else:
             log.info("HOLD_CHECK_MISS %s", json.dumps({"id": t.get("id"), "symbol": t.get("symbol"), "candles": len(cache[key] or [])}))
     summ = {**summarize(rows), "since": since, "quick": len(quick), "max_hold_min": max_hold_min}
@@ -300,8 +307,11 @@ def run_entries(desk, sleep_s=8.0):
         if age is not None and float(age) >= 45 and not re_ and (t.get("strategy") or "pump") == "pump" and t.get("fill_price"):
             safe.append(t)
     log.info("ENTRY_STUDY_START %s", json.dumps({"since": since, "trades": len(trades), "safe": len(safe)}))
-    cache, rows = {}, []
+    cache, rows = {}, list((desk.db.get_meta("entry_study_partial") or {}).get("rows") or [])
+    done = {r.get("id") for r in rows}
     for t in safe:
+        if t.get("id") in done:   # resume after a redeploy
+            continue
         key = t.get("pair") or t.get("mint")
         if key not in cache:
             cache[key] = candles_for(t.get("pair"), t.get("mint"))
@@ -314,6 +324,10 @@ def run_entries(desk, sleep_s=8.0):
         if r:
             rows.append(r)
             log.info("ENTRY_STUDY %s", json.dumps(r))
+            try:
+                desk.db.set_meta("entry_study_partial", {"rows": rows})
+            except Exception:
+                pass
     summ = {}
     for half in ("H1", "H2", "ALL"):
         rs = [r for r in rows if half == "ALL" or (half == "H1") == (str(r["opened_at"]) < "2026-12-09T00:00")]
