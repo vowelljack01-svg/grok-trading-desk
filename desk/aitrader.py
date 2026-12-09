@@ -28,7 +28,7 @@ log = logging.getLogger("desk.aitrader")
 
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
-            "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
+            "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "peak_ask_pct": 8.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
             "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
@@ -36,7 +36,13 @@ DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "d
 HOLD_NOTE = ("This note overrides any playbook rule about percent stops. Early dips are normal on meme coins: in the first 20 minutes a 10-30% dip while the pool is intact and buyers "
              "are still trading is NOT a reason to sell (Dec 9: about 20 AI sells at minute 5 at -5..-25% were nearly all red "
              "and many coins came back). SELL when the reason you bought is gone (pool draining, dev dumping, the crowd and "
-             "buyers gone, distribution) or into strength when buyers are paying up. TRIM to lock some of a run.\n")
+             "buyers gone, distribution) or into strength when buyers are paying up. TRIM to lock some of a run.\n"
+             "FIRST GREEN = TAKE IT (Jack Dec 9 4:39 PM CT, backed by the day's 41 AI trades): in this market most coins are "
+             "quick flips and rarely go green a second time. 26 of 41 went green, 18 reached +10%, and 12 of those 18 still "
+             "closed red (-$44: HYPNOTOAD +61, GI +62, TYRION +50, Bridge +43, UPDUCK +28 all ended red). When a position is "
+             "on its FIRST green push (about +10% or more), SELL most or all of it into the buyers. Keep a small piece only "
+             "if the crowd is clearly still growing (new buyers rising, buys well ahead of sells, pool growing). Never wait "
+             "for a second green.\n")
 
 SYSTEM = (
     "You are an aggressive but disciplined Solana meme-coin day trader running your own $500 paper wallet. You make the "
@@ -75,7 +81,7 @@ EARLY_CUT = re.compile(r"(exit|sell|cut|stop)[^.;]{0,60}?(-|down |loss of |losin
 DATA_RULE = re.compile(r"unrecorded|not recorded|is recorded|are recorded|missing data|not logged|data is missing|"
                        r"recorded at entry|without (the )?data", re.I)
 
-PB_REV = 5   # bump to force one playbook rewrite at the next start
+PB_REV = 6   # bump to force one playbook rewrite at the next start
 
 LEARN_NOTE = (
     " Everything above is a set of STARTING HINTS from your owner, not fixed law. You learn: after every trade you write "
@@ -1024,7 +1030,10 @@ class AITrader:
             "blanket skips, and never write a rule that would make you skip most calls (only 'asleep' is a skip). "
             "NEVER write a fixed-percent stop that sells a position in a 10-30% dip (Jack's rule: hold through normal "
             "dips, sell when the reason you bought is gone or into strength; Dec 9: ROY and DeTards were cut at -29% "
-            "by an 'exit a losing scalp at -10%' rule). Exit rules must be about the tape, the pool, the dev or the crowd.\n"
+            "by an 'exit a losing scalp at -10%' rule). Exit rules must be about the tape, the pool, the dev or the crowd. "
+            "Profit-taking rule you MUST keep (Jack Dec 9 4:39 PM CT): most coins today are quick flips that rarely go green "
+            "twice (12 of 18 trades that reached +10% closed red), so sell most or all on the first green push and only "
+            "keep a small piece while the crowd is still growing.\n"
             + json.dumps(body, default=str))
         out = self._call(prompt, PLAYBOOK_SCHEMA)
         if not out or not isinstance(out.get("rules"), list):
