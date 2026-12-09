@@ -27,6 +27,12 @@ SYSTEM = (
     "percentage; sell when the reason to hold is gone. Trim when the coin is green and buyers are fading into a spike. "
     "Answer with the verdict and one short plain-English reason a trader would give.")
 
+# ENTRY CALL (shadow, Dec 9): at the fill the judge also grades the entry itself, so the day-end replay can compare its
+# buy/skip read with the rules brain's.
+ENTRY_ASK = ("This is the ENTRY moment, seconds after the buy. Judge the entry itself: HOLD = a good buy you would also "
+             "have made here, SELL = you would have skipped this coin or waited, TRIM = right coin but too much size or "
+             "too early. Start the reason with 'entry:'.\n")
+
 SCHEMA = {"type": "object", "properties": {
     "verdict": {"type": "string", "enum": ["HOLD", "SELL", "TRIM"]},
     "confidence": {"type": "integer", "description": "1 (unsure) to 10 (certain)"},   # API rejects min/max on integers
@@ -136,7 +142,8 @@ class Judge:
         r = self.client.messages.create(
             model=self.cfg["model"], max_tokens=self.cfg["max_tokens"], system=SYSTEM,
             output_config={"effort": self.cfg["effort"], "format": {"type": "json_schema", "schema": SCHEMA}},
-            messages=[{"role": "user", "content": "Position snapshot (JSON):\n" + json.dumps(snap, default=str)}])
+            messages=[{"role": "user", "content": (ENTRY_ASK if slot.get("moment") == "fill" else "")
+                       + "Position snapshot (JSON):\n" + json.dumps(snap, default=str)}])
         u = r.usage
         usd = (u.input_tokens * self.cfg["in_usd_per_m"] + u.output_tokens * self.cfg["out_usd_per_m"]) / 1e6
         m = self._month()

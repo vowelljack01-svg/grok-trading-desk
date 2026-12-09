@@ -25,6 +25,8 @@ Research-based core rules (Dec 7 research pass; sources in the report / docs):
 """
 import json, logging, math, random, threading, time
 
+from . import entryread
+
 from . import clock
 
 log = logging.getLogger("desk.brain")
@@ -258,6 +260,7 @@ class Brain:
     def __init__(self, desk, cfg):
         self.desk, self.db = desk, desk.db
         self.cfg = {**DEFAULTS, **(cfg.get("brain") or {})}
+        self.full_cfg = cfg
         self.lock = threading.RLock()
         self.rng = random.Random()
         st = self.db.get_meta("brain_state")
@@ -392,6 +395,9 @@ class Brain:
                     rule = "low_score"
             elif confirmed:
                 action, mult = ("enter", 1.0) if ev >= qs else ("enter_small", 0.5)
+            elif extended_green(f, self.cfg) and entryread.strong_crowd(f, self.full_cfg):
+                # STARTER (Dec 9, Jack: percentages are killing us): heavy crowd on the pump -> small buy now, not only wait
+                action, mult, rule = "enter_small", entryread.conf(self.full_cfg)["starter_mult"], "starter"
             elif extended_green(f, self.cfg):
                 action, mult, rule = "wait_pullback", 0.0, "R1"
             elif x["fresh_grad"]:
@@ -439,6 +445,9 @@ class Brain:
                 why = f"picky mode: score {ev:+.1f} is not in the top band (need {qf:+.1f}): waiting for a higher print"
             elif rule == "R3":
                 why = f"rule R3: migrated {_num(f.get('age_min')):.0f}m ago (post-migration dump window) - waiting for a higher print"
+            elif rule == "starter":
+                why = (f"starter: heavy crowd on the pump (5m buys {_num(f.get('buys_5m')):.0f} vs sells "
+                       f"{_num(f.get('sells_5m')):.0f}) - small buy now instead of only waiting for a dip")
             elif rule == "R5":
                 why = "rule R5: confirmed pullbacks on bonding-curve coins keep losing (-18%/trade) - skipped"
             elif rule == "R6":
@@ -476,13 +485,15 @@ class Brain:
         px = tok["price_usd"]
         self.waitlist[m] = {"mint": m, "symbol": tok.get("symbol"), "kind": kind, "playbook": pb, "since": time.time(),
                             "ref": px, "high": px, "low": px, "last": px, "ev": ev, "why": top, "up_ticks": 0}
+        entryread.start(self.waitlist[m], tok)
 
     def check_waitlist(self, toks):
         """Update waiting setups with fresh prices; return the tokens whose confirmation fired (and drop expired ones)."""
         fired = []
         with self.lock:
             for m, w in list(self.waitlist.items()):
-                if time.time() - w["since"] > self.cfg["wait_minutes"] * 60:
+                er_on = entryread.conf(self.full_cfg)["enabled"]
+                if not er_on and time.time() - w["since"] > self.cfg["wait_minutes"] * 60:
                     self.waitlist.pop(m, None)
                     try:   # grade: did the coin run without us (never pulled back) or fade? (Jack Dec 9: trading more)
                         last = (toks.get(m) or {}).get("price_usd") or w["last"]
@@ -507,7 +518,37 @@ class Brain:
                     self.waitlist.pop(m, None)      # collapsed: forget it
                     continue
                 ok = False
-                if w["kind"] == "wait_pullback":
+                if er_on:
+                    if w["kind"] == "wait_pullback" and w["low"] < w["high"] * (1 - self.cfg["max_dip_pct"] / 100):
+                        self.waitlist.pop(m, None)  # rug-safety backstop: a 40%+ dump is a falling knife, not a pullback
+                        continue
+                    verdict, why = entryread.read(w, tok, self.full_cfg, (time.time() - w["since"]) / 60)
+                    if verdict == "drop":
+                        self.waitlist.pop(m, None)
+                        log.info("WAIT_EXPIRED %s", json.dumps({"mint": m, "symbol": w.get("symbol"), "kind": w["kind"],
+                                 "why": why, "vs_ref_pct": round((px / w["ref"] - 1) * 100, 1),
+                                 "high_pct": round((w["high"] / w["ref"] - 1) * 100, 1),
+                                 "low_pct": round((w["low"] / w["ref"] - 1) * 100, 1)}))
+                        continue
+                    if w["kind"] == "wait_pullback":
+                        ok = verdict == "buy"
+                        if ok:
+                            w["confirm_how"] = "entry read: " + why
+                        elif buyers and px < w["high"]:
+                            # the 1m chart can see a floor the ~45 s scan reads miss: higher low + (reds then two greens,
+                            # or a VWAP reclaim) closing above the 9-EMA. A chart read, no fixed dip size.
+                            cf = self.candles_for(tok)
+                            if cf:
+                                w["candles"] = cf
+                                ok = cf["higher_low"] and (cf["red_green"] or cf["reclaim"]) and cf["above_ema"]
+                                if ok:
+                                    w["confirm_how"] = "entry read, 1m candles: higher low + " + (
+                                        "reds then two greens" if cf["red_green"] else "VWAP reclaim")
+                    else:   # wait_confirm: higher prints with buyers in control, no fixed % up
+                        ok = px > w["ref"] and px > prev and buyers
+                        if ok:
+                            w["confirm_how"] = "entry read: higher prints above where we started, buyers in control"
+                elif w["kind"] == "wait_pullback":
                     if w["low"] < w["high"] * (1 - self.cfg["max_dip_pct"] / 100):
                         self.waitlist.pop(m, None)  # R2: a 40%+ dip is a falling knife, not a pullback
                         continue
