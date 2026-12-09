@@ -154,3 +154,15 @@ def test_x_heat_tags():
     old = [{"author": {"userName": f"o{i}"}, "createdAt": ct(3000 + 20 * i)} for i in range(8)]
     assert xread.early_authors("MINTo", now - 7200, {}, fetch=lambda q, *a: {"tweets": old}, now=now)["heat"] == "past_half_life"
     assert xread.early_authors("MINTn", now - 7200, {}, fetch=lambda q, *a: {"tweets": []}, now=now)["heat"] == "none"
+
+
+def test_hot_on_truncated_read_is_unverified():
+    from desk import xread
+    now = 1_800_000_000
+
+    def ct(sec_ago):
+        import datetime
+        return datetime.datetime.fromtimestamp(now - sec_ago, datetime.timezone.utc).strftime("%a %b %d %H:%M:%S +0000 %Y")
+    p1 = {"tweets": [{"author": {"userName": f"n{i}"}, "createdAt": ct(30 * i)} for i in range(4)], "has_next_page": True, "next_cursor": "p2"}
+    out = xread.early_authors("MINTtrunc", now - 7200, {"xread": {"max_pages": 1}}, fetch=lambda q, cur=None: p1, now=now)
+    assert out["heat"] == "hot_unverified" and out["heat_complete"] is False
