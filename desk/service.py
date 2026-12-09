@@ -700,6 +700,11 @@ class Desk:
 
     def start(self):
         tm = self.cfg["timing"]
+        try:   # X reader spend cap survives deploys (meta xread_spend)
+            from . import xread
+            xread.set_store(self.db)
+        except Exception:
+            log.exception("xread store failed")
         for fn, iv, name in ((self.scan_cycle, tm["scan_interval_s"], "scan"), (self.mark_cycle, tm["mark_interval_s"], "mark"),
                              (self.candle_cycle, tm["candle_check_interval_s"], "candles"),
                              (self.dev_watch_cycle, tm.get("dev_watch_interval_s", 180), "devwatch"),
@@ -715,11 +720,6 @@ class Desk:
             self.multichain.start()
         except Exception:
             log.exception("multichain start failed")
-        try:   # X reader spend cap survives deploys (meta xread_spend)
-            from . import xread
-            xread.set_store(self.db)
-        except Exception:
-            log.exception("xread store failed")
         try:   # Coinbase trending memes (Jack, Dec 9 5:18 AM CT): app trending/gainers + exchange movers every 15 min
             from .cbtrend import CBTrend
             self.cbtrend = CBTrend(self, self.cfg.get("cbtrend"))
