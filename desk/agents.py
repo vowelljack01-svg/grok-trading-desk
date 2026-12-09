@@ -255,7 +255,9 @@ class Risk(_Agent):
 
     def review(self, a: Analysis, sk: SkepticReport):
         c = a.candidate
-        reject = lambda reasons: (self.log(c.mint, c.symbol, "REJECTED", reasons), None)[1]
+        self.last_reject = None
+        reject = lambda reasons: (setattr(self, "last_reject", "risk: " + str((reasons or ["?"])[0])),
+                                  self.log(c.mint, c.symbol, "REJECTED", reasons), None)[2]
         if sk.verdict == "REJECTED" or a.verdict != "SUPPORTED":
             return reject(["upstream rejection"])
         if self.book.enforce_daily_loss():
@@ -365,6 +367,7 @@ class Risk(_Agent):
                 sh = getattr(self.desk, "shadow", None)
                 if sh is not None:
                     sh.add(tok, decision)     # counterfactual: follow what this skipped/waited setup does next
+                self.last_reject = f"brain {decision['action']}: " + str((decision.get("reasons") or ["?"])[0])
                 self.log(c.mint, c.symbol, "WAITING" if decision["action"].startswith("wait") else "REJECTED",
                          [f"brain: {decision['action']} ({decision['playbook']}, score {decision['ev']:+.1f})"] + decision["reasons"],
                          {"brain": {k: decision[k] for k in ("action", "playbook", "ev", "reasons", "version")}})
