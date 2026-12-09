@@ -287,6 +287,19 @@ class Desk:
                 continue
             self.scout.log(tok["mint"], tok["symbol"], "PROPOSE", [sig["text"]], {"signal": sig})
             cands.append(Candidate(tok["mint"], tok["symbol"], tok["stage"], tok, sig, clock.iso()))
+        try:   # ABOUT TO POP (Jack Dec 9 4:59 PM CT): low + basing + waking chart with X talk building, old or new pairs
+            pw = getattr(self, "popwatch", None)
+            if pw is None:
+                from .popwatch import PopWatch
+                pw = self.popwatch = PopWatch(self.cfg)
+            for tok, sig in pw.scan(toks, held=held):
+                if any(c_.mint == tok["mint"] for c_ in cands):
+                    continue
+                self.scout.log(tok["mint"], tok["symbol"], "PROPOSE", [sig["text"]], {"signal": sig})
+                log.info("POP_CALL %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok["mint"], **sig["pop"]}))
+                cands.append(Candidate(tok["mint"], tok["symbol"], tok["stage"], tok, sig, clock.iso()))
+        except Exception:
+            log.exception("pop watch failed")
         manual = self._manual_candidates(held, cands)   # Telegram 'paste a contract to buy' (Jack, Dec 8)
         cands = manual + cands
         opened = []
