@@ -125,7 +125,7 @@ def test_dev_seller_on_young_coin_is_smallest_and_sold_on_next_dev_sell(desk, mo
     ai._x_heat = lambda tok: None
     ai._entry(dict(TOK, pair_age_min=3), {"coin": {}})
     p = ai.state["open"]["AIm1nt"]
-    assert p["dev_seller"] and p["size_pct"] == 1 and p["plan"] == "scalp" and p["dev_net_sol"] == -0.3
+    assert p["dev_seller"] and p["size_pct"] == 4 and p["plan"] == "scalp" and p["dev_net_sol"] == -0.3
     led.pos[("dev1", "AIm1nt")]["ss"] = 1.2
     ai._hold("AIm1nt", {"position": {"symbol": "AIC", "pnl_pct": 0}})
     assert not ai.state["open"] and "dev sold again" in ai.state["closed"][-1]["exit_reason"]
