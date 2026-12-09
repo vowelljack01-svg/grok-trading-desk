@@ -411,6 +411,15 @@ class R5:
 
     def _flow_rule(self, t, flow, px, now, dd_pct=None):
         c = self.cfg
+        if t.get("deep_hold"):   # deep hold rides sell-offs; only a rug-size dump (or the thesis exits) closes it
+            liq = t.get("last_liq") or t.get("liq_at_entry")
+            cut = now - c["flow_window_s"]
+            sold = sum(x[2] for x in flow if x[0] >= cut and not x[1])
+            ratio = sold / (liq / 1000) if liq else 0.0
+            if ratio < c["rug_pool_ratio"]:
+                return None
+            return f"rug dump ({sold:.1f} SOL sold in {c['flow_window_s']}s = {ratio:.2f} SOL per $1k pool, " \
+                   f"{(px / t['entry_ref'] - 1) * 100:+.0f}%)"
         dd = c["flow_dd_pct"] if dd_pct is None else dd_pct
         if t.get("trade_style") == "core_hold" and dd_pct is None:   # a core rides normal dips; only a deep dump exits
             dd = max(dd, 18.0)
@@ -585,7 +594,8 @@ class R5:
                     log.info("GRACE %s: held through early sell flow (%s, pool ratio %.2f)", t.get("symbol"), reason,
                              t.get("sf_pool_ratio") or 0)
                 continue
-            if rule == "rt_flow" and self.cfg.get("flow_conviction", True) and hasattr(self.desk, "hold_check"):
+            if rule == "rt_flow" and self.cfg.get("flow_conviction", True) and hasattr(self.desk, "hold_check") \
+                    and not t.get("deep_hold"):
                 # CONVICTION before a sell-flow exit (Dec 8 12:30 PM CT, Jack: "where is the conviction?"). Sell flow
                 # used to close in seconds with no hold check: NOTHING 4 s -21%, then the dip recovered and we rebought
                 # higher; 5 of 7 sell-flow exits with 30-min follow-up traded above our exit (GRINDOOR +64%, Lucy +17%).

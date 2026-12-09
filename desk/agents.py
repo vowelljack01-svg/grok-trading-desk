@@ -597,6 +597,12 @@ class Executor(_Agent):
                          partial_frac=None, profit_locks=ch["profit_locks"], sell_spike_ratio=None, vol_fade_frac=None,
                          trade_style="core_hold")
             trade["entry_tape"] = {**trade["entry_tape"], "core": ch["why"]}
+        dh = deep_hold_plan(trade, self.cfg)
+        if dh:   # DEEP HOLD (Jack, Dec 8 6:48 PM CT): conviction coins ride 40-70% drawdowns; exits on thesis break only
+            trade.update(stop=base * (1 - dh["floor_pct"] / 100), activation_price=base * (1 + dh["activation_pct"] / 100),
+                         trail_pct=dh["trail_pct"], time_stop_minutes=dh["time_stop_minutes"], partial_tp_pct=None,
+                         partial_frac=None, profit_locks=dh["profit_locks"], sell_spike_ratio=None, vol_fade_frac=None,
+                         deep_hold=1, deep_floor_pct=dh["floor_pct"])
         ti = getattr(t, "tuner", None) or {}
         trade.update(tuner_version=ti.get("tuner_version"), tuner_mult=ti.get("tuner_mult", 1.0),
                      tuner_explore=1 if ti.get("tuner_explore") else 0, regime_heat=ti.get("regime_heat"),
@@ -688,6 +694,25 @@ def runner_hold_plan(tok, cfg):
     except (TypeError, ValueError):
         return None
     return c if ok else None
+
+
+DEEP_HOLD = {"enabled": True, "styles": ["core_hold", "runner_hold"], "floor_pct": 70.0, "activation_pct": 50.0,
+             "trail_pct": 30.0, "time_stop_minutes": 1440, "profit_locks": [[50.0, 15.0], [100.0, 50.0], [200.0, 120.0]],
+             "dead_vol_frac": 0.1, "dead_after_min": 20.0}
+
+
+def deep_hold_plan(trade, cfg):
+    """DEEP HOLD (Jack, Dec 8 6:48 PM CT): "Why are you only holding these trades for like 5 or 10 minutes? ... hold through a
+    big drawdown if you have conviction ... 40% or heck, even a 70% drawdown on a crypto meme coin is nothing" (he held 401K9
+    through its dip and came back). Conviction trades (crowd-confirmed core re-buys, proven runners, meta comebacks) drop the
+    tight % stops: no -12/-25 stop, no sell-flow / sell-spike / volume-fade / smart-money exits. They close only when the
+    THESIS breaks: rug (liquidity collapsed / pool pulled beyond what price explains / dev out), 3+ key holders sold out,
+    the coin goes dead (5m volume < 10% of entry for 20+ min while red), or the -70% catastrophe floor. Winners ride a
+    wide ladder from +50 and a 30% trail. Paper; graded daily as deep_hold vs the same coins' plain stops."""
+    c = {**DEEP_HOLD, **((cfg or {}).get("deep_hold") or {})}
+    if not c["enabled"] or trade.get("trade_style") not in c["styles"]:
+        return None
+    return c
 
 
 CORE_HOLD = {"enabled": True, "stop_pct": 25.0, "activation_pct": 50.0, "trail_pct": 30.0, "time_stop_minutes": 240,

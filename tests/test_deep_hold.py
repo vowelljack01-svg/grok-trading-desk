@@ -1,0 +1,55 @@
+"""DEEP HOLD (Jack, Dec 8 6:48 PM CT): conviction trades ride 40-70% drawdowns and close only on a broken thesis."""
+import time
+
+from desk import strategy
+from desk.agents import deep_hold_plan, DEEP_HOLD
+from test_r5 import open_trade, FakeSmart, MINT
+
+
+def test_plan_only_for_conviction_styles():
+    assert deep_hold_plan({"trade_style": "core_hold"}, {}) is not None
+    assert deep_hold_plan({"trade_style": "runner_hold"}, {}) is not None
+    assert deep_hold_plan({"trade_style": None}, {}) is None
+    assert deep_hold_plan({"trade_style": "core_hold"}, {"deep_hold": {"enabled": False}}) is None
+
+
+def _deep(t):
+    dh = DEEP_HOLD
+    e = t["entry_ref"]
+    t.update(stop=e * (1 - dh["floor_pct"] / 100), stop0=e * (1 - dh["floor_pct"] / 100), trail_pct=dh["trail_pct"],
+             activation_price=e * 1.5, time_stop_minutes=dh["time_stop_minutes"], profit_locks=dh["profit_locks"],
+             partial_tp_pct=None, partial_frac=None, sell_spike_ratio=None, vol_fade_frac=None, deep_hold=1,
+             trade_style="core_hold")
+    return t
+
+
+def test_rides_a_45pct_drawdown_and_stops_at_floor():
+    t = _deep({"id": "d", "entry_ref": 1.0, "fill_price": 1.0, "high_water": 1.0, "trail_armed": False})
+    assert strategy.check_exit(dict(t), 0.55, 30.0, {"strategy": {"stop_pct": 12, "time_stop_minutes": 45}})[0] is None
+    r, _ = strategy.check_exit(dict(t), 0.29, 30.0, {"strategy": {"stop_pct": 12, "time_stop_minutes": 45}})
+    assert r.startswith("stop loss (-70%)")
+
+
+def test_no_sell_flow_exit_but_rug_dump_closes(desk):
+    t = _deep(open_trade(desk, 0.01))
+    desk.r5.cfg["flow_grace_min"] = 0
+    sm = desk.smart = FakeSmart()
+    desk.r5.set_flag("rt_flow", True)
+    t["liq_at_entry"] = t["last_liq"] = 20000.0
+    now = time.time()
+    sm.set(MINT, 0.0062, flow=[(now - 5, False, 8.0, "w1"), (now - 3, True, 0.3, "w2")])   # -40%, 0.4 SOL per $1k
+    desk.r5.tick(now)
+    assert t["id"] in desk.book.open
+    sm.set(MINT, 0.0058, flow=[(now - 5, False, 30.0, "w1")])                               # 1.5 SOL per $1k: rug
+    desk.r5.tick(now)
+    assert t["id"] not in desk.book.open and "rug dump" in t["exit_reason"]
+
+
+def test_dead_coin_breaks_thesis(desk):
+    t = {"id": "d", "entry_ref": 1.0, "trade_style": "core_hold", "deep_hold": 1, "liq_at_entry": 20000.0,
+         "mint": "M", "entry_vol_5m": 10000.0}
+    tok = {"buys_5m": 5, "sells_5m": 5, "vol_5m": 3000.0, "liq_usd": 16000.0}
+    assert desk._playbook_actions(dict(t), tok, 0.6, 30.0) == (None, None)            # -40%, still trading: hold
+    r, _ = desk._playbook_actions(dict(t), dict(tok, vol_5m=500.0), 0.6, 30.0)
+    assert r.startswith("thesis broke: coin went dead")
+    assert desk._playbook_actions(dict(t), dict(tok, vol_5m=500.0), 0.6, 10.0) == (None, None)   # too early to call
