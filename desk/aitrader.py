@@ -59,6 +59,11 @@ SYSTEM = (
     "dollars of 5m volume means nothing (Dec 9 noon: ATOMS, Engrave, BITCOINER, mihao and OPCAT were bought asleep on "
     "'buys 6 vs 2' and none went green). Quiet coins are fine at smaller size; normal and busy coins are the best. The "
     "trade you want is an awake coin that pulled back and is making a floor. "
+    "BRAND-NEW LAUNCHES (pair under ~15 minutes old) are NOT asleep just because they have few holders, few trades or a "
+    "quiet last minute - that is what every launch looks like. Buy them SMALL (2-3%) as lottery tickets when they pass "
+    "the rug checks, and give them 15+ minutes (Dec 9 2:10 PM CT: calls you skipped as asleep/too new ran +226% McAfee, "
+    "+98% Myron2050, +65% Pumpscribe, +46% GDAY within 10 min; your skipped calls averaged +7.7% at 10 min while your "
+    "buys averaged about -15%). "
     "YOU MUST TRADE: you get well over 100 calls an hour and should buy the best several of them every hour, never zero "
     "(Dec 9 1:22-2:35 PM CT you skipped every call and Jack asked why the AI buys nothing). When a setup is decent but "
     "not perfect, BUY SMALL (4%) instead of skipping - a small loss teaches more than a skip. Skip only real problems: "
@@ -69,7 +74,7 @@ SYSTEM = (
 DATA_RULE = re.compile(r"unrecorded|not recorded|is recorded|are recorded|missing data|not logged|data is missing|"
                        r"recorded at entry|without (the )?data", re.I)
 
-PB_REV = 3   # bump to force one playbook rewrite at the next start
+PB_REV = 4   # bump to force one playbook rewrite at the next start
 
 LEARN_NOTE = (
     " Everything above is a set of STARTING HINTS from your owner, not fixed law. You learn: after every trade you write "
@@ -562,7 +567,16 @@ class AITrader:
                 return   # no floor yet: stays queued, no AI call spent
             with self.lock:
                 orig_sv = self.skipped_vertical.pop(tok["mint"], None)
-        out = self._call("Candidate coin (JSON). BUY or SKIP?\n" + json.dumps(snap, default=str), ENTRY_SCHEMA)
+        # NO-BUY NUDGE (Jack Dec 9 2:02 PM CT "fix it every minute"): after 1:42 PM the AI skipped 52 calls in a row again.
+        # When it has not bought for a while, say so in the ask; the AI still decides.
+        last_buy = max([(r.get("opened_ts") or 0) for r in self.state["open"].values()]
+                       + [self.state.get("last_buy_ts") or 0])
+        idle = (time.time() - last_buy) / 60 if last_buy else 999
+        nudge = ""
+        if idle >= self.cfg.get("nudge_idle_min", 12):
+            nudge = (f"NOTE: you have not bought anything for {min(int(idle), 999)} minutes. Jack requires several buys every hour. "
+                     "Unless this coin has a REAL problem (rug signs, dev dumping, sellers clearly in control), BUY it at 2-4%.\n")
+        out = self._call(nudge + "Candidate coin (JSON). BUY or SKIP?\n" + json.dumps(snap, default=str), ENTRY_SCHEMA)
         if not out:
             if orig_sv:   # failed call (timeout/API/bad JSON) keeps the re-offer queued (Grok #8 17:48Z)
                 with self.lock:
@@ -664,6 +678,7 @@ class AITrader:
                  "tape0": {k: (tape or {}).get(k) for k in ("30s", "5m", "new_buyers_10m", "dev") if (tape or {}).get(k) is not None}}
             self.state["cash"] = round(self.state["cash"] - size, 4)
             self.state["open"][m] = p
+            self.state["last_buy_ts"] = p["opened_ts"]
             self._save()
         log.info("AI_OPEN %s", json.dumps({"id": p["id"], "symbol": p["symbol"], "mint": m, "size_usd": size, "size_pct": size_pct,
                                            "plan": plan, "why": p["why"], "price": tok["price_usd"], "src": p["src"],

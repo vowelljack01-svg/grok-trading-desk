@@ -442,3 +442,13 @@ def test_call_grade_10m_and_queue_survives_restart(desk, monkeypatch):
     ai.grade_calls(lookup=lambda m: {}, now=now)
     ai2 = _ai(desk, monkeypatch, [])
     assert [c["mint"] for c in ai2.call_log] == ["AIm1nt"]
+
+
+def test_no_buy_nudge_in_entry_ask(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [{"action": "SKIP", "reason": "x"}, {"action": "SKIP", "reason": "x"}])
+    ai._entry(dict(TOK), {"coin": {}})
+    assert "have not bought anything" in json.dumps(ai.client.calls[0])
+    ai.state["last_buy_ts"] = time.time()
+    ai.asked.clear()
+    ai._entry(dict(TOK, mint="AIm2"), {"coin": {}})
+    assert "have not bought anything" not in json.dumps(ai.client.calls[-1])
