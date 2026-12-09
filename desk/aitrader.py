@@ -29,7 +29,7 @@ DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "d
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0,
             "every_min": 5.0, "dip_pct": -15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
             "rug_liq_keep": 0.40, "rug_floor": 0.50, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
-            "min_size_usd": 5.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
+            "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
 SYSTEM = (
@@ -72,7 +72,7 @@ PLAYBOOK_SCHEMA = {"type": "object", "properties": {
 
 ENTRY_SCHEMA = {"type": "object", "properties": {
     "action": {"type": "string", "enum": ["BUY", "SKIP"]},
-    "size_pct": {"type": "integer", "description": "percent of wallet to spend, 1 to 10"},
+    "size_pct": {"type": "integer", "description": "percent of wallet to spend: 4 = small/risky young coin, 8 = normal, 12-15 = high conviction"},
     "plan": {"type": "string", "enum": ["scalp", "day_hold", "long_hold"]},
     "rules_used": {"type": "array", "items": {"type": "string"}, "description": "ids of your playbook rules behind this call"},
     "reason": {"type": "string"}},
@@ -318,13 +318,13 @@ class AITrader:
                                                "dev_net_sol": _dev_net(snap.get("live_tape")),
                                                "reason": out.get("reason", "")[:240]}))
             return
-        size_pct = max(1, min(10, int(out.get("size_pct") or 3)))
+        size_pct = max(4, min(int(self.cfg["max_size_pct"]), int(out.get("size_pct") or 8)))
         plan = out.get("plan") or "scalp"
         # X HEAT (Grok #8 16:41Z, 557 desk trades, both halves): "hot" CA talk -$0.09/trade vs -$0.63 for the rest; X may only
         # ADD size or hold time, never be the reason to skip, so it is read only after a BUY (keeps the X spend small).
         xh = self._x_heat(tok)
         if xh and str(xh.get("heat", "")).startswith("hot"):
-            size_pct = min(10, max(size_pct + 1, int(round(size_pct * self.cfg["x_size_mult"]))))
+            size_pct = min(int(self.cfg["max_size_pct"]), max(size_pct + 1, int(round(size_pct * self.cfg["x_size_mult"]))))
             if plan == "scalp":
                 plan = "day_hold"
         # DEV NET SELLER on a young coin (Grok #8 17:04Z): not a skip (Jack: trade better, not less) but the smallest,
@@ -332,7 +332,7 @@ class AITrader:
         dn = _dev_net(snap.get("live_tape"))
         dev_seller = dn is not None and dn < 0 and float(tok.get("pair_age_min") or 99) < 10
         if dev_seller:
-            size_pct, plan = 1, "scalp"
+            size_pct, plan = 4, "scalp"
         tok["_rules_used"] = [str(r)[:12] for r in (out.get("rules_used") or [])][:6]
         self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"), dev_seller=dev_seller)
 
@@ -366,7 +366,11 @@ class AITrader:
             if m in self.state["open"] or len(self.state["open"]) >= c["max_open"]:
                 return None
             equity = self.equity()
-            size = round(min(self.state["cash"], max(c["min_size_usd"], equity * size_pct / 100)), 2)
+            size = max(c["min_size_usd"], equity * size_pct / 100)
+            liq = float(tok.get("liq_usd") or 0)
+            if liq > 0:   # live-able: never more than pool_cap_pct of the pool (Dec 9 sizes: $20 floor, ~$40 normal)
+                size = min(size, liq * c["pool_cap_pct"] / 100)
+            size = round(min(self.state["cash"], size), 2)
             if size < c["min_size_usd"]:
                 return None
             fill = tok["price_usd"] * (1 + c["slippage_pct"] / 100)

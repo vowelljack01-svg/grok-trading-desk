@@ -107,13 +107,13 @@
     "max_total_exposure_pct": 100,
     "daily_loss_limit_pct": 30,
     "daily_loss_lock_enabled": false,
-    "min_trade_usd": 5,
+    "min_trade_usd": 20,
     "loss_streak": {
       "pause_enabled": false,
       "pause_after": 3,
       "cooldown_minutes": 60
     },
-    "per_trade_pct_of_equity": 5,
+    "per_trade_pct_of_equity": 10,
     "risk_per_trade_check_enabled": false,
     "stage_size_mult": {
       "bonding_curve": 0.5
@@ -123,7 +123,13 @@
     "round_guard": {
       "enabled": false,
       "_note": "Dec 8 (Jack): paper trades as much as possible to learn; the guard's defensive mode only allowed P(runner) >= 0.45 setups. Back on for real money."
-    }
+    },
+    "governor": {
+      "max_pct_of_liq": 1.0,
+      "depth_min_mult": 0.6,
+      "full_depth_usd": 30000.0
+    },
+    "_note_dec9_sizes": "Jack Dec 9 11:14 AM CT 'why are both bots trading pennies': base 10% ($50 on $500), $20 floor, pool cap 1% of depth (live-able), thin/curve coins still smaller."
   },
   "profile": "learning",
   "rounds": {
@@ -246,7 +252,9 @@
     "scout_min_liq_usd": 15000
   },
   "r5": {
-    "never_on": ["ml_gate"],
+    "never_on": [
+      "ml_gate"
+    ],
     "sw_live": true,
     "_note_dec8_sw_live": "Dec 8 9:40 AM CT (Grok + Claude): second_wave live paper TEST on its in-sample best slice (bsp > 0.62 and 5m vol <= $6,250: n44, +4.76% older / -3.65% newer half, +$1.22). Whole shadow set was -5.5%/trade (n116), so this is a test, not a proven winner; graded in net $ at day end. Rides winners (half at +10%, trail). Shadow lab keeps the sell-all-at-+10% plan."
   },
@@ -254,11 +262,30 @@
     "_note": "Dec 8 (Claude): last look at the live on-chain tape before a buy (desk/tape.py). Starts in shadow to measure coverage and price agreement, then enforce.",
     "enabled": true,
     "mode": "enforce",
-    "enforce_rules": ["no_live", "mismatch", "stale", "falling", "chasing", "sellers", "buyers", "thin", "crowd"],
+    "enforce_rules": [
+      "no_live",
+      "mismatch",
+      "stale",
+      "falling",
+      "chasing",
+      "sellers",
+      "buyers",
+      "thin",
+      "crowd"
+    ],
     "min_buyers_all": 30,
     "max_above_pct": 8.0,
-    "stage_min": {"bonding_curve": {"buy_sol": 10.0, "buyers": 6}},
-    "playbook_min": {"graduated_trend": {"buy_sol": 5.0}},
+    "stage_min": {
+      "bonding_curve": {
+        "buy_sol": 10.0,
+        "buyers": 6
+      }
+    },
+    "playbook_min": {
+      "graduated_trend": {
+        "buy_sol": 5.0
+      }
+    },
     "_note_dec8_gt_tape": "Dec 8 10:05 AM CT (hourly review with Grok): graduated_trend entries with < 5 SOL bought in 30 s: n14, -$10.40, 0 wins, 0 A+ (Flokimas 4 buys all -13 to -16%). All playbooks < 5 SOL: n35, 0 winners. graduated_trend now needs 5+ SOL of buying (rule 'thin', re-checked next scan, not banned); every other buy records would_thin_all to grade a global floor on Dec 9.",
     "_note_dec8_curve": "Dec 8 9:25 AM CT (Grok's 593-trade review): curve coins since 7:58 AM CT 59 trades, 8.5% won, -21.7%, -$64 of -$79. Entry tape: < 3 SOL bought in 30 s n28 0 wins; < 6 buyers n23 0 wins; >= 30 SOL n7 57% won (median +7.9%). Curve buys need 10+ SOL bought by 6+ buyers in 30 s (rule 'thin'); the coin is re-checked next scan, not banned. Chasing cap 15 -> 8%: live 8%+ over the quote n18 -21.4% vs 3-8% n17 -14.1%.",
     "_note_dec8_chasing": "Dec 8 9:00 AM CT (Grok + Claude): when live is 15-50% over the quote, the quote is stale. Filling at the quote is a fake head start; filling at live with stops on the quote puts the real stop at -35% and makes +15% partials real losses. So the buy waits one scan (~40 s) for the quote to catch up, then fills with every level consistent. The coin is not skipped.",
@@ -283,9 +310,29 @@
     "digest_seconds": 3600,
     "_note": "Dec 8 (Jack: too busy): one simple card every hour (no spam) (money since reset, trend, hour-by-hour bars, open trades) plus a one-line BUY/SELL per trade."
   },
-  "hold_state": {"enabled": true, "_note": "Dec 9 (Claude+Grok #8): safe = pair >= 45 min old and not a re-entry within 60 min of closing the same coin. All 21 quick-exit rugs since the reset were risk-state. Deep holds need the safe state."},
-  "seasoned_hold": {"enabled": true, "_note": "Dec 9 (Jack: learn to hold): safe-state graduated trades hold through dips (-40 floor, rug/LP/dev/dead exits only), +10% seen -> stop +6%. Study: 34 safe quick exits, 0 rugs, hold-to-+10 -$2.34 (to +5 -$6.11) vs -$13.73 actual."},
-  "rebuy_wait": {"minutes": 60, "_note": "Dec 9 (Jack: buy and hold, no re-buying): a coin we closed waits 60 min before another buy. Re-buys < 60 min: 44 trades -$39 since reset, red in both halves, 11 of 21 rugs."},
-  "spike_half": {"pct": 20.0, "frac": 0.5, "_note": "Dec 9 (Grok #8 replay on 45 A+ trades): sell half at the first confirmed +20%; better on both halves (+$3.61 -> +$9.64, -$5.60 -> -$2.17). Rest keeps its exits."},
-  "plans": {"enabled": true, "fade_live": true, "fade_below": 20, "day_at": 55, "long_at": 80, "_note": "Dec 9 (Jack: every trade built around a conviction score -> fade / scalp / day hold / long hold; data decides the weights). desk/plans.py: score from the coin study + Grok's 23 runners/lookalikes. Risk-state coins start as scalps and earn holds while green. Graded daily by plan."}
+  "hold_state": {
+    "enabled": true,
+    "_note": "Dec 9 (Claude+Grok #8): safe = pair >= 45 min old and not a re-entry within 60 min of closing the same coin. All 21 quick-exit rugs since the reset were risk-state. Deep holds need the safe state."
+  },
+  "seasoned_hold": {
+    "enabled": true,
+    "_note": "Dec 9 (Jack: learn to hold): safe-state graduated trades hold through dips (-40 floor, rug/LP/dev/dead exits only), +10% seen -> stop +6%. Study: 34 safe quick exits, 0 rugs, hold-to-+10 -$2.34 (to +5 -$6.11) vs -$13.73 actual."
+  },
+  "rebuy_wait": {
+    "minutes": 60,
+    "_note": "Dec 9 (Jack: buy and hold, no re-buying): a coin we closed waits 60 min before another buy. Re-buys < 60 min: 44 trades -$39 since reset, red in both halves, 11 of 21 rugs."
+  },
+  "spike_half": {
+    "pct": 20.0,
+    "frac": 0.5,
+    "_note": "Dec 9 (Grok #8 replay on 45 A+ trades): sell half at the first confirmed +20%; better on both halves (+$3.61 -> +$9.64, -$5.60 -> -$2.17). Rest keeps its exits."
+  },
+  "plans": {
+    "enabled": true,
+    "fade_live": true,
+    "fade_below": 20,
+    "day_at": 55,
+    "long_at": 80,
+    "_note": "Dec 9 (Jack: every trade built around a conviction score -> fade / scalp / day hold / long hold; data decides the weights). desk/plans.py: score from the coin study + Grok's 23 runners/lookalikes. Risk-state coins start as scalps and earn holds while green. Graded daily by plan."
+  }
 }
