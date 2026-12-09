@@ -53,3 +53,18 @@ def test_dead_coin_breaks_thesis(desk):
     r, _ = desk._playbook_actions(dict(t), dict(tok, vol_5m=500.0), 0.6, 30.0)
     assert r.startswith("thesis broke: coin went dead")
     assert desk._playbook_actions(dict(t), dict(tok, vol_5m=500.0), 0.6, 10.0) == (None, None)   # too early to call
+
+
+def test_rug_dump_ignores_selling_before_our_fill(desk):
+    """#98 (Dec 8 evening): Whopper/Delfiance deep holds closed 1-2 s after entry on the dump that happened before the buy."""
+    import datetime
+    t = _deep(open_trade(desk, 0.01))
+    desk.r5.cfg["flow_grace_min"] = 0
+    sm = desk.smart = FakeSmart()
+    desk.r5.set_flag("rt_flow", True)
+    t["liq_at_entry"] = t["last_liq"] = 20000.0
+    now = time.time()
+    t["opened_at"] = datetime.datetime.fromtimestamp(now - 2, datetime.timezone.utc).isoformat()
+    flow = [(now - 10, False, 30.0, "w1"), (now - 1, True, 0.5, "w2")]
+    assert desk.r5._flow_rule(t, flow, 0.0098, now) is None
+    assert "rug dump" in desk.r5._flow_rule(t, flow + [(now - 0.5, False, 25.0, "w3")], 0.0098, now)

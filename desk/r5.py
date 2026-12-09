@@ -414,6 +414,10 @@ class R5:
         if t.get("deep_hold"):   # deep hold rides sell-offs; only a rug-size dump (or the thesis exits) closes it
             liq = t.get("last_liq") or t.get("liq_at_entry")
             cut = now - c["flow_window_s"]
+            try:   # #98: only selling AFTER our fill counts (Whopper/Delfiance closed 1-2 s after entry on the dump we bought)
+                cut = max(cut, clock.parse(t["opened_at"]).timestamp())
+            except Exception:
+                pass
             sold = sum(x[2] for x in flow if x[0] >= cut and not x[1])
             ratio = sold / (liq / 1000) if liq else 0.0
             if ratio < c["rug_pool_ratio"]:
