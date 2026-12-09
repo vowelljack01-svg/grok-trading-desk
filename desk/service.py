@@ -715,6 +715,11 @@ class Desk:
             self.multichain.start()
         except Exception:
             log.exception("multichain start failed")
+        try:   # X reader spend cap survives deploys (meta xread_spend)
+            from . import xread
+            xread.set_store(self.db)
+        except Exception:
+            log.exception("xread store failed")
         try:   # Coinbase trending memes (Jack, Dec 9 5:18 AM CT): app trending/gainers + exchange movers every 15 min
             from .cbtrend import CBTrend
             self.cbtrend = CBTrend(self, self.cfg.get("cbtrend"))

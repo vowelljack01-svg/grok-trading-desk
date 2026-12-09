@@ -30,16 +30,55 @@ def _month():
     return time.strftime("%Y-%m", time.gmtime())
 
 
+_STORE = {"db": None, "loaded": False, "day": None, "capped": None}
+
+
+def set_store(db):
+    """Persist the monthly spend in the desk DB (meta xread_spend), so a deploy doesn't reset the cap (Grok #8, 11:36Z)."""
+    _STORE.update(db=db, loaded=False)
+
+
+def _load():
+    if _STORE["loaded"] or _STORE["db"] is None:
+        return
+    _STORE["loaded"] = True
+    try:
+        m = _STORE["db"].get_meta("xread_spend") or {}
+        if m.get("month") == _month():
+            _SPEND.update(month=m["month"], tweets=max(int(m.get("tweets") or 0), _SPEND["tweets"]))
+    except Exception as e:
+        log.info("xread spend load failed: %s", e)
+
+
 def _budget_ok(cap_usd):
     with _LOCK:
+        _load()
         if _SPEND["month"] != _month():
             _SPEND.update(month=_month(), tweets=0)
-        return _SPEND["tweets"] * USD_PER_TWEET < cap_usd
+        ok = _SPEND["tweets"] * USD_PER_TWEET < cap_usd
+        if not ok and _STORE["capped"] != _month():
+            _STORE["capped"] = _month()
+            log.warning("XREAD_SPEND cap reached: %s", json.dumps({"month": _month(), "usd": round(_SPEND["tweets"] * USD_PER_TWEET, 2),
+                                                                  "cap_usd": cap_usd, "note": "x_growth is off until next month"}))
+        return ok
 
 
 def _charge(n):
     with _LOCK:
+        _load()
+        if _SPEND["month"] != _month():
+            _SPEND.update(month=_month(), tweets=0)
         _SPEND["tweets"] += max(int(n), 1)
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        if _STORE["day"] != day:   # one burn-rate line a day
+            _STORE["day"] = day
+            log.info("XREAD_SPEND %s", json.dumps({"month": _SPEND["month"], "tweets": _SPEND["tweets"],
+                                                  "usd": round(_SPEND["tweets"] * USD_PER_TWEET, 3)}))
+        if _STORE["db"] is not None:
+            try:
+                _STORE["db"].set_meta("xread_spend", dict(_SPEND))
+            except Exception as e:
+                log.info("xread spend save failed: %s", e)
 
 
 def _ts(v):
@@ -92,7 +131,7 @@ def early_authors(mint, since_ts, cfg=None, fetch=None, now=None, until_ts=None)
         log.info("x read %s failed: %s", mint[:8], getattr(e, "code", e))
         return None
     if fetch is None:
-        _charge(len(tweets))
+        _charge(max(len(tweets), pages))   # at least one unit per page requested
     window_covered = not (d or {}).get("has_next_page")
     handles, first = [], {}
     for tw in tweets:
