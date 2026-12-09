@@ -106,7 +106,10 @@ def early_authors(mint, since_ts, cfg=None, fetch=None, now=None, until_ts=None)
     now = now or time.time()
     with _LOCK:
         hit = _CACHE.get(mint) if until_ts is None else None
-        if hit and now - hit[0] < float(c.get("cache_s", 600)):
+        # an EMPTY read is re-checked after cache_empty_s (default 2 min), not 10: STRKFUN Dec 9 read 0 posts at the 3:48 PM CT
+        # buy while two CA posts were up since 3:30/3:37 PM (Grok #8 22:01Z) = a stale 0 from an earlier read / provider lag.
+        ttl = float(c.get("cache_empty_s", 120)) if hit and not (hit[1] or {}).get("posts") else float(c.get("cache_s", 600))
+        if hit and now - hit[0] < ttl:
             return hit[1]
     if fetch is None and not _budget_ok(float(c.get("monthly_usd", 10.0))):
         return None
