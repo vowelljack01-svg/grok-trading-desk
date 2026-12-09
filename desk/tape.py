@@ -34,7 +34,7 @@ DEFAULTS = {"enabled": True, "mode": "enforce", "fresh_s": 20, "max_below_pct": 
             # entry floor (Dec 8 day end, Grok's grade of 103 closed trades): entries with < 1 SOL bought in the 30 s
             # window n19, 0 wins, -$22.80 (best MFE +10%); >= 1 SOL n84, 16 wins, -$0.59/trade. Not a trade cut: the coin
             # is re-checked next scan and buys once real buying shows up.
-            "min_buy_sol_all": 1.0,   # recorded on every buy (would_thin_all) to grade a global floor on Dec 9
+            "min_buy_sol_all": 1.0, "min_buyers_all": 0,   # config.json sets 30 (#99)   # recorded on every buy (would_thin_all) to grade a global floor on Dec 9
             # rules that block in enforce mode; the rest are recorded only (would_block) so they can be judged in $
             # fragile (Dec 8 2:30 PM CT, Jeje): the few wallets that just made the pop hold enough to push price through our
             # -12% stop by themselves. Jeje: $10.4k pool, 3 wallets bought ~2.4 SOL each in 40 s, we bought the exact top,
@@ -158,6 +158,12 @@ def check(desk, tok, cfg=None, now=None):
             if b < float(c.get("min_buy_sol_all") or 0):
                 rule = "thin"
                 why = f"thin: only {b:.2f} SOL bought in {c['flow_s']}s (needs {float(c['min_buy_sol_all']):g})"
+            elif len(buyers) < int(c.get("min_buyers_all") or 0):
+                # CROWD (#99, Dec 8 night): Dec 8's 200 trades, entries with 30+ distinct buyers in the 30 s window lost
+                # -$0.45/tr before 2 PM CT and -$0.35/tr after (held-out) vs -$0.76 / -$1.04 under 30. Both deep-hold rugs
+                # (RWA 4 buyers, AMEP 25) were under 30. Not a ban: the coin is re-checked every scan and buys when it fills.
+                rule = "crowd"
+                why = f"no crowd yet: {len(buyers)} buyers in {c['flow_s']}s (waits for {int(c['min_buyers_all'])})"
             elif b < float(sm.get("buy_sol") or 0) or len(buyers) < int(sm.get("buyers") or 0):
                 rule = "thin"
                 why = f"thin {tok.get('stage')}: {b:.1f} SOL bought by {len(buyers)} buyers in {c['flow_s']}s"
