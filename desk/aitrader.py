@@ -134,6 +134,13 @@ def tape_view(desk, mint, now=None):
     return out
 
 
+def _dev_net(tape):
+    d = (tape or {}).get("dev")
+    if isinstance(d, dict):
+        return round((d.get("bought_sol") or 0) - (d.get("sold_sol") or 0), 3)
+    return None
+
+
 class AITrader:
     def __init__(self, desk, cfg):
         self.desk, self.cfg = desk, conf(cfg)
@@ -275,6 +282,7 @@ class AITrader:
             return
         if out.get("action") != "BUY":
             log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "src": tok.get("_src"),
+                                               "dev_net_sol": _dev_net(snap.get("live_tape")),
                                                "reason": out.get("reason", "")[:240]}))
             return
         size_pct = max(1, min(10, int(out.get("size_pct") or 3)))
@@ -286,7 +294,13 @@ class AITrader:
             size_pct = min(10, max(size_pct + 1, int(round(size_pct * self.cfg["x_size_mult"]))))
             if plan == "scalp":
                 plan = "day_hold"
-        self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"))
+        # DEV NET SELLER on a young coin (Grok #8 17:04Z): not a skip (Jack: trade better, not less) but the smallest,
+        # shortest trade, and the next dev sell closes it. Graded at day end by dev_net_sol, both halves.
+        dn = _dev_net(snap.get("live_tape"))
+        dev_seller = dn is not None and dn < 0 and float(tok.get("pair_age_min") or 99) < 10
+        if dev_seller:
+            size_pct, plan = 1, "scalp"
+        self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"), dev_seller=dev_seller)
 
     def _x_heat(self, tok):
         try:
@@ -311,7 +325,7 @@ class AITrader:
             log.exception("ai x read failed")
             return None
 
-    def open(self, tok, size_pct, plan, reason, x=None, tape=None):
+    def open(self, tok, size_pct, plan, reason, x=None, tape=None, dev_seller=False):
         c = self.cfg
         with self.lock:
             m = tok["mint"]
@@ -329,14 +343,17 @@ class AITrader:
                  "entry_px": tok["price_usd"], "fill": fill, "qty": qty, "size_usd": size, "realized_usd": 0.0,
                  "liq0": tok.get("liq_usd"), "plan": plan, "why": reason[:200], "last_px": tok["price_usd"],
                  "last_seen": time.time(), "high": tok["price_usd"], "asks": [], "dipped": False,
-                 "src": tok.get("_src") or {}, "x": x, "size_pct": size_pct,
+                 "src": tok.get("_src") or {}, "x": x, "size_pct": size_pct, "dev_seller": bool(dev_seller),
+                 "dev_net_sol": _dev_net(tape), "dev_sold0": ((tape or {}).get("dev") or {}).get("sold_sol")
+                 if isinstance((tape or {}).get("dev"), dict) else None,
                  "tape0": {k: (tape or {}).get(k) for k in ("30s", "5m", "new_buyers_10m", "dev") if (tape or {}).get(k) is not None}}
             self.state["cash"] = round(self.state["cash"] - size, 4)
             self.state["open"][m] = p
             self._save()
         log.info("AI_OPEN %s", json.dumps({"id": p["id"], "symbol": p["symbol"], "mint": m, "size_usd": size, "size_pct": size_pct,
                                            "plan": plan, "why": p["why"], "price": tok["price_usd"], "src": p["src"],
-                                           "x": x, "tape0": p["tape0"]}))
+                                           "x": x, "tape0": p["tape0"], "dev_net_sol": p["dev_net_sol"],
+                                           "dev_seller": p["dev_seller"]}))
         self._notify(f"🤖 AI 🟢 BUY {p['symbol']} ${size:.2f} · {plan.replace('_', ' ')} · {p['why'][:110]}")
         return p
 
@@ -412,7 +429,13 @@ class AITrader:
                 if tv:
                     snap["live_tape"] = tv
             except Exception:
-                pass
+                tv = None
+            with self.lock:
+                p0 = dict(self.state["open"].get(m) or {})
+            d1 = ((tv or {}).get("dev") or {}) if isinstance((tv or {}).get("dev"), dict) else {}
+            if p0.get("dev_seller") and d1.get("sold_sol") is not None and d1["sold_sol"] > (p0.get("dev_sold0") or 0) + 0.01:
+                self.close(m, f"dev sold again ({d1['sold_sol']:.2f} SOL sold, was {p0.get('dev_sold0') or 0:.2f} at buy)", frac=1.0)
+                return
             out = self._call("Open position (JSON). HOLD, SELL, or TRIM (sell half)?\n" + json.dumps(snap, default=str), HOLD_SCHEMA)
         finally:
             with self.lock:
@@ -456,7 +479,8 @@ class AITrader:
                    "plan": p["plan"], "why": p["why"], "exit_reason": reason[:200],
                    "held_min": round((time.time() - p["opened_ts"]) / 60, 1),
                    "high_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1), "src": p.get("src") or {},
-                   "x_heat": (p.get("x") or {}).get("heat"), "size_pct": p.get("size_pct")}
+                   "x_heat": (p.get("x") or {}).get("heat"), "size_pct": p.get("size_pct"),
+                   "dev_net_sol": p.get("dev_net_sol"), "dev_seller": p.get("dev_seller")}
             # grading (Grok #8): rugs count at -99% on the part still held, same as the rules bot's scorecard
             if reason.startswith("safety: rug") or reason.startswith("safety: pool drained"):
                 row["rug"] = True
