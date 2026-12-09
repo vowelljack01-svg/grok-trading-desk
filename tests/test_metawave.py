@@ -104,6 +104,7 @@ def test_meta_comeback_x_size_dropped_on_a_scalp_plan(desk):
     t = _buy(desk, note="[meta comeback] test", size_mult=3.0, style="meta_comeback")
     assert t["plan"] == "scalp" and t["size_usd"] <= eq * 0.05 * 2   # normal desk-call size, not 3x
     assert "x size dropped" in str((t.get("entry_tape") or {}).get("size_note"))
+    assert t["room"] == 1 and t["deep_hold"] == 1 and t["stop"] < t["entry_ref"] * 0.7   # scalp room: rug exits only, wide floor
 
 
 def test_desk_calls_follow_the_rebuy_wait(desk):

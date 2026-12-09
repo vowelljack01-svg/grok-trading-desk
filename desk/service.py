@@ -556,6 +556,14 @@ class Desk:
         (5m sells >= sell_spike_ratio x buys, at least 10 sells) before the trail has armed. Returns (reason, px) to close."""
         if t.get("dev_exit"):
             return t["dev_exit"], mid
+        if t.get("room") == 1:   # scalp room window over: the normal -12% stop is back
+            try:
+                from . import plans
+                if plans.end_room(t, minutes_open, self.cfg):
+                    log.info("ROOM_END %s: %.1f min, %+.1f%% vs fill", t.get("symbol"), minutes_open,
+                             (mid / t["entry_ref"] - 1) * 100 if t.get("entry_ref") else 0.0)
+            except Exception:
+                log.exception("room end failed")
         if t.get("deep_hold") and not t.get("trail_armed"):   # deep hold: a red coin that went dead breaks the thesis
             from .agents import DEEP_HOLD
             dc = {**DEEP_HOLD, **((self.cfg or {}).get("deep_hold") or {})}

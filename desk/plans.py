@@ -29,7 +29,12 @@ DEFAULTS = {
     "fade_old_quiet": True,
     "rescore_s": 60, "up_day_pct": 10.0, "up_long_pct": 30.0, "up_min_open": 3.0,
     # exits per plan (stops/locks from the fill). Scalp keeps the playbook's own stop and exits and sells into the spike.
-    "scalp": {"spike_pct": 20.0, "spike_frac": 0.5, "profit_locks": [[10.0, 5.0], [20.0, 12.0], [35.0, 22.0]]},
+    "scalp": {"spike_pct": 20.0, "spike_frac": 0.5, "profit_locks": [[10.0, 5.0], [20.0, 12.0], [35.0, 22.0]],
+              # ROOM (Jack, Dec 9 8:36 AM CT: "at least hold for 20 or 30 minutes... crypto dips are pretty big... a rug is a
+              # rug"). The first room_min minutes a scalp has no -12% stop and no sell-flow exit: only rug exits (rug-size
+              # dump, pool pulled beyond the price move, dev out, dead coin) and a room_floor_pct floor. After the window
+              # the normal -12% stop comes back. Graded daily (t.room) against the same trades' POST_EXIT paths.
+              "room": True, "room_min": 20.0, "room_floor_pct": 40.0},
     "day": {"floor_pct": 30.0, "activation_pct": 60.0, "trail_pct": 25.0, "time_stop_minutes": 360, "spike_pct": 20.0,
             "spike_frac": 0.5, "profit_locks": [[15.0, 6.0], [25.0, 12.0], [40.0, 22.0], [60.0, 35.0], [100.0, 55.0],
                                                 [200.0, 120.0]]},
@@ -138,6 +143,32 @@ def apply(trade, plan, c, base=None, keep_stop=False):
                  profit_locks=p["profit_locks"], sell_spike_ratio=None, vol_fade_frac=None,
                  deep_hold=1, deep_floor_pct=p["floor_pct"])
     return trade
+
+
+def give_room(trade, c, base=None):
+    """Scalp ROOM at the fill: deep-hold exits (rug exits only) with a wide floor for the first room_min minutes."""
+    p = c.get("scalp") or {}
+    if not p.get("room") or trade.get("plan") != "scalp":
+        return trade
+    base = base or trade["entry_ref"]
+    fl = float(p["room_floor_pct"])
+    trade.update(stop=base * (1 - fl / 100), deep_hold=1, deep_floor_pct=fl, room=1, sell_spike_ratio=None, vol_fade_frac=None)
+    return trade
+
+
+def end_room(t, minutes_open, cfg):
+    """After the room window: back to the normal scalp stop (-12% from the fill). Returns True when the room ended now."""
+    if t.get("room") != 1 or t.get("plan") != "scalp":
+        return False
+    c = conf(cfg)
+    if minutes_open < float((c.get("scalp") or {}).get("room_min", 20.0)):
+        return False
+    t["room"] = 2
+    t["deep_hold"] = 0
+    base = t.get("entry_ref")
+    if base:
+        t["stop"] = max(t.get("stop") or 0, base * (1 - 12.0 / 100))
+    return True
 
 
 def at_open(trade, tok, tape, x, cfg):
