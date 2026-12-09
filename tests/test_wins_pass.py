@@ -20,6 +20,16 @@ def test_live_scalp_tp_closes_whole_position(desk):
     assert reason.startswith("scalp take-profit") and px == 1.11
 
 
+def test_scan_tp_needs_confirmed_price(desk):
+    # Grok #8 Dec 9 (after #132): a one-mark phantom (+32% on the mark, +14% on the stream) must not book the take-profit
+    t = {"id": "x", "entry_ref": 1.0, "partial_tp_pct": 10, "partial_frac": 1.0, "partial_taken": False}
+    tok = {"buys_5m": 5, "sells_5m": 5, "vol_5m": 1000}
+    assert desk._playbook_actions(dict(t, last_mark=1.05), tok, 1.32, 2.0) == (None, None)   # +5 then +32: no TP
+    assert desk._playbook_actions(dict(t, last_mark=1.32), tok, 1.02, 2.0) == (None, None)   # back to +2
+    reason, px = desk._playbook_actions(dict(t, last_mark=1.12), tok, 1.13, 2.0)            # +12 then +13: real move
+    assert reason.startswith("scalp take-profit") and abs(px - 1.12) < 1e-9
+
+
 def test_replay_scalp_tp_banks_everything():
     trade = {"entry_ref": 1.0, "fill_price": 1.0, "slippage_pct": 0, "fee_pct": 0, "pnl_pct": -20.0}
     path = [{"t_min": 0.1, "mid": 1.05}, {"t_min": 0.5, "mid": 1.12}, {"t_min": 1.0, "mid": 0.7}, {"t_min": 1.2, "mid": 0.7, "event": "close"}]

@@ -627,19 +627,23 @@ class Desk:
                 plans.rescore(t, tok, mid, minutes_open, self.cfg)
             except Exception:
                 log.exception("plan rescore failed (trade keeps its exits)")
+        # CONFIRMED PRICE for profit-taking (Grok #8, Dec 9, after #132): one raw scan mark can be a phantom print
+        # (RUMORS +32% mark vs +14% on the stream). Take-profits trigger and fill at min(this mark, previous mark),
+        # so a real move still sells one mark later at a price that printed twice. Stops stay on the raw mid.
+        cpx = min(mid, t.get("last_mark") or mid)
         try:   # same spike half on the mark loop (covers trades without a live stream)
             from .r5 import spike_half
-            spike_half(self, t, mid)
+            spike_half(self, t, cpx)
         except Exception:
             pass
         tp, frac = t.get("partial_tp_pct"), t.get("partial_frac")
-        if tp and frac and not t.get("partial_taken") and mid >= t["entry_ref"] * (1 + tp / 100):
+        if tp and frac and not t.get("partial_taken") and cpx >= t["entry_ref"] * (1 + tp / 100):
             if frac >= 0.999:   # scalp take-profit: the whole position goes at the target
-                return f"scalp take-profit (+{tp:.0f}% target hit, sold all)", mid
-            self.executor.partial(t, mid, frac, f"partial take-profit: +{tp:.0f}% target hit, selling {frac:.0%}, trailing the rest")
+                return f"scalp take-profit (+{tp:.0f}% target hit, sold all)", cpx
+            self.executor.partial(t, cpx, frac, f"partial take-profit: +{tp:.0f}% target hit, selling {frac:.0%}, trailing the rest")
         rtp = t.get("runner_tp_pct")   # conviction hold (desk/convrun.py): the rest goes at the runner target
-        if rtp and t.get("partial_taken") and mid >= t["entry_ref"] * (1 + rtp / 100):
-            return f"runner target (+{rtp:.0f}% hit, conviction hold sold the rest)", mid
+        if rtp and t.get("partial_taken") and cpx >= t["entry_ref"] * (1 + rtp / 100):
+            return f"runner target (+{rtp:.0f}% hit, conviction hold sold the rest)", cpx
         sr = t.get("sell_spike_ratio")
         b, s_ = tok.get("buys_5m"), tok.get("sells_5m")
         if sr and b is not None and s_ is not None and not t.get("trail_armed") and minutes_open >= 1 and s_ >= 10 \

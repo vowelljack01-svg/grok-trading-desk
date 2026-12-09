@@ -109,10 +109,12 @@ def test_top_tier_trade_holds_then_sells_rest_at_runner_target(desk):
     desk.md.toks[MINT] = tok(0.0111)        # +11%: the scalp plan would have sold everything here
     desk.mark_cycle()
     assert t["id"] in desk.book.open and not t.get("partial_taken")
-    desk.md.toks[MINT] = tok(0.0116)        # +16%: a third goes, the rest rides
+    desk.md.toks[MINT] = tok(0.0116)        # +16%: a third goes, the rest rides (confirmed on the next mark)
+    desk.mark_cycle()
     desk.mark_cycle()
     assert t["id"] in desk.book.open and t["partial_taken"]
-    desk.md.toks[MINT] = tok(0.0180)        # +80%: runner target
+    desk.md.toks[MINT] = tok(0.0180)        # +80%: runner target (confirmed on the next mark)
+    desk.mark_cycle()
     desk.mark_cycle()
     assert t["id"] not in desk.book.open and "runner target" in t["exit_reason"] and t["pnl_pct"] > 40
 

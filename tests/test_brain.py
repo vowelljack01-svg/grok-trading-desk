@@ -95,6 +95,7 @@ def test_desk_paper_partial_take_profit_and_pnl(desk):
     cash0 = desk.book.cash
     desk.md.toks[t["mint"]]["price_usd"] = t["entry_ref"] * 1.26
     desk.mark_cycle()
+    desk.mark_cycle()   # a take-profit on the scan path needs the price on two marks in a row (phantom-print guard)
     t = desk.book.open[t["id"]]
     assert t["partial_taken"] and t["realized_usd"] > 0 and desk.book.cash > cash0
     desk.md.toks[t["mint"]]["price_usd"] = t["entry_ref"] * 0.5
