@@ -99,3 +99,9 @@ def test_hold_state_and_seasoned_plan():
     assert p and p["floor_pct"] == 40 and p["profit_locks"][0] == [10.0, 6.0]
     assert agents.seasoned_hold_plan({**t, "entry_tape": {"sell_sol": 30}}, on) is None      # just dumped
     assert agents.seasoned_hold_plan({**t, "stage": "bonding_curve"}, on) is None
+
+
+def test_rebuy_wait_config_present():
+    import json
+    c = json.load(open("config.json"))
+    assert c["rebuy_wait"]["minutes"] == 60

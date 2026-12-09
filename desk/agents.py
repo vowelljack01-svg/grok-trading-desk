@@ -499,6 +499,18 @@ class Executor(_Agent):
         eq = self.book.equity()
         if self.book.exposure() + t.size_usd > eq * r["max_total_exposure_pct"] / 100 * 1.0001:
             return self.log(c.mint, c.symbol, "NOT_FILLED", ["would breach max exposure"], ref=t.trade_id)
+        rw = float(((self.cfg or {}).get("rebuy_wait") or {}).get("minutes", 0) or 0)
+        if rw > 0 and (c.signal or {}).get("source") != "manual":
+            # NO QUICK RE-BUYS (Jack, Dec 9 4:22 AM CT: "Why are we rebuying ... We need to buy and hold. Buy low sell high").
+            # Re-buys within 60 min of closing the same coin lost in every slice (44 trades, -$39 of -$96 since the reset,
+            # 11 of the 21 quick-exit rugs). The coin waits until rw minutes after our last close; manual buys are exempt.
+            try:
+                since = clock.iso(clock.now() - datetime.timedelta(minutes=rw))
+                if self.desk.db.trades("mint=? AND status='closed' AND closed_at >= ?", (c.mint, since), limit=1):
+                    return self.log(c.mint, c.symbol, "NOT_FILLED", [f"re-buy wait: sold this coin < {rw:.0f} min ago (buy and hold, no churn)"],
+                                    ref=t.trade_id)
+            except Exception:
+                pass
         from . import tape   # last look at the live on-chain tape (desk/tape.py)
         pb_now = ((getattr(t, "tuner", None) or {}).get("brain") or {}).get("playbook")
         tape_ok, tape_why, tape_info = tape.check(self.desk, {**tok, "playbook": pb_now} if pb_now else tok, self.cfg)
