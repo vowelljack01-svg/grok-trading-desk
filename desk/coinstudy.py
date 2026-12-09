@@ -268,7 +268,8 @@ def run_x(desk, sleep_s=1.0):
         if xr is not None:
             r["f"]["x_authors"] = xr["authors"]
             r["f"]["x_posts"] = xr["posts"]
-            r["f"]["x_new10"] = xr.get("new_10m")
+            r["f"]["x_new10"] = xr.get("new_10m") if xr.get("growth_ok", True) else None
+            r["f"]["x_more"] = bool(xr.get("more"))
             done += 1
             if done % 20 == 0:   # save as it goes: a deploy restarts the run, and it skips coins already read
                 try:

@@ -82,7 +82,7 @@ def score(tok, tape=None, x=None):
             parts["tape"] = 10
     if (tape.get("cb_trend") or {}).get("match") == "mint":   # on a Coinbase trending / movers list (Jack, Dec 9)
         parts["coinbase"] = 5
-    if x and int(x.get("new_10m") or 0) >= 10:
+    if x and int(x.get("new_10m") or 0) >= 10 and x.get("growth_ok", True):   # growth_ok: the read reached back past 10 min
         # X GROWTH, not the count (Grok #8, Dec 9 11:27Z): >= 10 new distinct authors in 10 min = 7/16 runners, 0/7 duds;
         # the raw author count was filled by raids and sniper-bot templates. No minus for zero X (SIS, BAWSAQ ran on none).
         parts["x_growth"] = 10

@@ -29,7 +29,8 @@ def test_new_10m_growth_and_retweets():
     tws.append({"author": {"userName": "rt"}, "createdAt": ct(30), "retweeted_tweet": {"id": "9"}})
     out = xread.early_authors("MINTgrow", now - 7200, {}, fetch=lambda q: {"tweets": tws}, now=now)
     assert out["authors"] == 13 and out["retweets"] == 1 and out["rt_origs"] == 1
-    assert out["new_10m"] == 11          # u0, u2..u10 and rt (u1 first posted 20 min ago; u11 is 11 min ago)
+    assert out["new_10m"] == 11          # u0, u2..u10 + the retweeted original once (u1 first posted 20 min ago; u11 11 min ago)
+    assert out["growth_ok"]
 
 
 def test_plan_x_growth_part():
@@ -37,3 +38,28 @@ def test_plan_x_growth_part():
     tok = {"mcap": 100000, "liq_usd": 25000}
     assert plans.score(tok, None, {"authors": 15, "new_10m": 2})["parts"].get("x_growth") is None
     assert plans.score(tok, None, {"authors": 3, "new_10m": 10})["parts"]["x_growth"] == 10
+
+
+def test_retweet_wave_and_paging():
+    from desk import xread
+    now = 1_800_000_000
+
+    def ct(sec_ago):
+        import datetime
+        return datetime.datetime.fromtimestamp(now - sec_ago, datetime.timezone.utc).strftime("%a %b %d %H:%M:%S +0000 %Y")
+    raid = {"id": "1", "author": {"userName": "GoatGems"}, "createdAt": ct(3000)}
+    wave = [{"author": {"userName": f"r{i}"}, "createdAt": ct(20 * i), "retweeted_tweet": raid} for i in range(15)]
+    out = xread.early_authors("MINTraid", now - 7200, {}, fetch=lambda q, *a: {"tweets": wave}, now=now)
+    assert out["new_10m"] == 0      # 15 retweets of one raid post = one old author
+
+    pages = {None: {"tweets": [{"author": {"userName": f"a{i}"}, "createdAt": ct(10 * i)} for i in range(20)],
+                    "has_next_page": True, "next_cursor": "c2"},
+             "c2": {"tweets": [{"author": {"userName": f"a{i}"}, "createdAt": ct(900 + i)} for i in range(5)],
+                    "has_next_page": True, "next_cursor": "c3"}}
+    out = xread.early_authors("MINTpage", now - 7200, {}, fetch=lambda q, cur=None: pages[cur], now=now)
+    assert out["pages"] == 2 and out["growth_ok"] and out["new_10m"] == 15   # a0..a4 posted 15 min ago too
+    one = {None: {"tweets": pages[None]["tweets"], "has_next_page": True, "next_cursor": "c2"}}
+    out = xread.early_authors("MINTcap", now - 7200, {"xread": {"max_pages": 1}}, fetch=lambda q, cur=None: one[cur], now=now)
+    assert not out["growth_ok"]
+    from desk import plans
+    assert plans.score({"mcap": 1e5, "liq_usd": 2.5e4}, None, {"new_10m": 20, "growth_ok": False})["parts"].get("x_growth") is None
