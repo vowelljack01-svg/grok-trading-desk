@@ -172,3 +172,13 @@ def test_chart_words_reads_vertical_and_floor():
     w2 = chart_words(pull)
     assert "higher lows" in w2 and "VERTICAL" not in w2
     assert chart_words([[0, 1, 1, 1, 1, 1]]) is None
+
+
+def test_coin_memory_reaches_the_ai(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [])
+    ai.state["closed"] = [{"mint": "AIm1nt", "closed_at": "2026-12-09T16:00:00+00:00", "pnl_pct": -20.0, "high_pct": 5.0,
+                           "held_min": 3.0, "exit_reason": "AI sell: sellers took over", "pnl_usd": -2.0}]
+    jobs = []
+    ai._put = lambda job: jobs.append(job) or True
+    ai.consider(dict(TOK))
+    assert jobs[0][2]["your_history_with_this_coin"][0]["result_pct"] == -20.0

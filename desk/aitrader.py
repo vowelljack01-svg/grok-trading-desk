@@ -333,6 +333,12 @@ class AITrader:
         snap = {"coin": coin_view(tok), "rules_brain_read": (rules_read or [])[:4], "soft_flags": (soft or [])[:4],
                 "holders": holders or {}, "wallet_cash_usd": round(self.state["cash"], 2),
                 "open_positions": len(self.state["open"])}
+        past = [r for r in (self.state.get("closed") or [])[-400:] if r.get("mint") == m][-3:]
+        if past:   # COIN MEMORY (ROADMAP call channel #2): what happened the last times we traded this coin
+            snap["your_history_with_this_coin"] = [
+                {"closed": r.get("closed_at"), "result_pct": r.get("pnl_pct"), "best_pct": r.get("high_pct"),
+                 "held_min": r.get("held_min"), "why_sold": str(r.get("exit_reason") or "")[:100]
+                 } for r in past]
         if fl[1] and tok.get("liq_usd") and now - fl[0] >= 60:
             snap["pool_since_first_seen"] = {"change_pct": round((tok["liq_usd"] / fl[1] - 1) * 100, 1),
                                              "minutes": round((now - fl[0]) / 60, 1)}

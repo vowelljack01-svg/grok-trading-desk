@@ -29,8 +29,8 @@ DONE
 - Every call is tagged with its source for grading (#142).
 
 NEXT (in this order)
-1. **Chart shape per call**: last 15 one-minute candles turned into words ("higher lows since the dump", "lower highs", "vertical last 2 min"). The AI keeps buying vertical candles because it only sees % numbers.
-2. **Coin memory**: "we traded this coin before: bought X, sold Y, it then did Z", so re-entries learn from the last trip.
+1. DONE (#150) **Chart shape per call**: last 15 one-minute candles turned into words ("higher lows since the dump", "lower highs", "vertical last 2 min"). The AI keeps buying vertical candles because it only sees % numbers.
+2. DONE (#151) **Coin memory**: "we traded this coin before: bought X, sold Y, it then did Z", so re-entries learn from the last trip.
 3. **Smart-money calls as their own source**: coins tracked wallets just bought (`smart.recent_mints`) get posted to the AI with who bought.
 4. **New pump.fun graduations straight from PumpPortal** at the moment they graduate, not only when DexScreener lists them.
 5. **Re-offer queue**: a coin the AI skipped as "too vertical" comes back on the first 5-10% pullback instead of whenever the scan sees it again.
