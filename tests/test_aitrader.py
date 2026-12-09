@@ -35,7 +35,7 @@ TOK = {"mint": "AIm1nt", "symbol": "AIC", "stage": "graduated", "price_usd": 1.0
 
 def _ai(desk, monkeypatch, bodies):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
-    ai = AITrader(desk, {"ai_trader": {"every_min": 0.0, "followup_gap_s": 0}})
+    ai = AITrader(desk, {"ai_trader": {"every_min": 0.0, "first_check_min": 0.0, "followup_gap_s": 0}})
     ai.client = _Client(bodies)
     ai._start = lambda: None   # run jobs inline in tests
     return ai
@@ -395,3 +395,37 @@ def test_asleep_follow_up_costs_no_chart_fetch(desk, monkeypatch):
     assert ai.consider(asleep) is True
     ai._entry(*jobs[-1][1:])
     assert charts == [] and len(ai.client.calls) == 1 and "AIm1nt" in ai.skipped_vertical
+
+
+def test_no_routine_check_in_before_15_min_and_dip_ask_at_minus_25(desk, monkeypatch):
+    # Jack Dec 9 ~2:57 PM CT: the AI sold ~20 trades at the 5-min check-in / -15% dip, nearly all red
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    ai = AITrader(desk, {"ai_trader": {"followup_gap_s": 0}})
+    ai.client = _Client([])
+    ai._start = lambda: None
+    ai.open(dict(TOK), 5, "scalp", "test")
+    p = ai.state["open"]["AIm1nt"]
+    moments = []
+    ai._put = lambda job: moments.append(job[2]["position"]["moment"]) or True
+
+    def at(px, mins):
+        p["opened_ts"] = time.time() - mins * 60
+        p["pending"] = False
+        ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": px}})
+    at(0.90, 6)      # -10% at minute 6: no ask
+    at(0.82, 8)      # -18%: below the old -15 dip ask, no ask now
+    assert moments == []
+    at(0.74, 9)      # -26%: first dip ask
+    at(0.80, 14)     # minute 14: still no routine check-in
+    at(0.80, 20)     # minute 20 (10 min after the dip ask): check-in
+    assert moments == ["first dip", "check-in"]
+
+
+def test_ai_after_exit_grade(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [])
+    ai.open(dict(TOK), 5, "scalp", "test")
+    ai.state["open"]["AIm1nt"]["last_px"] = 1.0
+    ai.close("AIm1nt", "AI sell: test")
+    assert len(ai.exit_log) == 1
+    out = ai._grade_exits(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.3}}, now=time.time() + 1801)
+    assert out and out[0]["after_30m_pct"] == 30.0 and not ai.exit_log
