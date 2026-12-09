@@ -119,7 +119,7 @@ def outcome(path):
 BUCKETS = {"age_min": [15, 45, 120, 360], "mcap": [30e3, 60e3, 120e3, 300e3], "liq": [10e3, 20e3, 40e3, 80e3],
            "liq_mcap": [0.1, 0.2, 0.3, 0.5], "v5_mcap": [0.05, 0.15, 0.3, 0.6], "v1h_mcap": [0.3, 1.0, 2.0, 4.0],
            "bs5": [0.9, 1.1, 1.3, 1.6], "trades5": [50, 150, 400, 1000], "chg5": [-5, 0, 10, 30], "chg1h": [0, 25, 75, 200],
-           "x_authors": [1, 3, 5, 10]}
+           "x_authors": [1, 3, 5, 10], "x_new10": [1, 3, 5, 10]}
 
 
 def bucket(v, edges):
@@ -226,6 +226,8 @@ def combos(rows, split_t):
         "all": lambda f: True,
         "young<15": lambda f: (f.get("age_min") or 1e9) < 15,
         "early_read": early,
+        "xgrow>=10": lambda f: (f.get("x_new10") or 0) >= 10,
+        "xgrow<10": lambda f: f.get("x_new10") is not None and f["x_new10"] < 10,
         "x>=5": lambda f: (f.get("x_authors") or 0) >= 5,
         "x<5": lambda f: f.get("x_authors") is not None and f["x_authors"] < 5,
         "young&x>=5": lambda f: (f.get("age_min") or 1e9) < 15 and (f.get("x_authors") or 0) >= 5,
@@ -266,13 +268,21 @@ def run_x(desk, sleep_s=1.0):
         if xr is not None:
             r["f"]["x_authors"] = xr["authors"]
             r["f"]["x_posts"] = xr["posts"]
+            r["f"]["x_new10"] = xr.get("new_10m")
             done += 1
+            if done % 20 == 0:   # save as it goes: a deploy restarts the run, and it skips coins already read
+                try:
+                    desk.db.set_meta("coin_study", {**st, "rows": [{"m": q["mint"], "s": q["symbol"], "t0": q["t0"], "f": q["f"],
+                                                                    "o": q["o"]} for q in rows]})
+                except Exception:
+                    pass
         time.sleep(sleep_s)
     cmb = combos(rows, split_t)
     log.info("COIN_STUDY_X %s", json.dumps({"checked": done, "rows": len(rows)}))
     log.info("COIN_STUDY_COMBOS %s", json.dumps(cmb))
     tab = tables(rows, split_t)
     log.info("COIN_STUDY_BUCKETS %s", json.dumps({"feature": "x_authors", "buckets": tab["x_authors"]}))
+    log.info("COIN_STUDY_BUCKETS %s", json.dumps({"feature": "x_new10", "buckets": tab.get("x_new10")}))
     try:
         desk.db.set_meta("coin_study", {**st, "rows": [{"m": r["mint"], "s": r["symbol"], "t0": r["t0"], "f": r["f"], "o": r["o"]} for r in rows],
                                         "combos": cmb})
