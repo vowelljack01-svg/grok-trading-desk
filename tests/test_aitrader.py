@@ -505,3 +505,20 @@ def test_trimmed_new_launch_sold_back_at_entry(desk, monkeypatch):
     ai.close("AIm1nt", "AI trim", frac=0.5)
     ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": TOK["price_usd"] * 0.99}})
     assert "AIm1nt" in ai.state["open"]
+
+
+def test_scalp_dip_ask_at_minus_15(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [])
+    ai.cfg["first_check_min"] = 99
+    ai.cfg["every_min"] = 99
+    ai.open(dict(TOK), 4, "scalp", "test")
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 0.84}})
+    job = ai.q.get_nowait()
+    assert "first dip" in json.dumps(job[2], default=str)
+    ai2 = _ai(desk, monkeypatch, [])
+    ai2.cfg["first_check_min"] = 99
+    ai2.cfg["every_min"] = 99
+    ai2.state["open"].clear()
+    ai2.open({**TOK, "mint": "AIm2"}, 4, "day_hold", "test")
+    ai2.mark(lookup=lambda m: {"AIm2": {**TOK, "mint": "AIm2", "price_usd": 0.84}})
+    assert ai2.q.empty()

@@ -28,7 +28,7 @@ log = logging.getLogger("desk.aitrader")
 
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
-            "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "peak_ask_pct": 8.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
+            "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 8.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
             "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
@@ -42,7 +42,9 @@ HOLD_NOTE = ("This note overrides any playbook rule about percent stops. Early d
              "closed red (-$44: HYPNOTOAD +61, GI +62, TYRION +50, Bridge +43, UPDUCK +28 all ended red). When a position is "
              "on its FIRST green push (about +10% or more), SELL most or all of it into the buyers. Keep a small piece only "
              "if the crowd is clearly still growing (new buyers rising, buys well ahead of sells, pool growing). Never wait "
-             "for a second green.\n")
+             "for a second green.\n"
+             "SCALPS STAY SCALPS (Jack Dec 9 4:47 PM CT): a scalp is a quick flip. A scalp that never went green and is down "
+             "15% or more with sellers leading or buyers gone: SELL it; never turn a losing scalp into a hold.\n")
 
 SYSTEM = (
     "You are an aggressive but disciplined Solana meme-coin day trader running your own $500 paper wallet. You make the "
@@ -798,7 +800,10 @@ class AITrader:
             moment, mark_sent = None, {}
             # Event moments come first; their flags are set only once the ask is really queued (Grok #8 18:04Z), so an
             # ask blocked by an in-flight call or a full queue is retried on the next tick instead of being used up.
-            if pct <= self.cfg["dip_pct"] and not p.get("dipped"):
+            # SCALPS ask earlier (Jack Dec 9 4:47 PM CT "scalp at -40%? that's nuts"): a scalp is a quick flip, so its dip ask
+            # comes at -15%; day/long holds keep the -25% room.
+            dip_at = self.cfg.get("scalp_dip_pct", self.cfg["dip_pct"]) if p.get("plan") == "scalp" else self.cfg["dip_pct"]
+            if pct <= dip_at and not p.get("dipped"):
                 moment, mark_sent = "first dip", {"dipped": True}
             # PEAK ASKS (hourly review 12 PM CT Dec 9: QLOCK +27 -> -6.5, P=NIS +20 -> +2, dolkangi +18 -> +6 gave back between
             # 5-min check-ins): ask the AI when a move first runs (sell into the buy pressure?) and when it gives back half of a
