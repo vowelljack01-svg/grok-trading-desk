@@ -27,7 +27,7 @@ log = logging.getLogger("desk.aitrader")
 
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 0.60, "monthly_usd": 18.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0,
-            "every_min": 5.0, "dip_pct": -15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
+            "every_min": 5.0, "dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
             "rug_liq_keep": 0.40, "rug_floor": 0.50, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
@@ -527,8 +527,17 @@ class AITrader:
             pct = (px / p["entry_px"] - 1) * 100
             last = p["asks"][-1] if p["asks"] else None
             moment = None
+            hi_pct = (p["high"] / p["entry_px"] - 1) * 100
+            pk = self.cfg["peak_ask_pct"]
             if pct <= self.cfg["dip_pct"] and not p.get("dipped"):
                 p["dipped"], moment = True, "first dip"
+            # PEAK ASKS (hourly review 12 PM CT Dec 9: QLOCK +27 -> -6.5, P=NIS +20 -> +2, dolkangi +18 -> +6 gave back between
+            # 5-min check-ins): ask the AI when a move first runs (sell into the buy pressure?) and when it gives back half of a
+            # run. Timing only, the AI still decides. Each re-arms only after a new peak 25% above the last asked one.
+            elif pct >= pk and hi_pct >= (p.get("peak_asked") or 0) * 1.25 and pct >= hi_pct * 0.9:
+                p["peak_asked"], p["giveback_asked"], moment = hi_pct, False, "running (new high)"
+            elif hi_pct >= pk and not p.get("giveback_asked") and pct <= hi_pct / 2:
+                p["giveback_asked"], moment = True, "giving back half of the run"
             elif mins >= self.cfg["every_min"] and (last is None or mins - last >= self.cfg["every_min"]):
                 moment = "check-in"
             if moment and not p.get("pending"):

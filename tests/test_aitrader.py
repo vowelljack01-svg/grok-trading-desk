@@ -276,3 +276,19 @@ def test_failed_call_on_reoffer_keeps_it_queued(desk, monkeypatch):
     assert ai.consider(dict(TOK, price_usd=0.91)) is True
     ai._entry(*jobs[-1][1:])
     assert len(ai.client.calls) == 2 and ai.state["open"]["AIm1nt"]["reoffer"] == 1
+
+
+def test_ai_is_asked_on_a_run_and_on_a_giveback(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [])
+    ai.cfg["every_min"] = 999
+    ai.open(dict(TOK), 5, "scalp", "test")
+    moments = []
+    ai._put = lambda job: moments.append(job[2]["position"]["moment"]) or True
+
+    def at(px):
+        ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": px}})
+        for p in ai.state["open"].values():
+            p["pending"] = False
+    for px in (1.05, 1.20, 1.21, 1.12, 1.09, 1.08):
+        at(px)
+    assert moments == ["running (new high)", "giving back half of the run"]
