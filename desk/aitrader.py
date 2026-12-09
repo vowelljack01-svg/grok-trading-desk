@@ -382,6 +382,9 @@ class AITrader:
                 orig_sv = self.skipped_vertical.pop(tok["mint"], None)
         out = self._call("Candidate coin (JSON). BUY or SKIP?\n" + json.dumps(snap, default=str), ENTRY_SCHEMA)
         if not out:
+            if orig_sv:   # failed call (timeout/API/bad JSON) keeps the re-offer queued (Grok #8 17:48Z)
+                with self.lock:
+                    self.skipped_vertical[tok["mint"]] = orig_sv
             return
         if out.get("action") != "BUY":
             if any(w in (out.get("reason") or "").lower() for w in ("vertical", "chas", "top of", "spike", "parabolic",
