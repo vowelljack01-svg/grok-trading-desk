@@ -632,3 +632,18 @@ def test_ai_rug_exit_books_deep_rug_at_stream_price(desk, monkeypatch):
     led.pos = {}
     desk.smart = type("S", (), {"led": led, "sol_usd": 150.0})()
     assert ai.rug_watch(now) == ["AIm1nt"] and ai.state["closed"][-1]["pnl_pct"] <= -90
+
+
+def test_young_launch_goes_to_watch_not_ai(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "watch_for": "", "rules_used": [], "reason": "moving"}])
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    jobs = []
+    ai._put = lambda job: jobs.append(job) or True
+    ai._entry(dict(TOK, pair_age_min=3.0), {"coin": {}})
+    assert not ai.client.calls and "AIm1nt" in ai.state["watch"] and not ai.state["open"]
+    hot = dict(TOK, vol_1h=120000, chg_5m=8)
+    assert ai.watch_tick({"AIm1nt": dict(hot, pair_age_min=5.0)}) == []          # still too young
+    assert ai.watch_tick({"AIm1nt": dict(hot, pair_age_min=9.0)}) == ["AIm1nt"]  # old enough and moving
+    ai._entry(*jobs[-1][1:])
+    assert "AIm1nt" in ai.state["open"]
