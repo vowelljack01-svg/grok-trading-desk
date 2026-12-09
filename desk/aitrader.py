@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "first_take_pct": 15.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -484,10 +484,50 @@ class AITrader:
             self._count_call("offered", trig)
             with self.lock:
                 self.call_log.append({"mint": m, "symbol": tok.get("symbol"), "t": now, "px": tok["price_usd"], "trigger": trig,
-                                      "score": (src or {}).get("call_score")})
+                                      "score": (src or {}).get("call_score"), "parts": (src or {}).get("score_parts")})
                 if len(self.call_log) > 3000:
                     del self.call_log[:1000]
         return ok
+
+    def _track(self, c, px, now):
+        """HIT +15 FIRST (Jack Dec 9 5:08 PM CT: "few coins are going 15 plus... we need better entries"): the call bot's
+        job is coins that reach +15% after the call before they fall 15%. Tracks each call's best/worst and which line it
+        touched first, from every price we see in its 30 min."""
+        if not px or not c.get("px") or c.get("hit"):
+            return
+        pct = (px / c["px"] - 1) * 100
+        c["hi"] = round(max(c.get("hi", 0.0), pct), 1)
+        c["lo"] = round(min(c.get("lo", 0.0), pct), 1)
+        if pct >= float(self.cfg.get("call_hit_pct", 15.0)):
+            c["hit"], c["hit_min"] = "win", round((now - c["t"]) / 60, 1)
+        elif pct <= float(self.cfg.get("call_miss_pct", -15.0)):
+            c["hit"], c["hit_min"] = "loss", round((now - c["t"]) / 60, 1)
+
+    def watch_calls(self, toks, lookup=None, now=None):
+        """Every scan: move each open call's best/worst from the scan's quotes; up to 30 calls the scan missed get a lookup."""
+        now = now or time.time()
+        with self.lock:
+            pend = [c for c in self.call_log if not c.get("hit")]
+        if not pend:
+            return
+        toks = toks or {}
+        miss = sorted({c["mint"] for c in pend if c["mint"] not in toks})[:30]
+        if miss and lookup is not None:
+            try:
+                toks = dict(toks)
+                toks.update(lookup(miss) or {})
+            except Exception:
+                pass
+        with self.lock:
+            for c in pend:
+                self._track(c, (toks.get(c["mint"]) or {}).get("price_usd"), now)
+
+    @staticmethod
+    def score_bucket(sc):
+        if sc is None:
+            return "no score"
+        sc = float(sc)
+        return "under 35" if sc < 35 else "35-49" if sc < 50 else "50-64" if sc < 65 else "65+"
 
     def grade_calls(self, lookup=None, now=None):
         """CALL GRADE (Grok #8 19:23Z): every call, bought or not, is graded at its price 30 min after the call (rugs and
@@ -519,8 +559,17 @@ class AITrader:
         bought = {r.get("mint") for r in (self.state.get("closed") or [])[-300:]} | set(self.state["open"])
         for c in due:
             px = (toks.get(c["mint"]) or {}).get("price_usd")
+            self._track(c, px, now)
             g = {"symbol": c["symbol"], "mint": c["mint"], "trigger": c["trigger"], "score": c.get("score"), "bought": c["mint"] in bought,
-                 "score": c.get("score")}
+                 "hit15": c.get("hit") or "neither", "hit_min": c.get("hit_min"), "best_pct": c.get("hi"), "worst_pct": c.get("lo"),
+                 "parts": c.get("parts")}
+            with self.lock:
+                cs = self.state.get("calls") or {}
+                for key, name in (("hits", c["trigger"][:24]), ("score_hits", self.score_bucket(c.get("score")))):
+                    h = cs.setdefault(key, {}).setdefault(name, {"n": 0, "win": 0, "loss": 0})
+                    h["n"] += 1
+                    h[g["hit15"]] = h.get(g["hit15"], 0) + 1
+                self.state["calls"] = cs
             if not px:   # lookup miss (Dec 9 2:35 PM CT: every 30-min grade came back -99 = no price, McAfee +226% at 10 min)
                 g["no_price"] = True
                 out.append(g)
@@ -558,6 +607,8 @@ class AITrader:
         out = []
         for c in due:
             px = (toks.get(c["mint"]) or {}).get("price_usd")
+            with self.lock:
+                self._track(c, px, now)
             # no price = the lookup did not return the coin (often just out of the scan set), not proof of a rug
             g = {"symbol": c["symbol"], "mint": c["mint"], "trigger": c["trigger"],
                  "pct_10m": round(max(-99.0, (px / c["px"] - 1) * 100), 1) if px else None, "no_price": not px,
@@ -1128,12 +1179,22 @@ class AITrader:
                 "trades": len(rows), "wins": sum(1 for r in rows if r["pnl_usd"] > 0),
                 "today": {"trades": len(tod), "pnl_usd": round(sum(r["pnl_usd"] for r in tod), 2),
                           "wins": sum(1 for r in tod if r["pnl_usd"] > 0)},
+                # whole-trade % (Jack Dec 9 5:05 PM CT "is the dashboard reading right?"): money already banked by the
+                # half-sell + what's left at the last price, vs what we put in. Price-only % showed trimmed winners at -40%.
                 "open": [{"symbol": p["symbol"], "size_usd": p["size_usd"], "plan": p["plan"], "why": p["why"],
-                          "pnl_pct": round(((p.get("last_px") or p["entry_px"]) / p["entry_px"] - 1) * 100, 1)}
+                          "pnl_pct": self.open_pct(p), "price_pct": round(((p.get("last_px") or p["entry_px"]) / p["entry_px"] - 1) * 100, 1),
+                          "banked_usd": round(p.get("realized_usd", 0.0), 2), "half_sold": p.get("realized_usd", 0.0) > 0}
                          for p in self.state["open"].values()],
                 "recent": rows[-10:][::-1], "spend": {k: self.spend.get(k) for k in ("day_usd", "day_calls", "usd")},
                 "ready": self.ready(), "capped": self.over_cap(), "playbook": self.playbook_view(),
                 "calls": self.state.get("calls") or {}, "curve": self.curve(rows)}
+
+    @staticmethod
+    def open_pct(p):
+        if not p.get("size_usd"):
+            return 0.0
+        val = p.get("realized_usd", 0.0) + p.get("qty", 0.0) * (p.get("last_px") or p["entry_px"])
+        return round((val / p["size_usd"] - 1) * 100, 1)
 
     def curve(self, rows=None):
         """P&L line for the dashboard (Jack Dec 9 1:15 PM CT: "a trend line ... a little line graph"): running total of the

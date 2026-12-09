@@ -147,7 +147,7 @@ def board(desk, open_rows=None):
         n = AT.get("trades") or 0
         ai = {"name": "AI trader", "today_pnl_usd": AT.get("pnl_usd", 0.0), "today_trades": n,
               "today_win_rate": round((AT.get("wins") or 0) / n * 100) if n else None, "total_pnl_usd": A.get("pnl_usd"),
-              "open": [{"symbol": o.get("symbol"), "pnl_pct": o.get("pnl_pct"), "size_usd": o.get("size_usd"), "plan": o.get("plan")}
+              "open": [{"symbol": o.get("symbol"), "pnl_pct": o.get("pnl_pct"), "size_usd": o.get("size_usd"), "half_sold": o.get("half_sold")}
                        for o in A.get("open") or []],
               "recent": [{"symbol": r.get("symbol"), "pnl_pct": r.get("pnl_pct"), "pnl_usd": r.get("pnl_usd"),
                           "why": short_reason(r.get("exit_reason"))} for r in (A.get("recent") or [])[:6]],
@@ -161,7 +161,12 @@ def board(desk, open_rows=None):
                           "results": call_results(desk),
                           "graded": sorted(([k, v.get("n", 0), round(v.get("sum_pct", 0) / v["n"], 1) if v.get("n") else None,
                                              v.get("up", 0), v.get("rugs", 0)] for k, v in (C.get("graded") or {}).items()),
-                                           key=lambda x: -x[1])}
+                                           key=lambda x: -x[1]),
+                          # hit +15% before -15% within 30 min of the call, by score bucket and by source
+                          "score_hits": [[k, v.get("n", 0), v.get("win", 0), v.get("loss", 0)] for k, v in
+                                         sorted((C.get("score_hits") or {}).items())],
+                          "hits": sorted(([k, v.get("n", 0), v.get("win", 0), v.get("loss", 0)] for k, v in (C.get("hits") or {}).items()),
+                                         key=lambda x: -x[1])}
     return {"label": T["label"], "ai": ai, "rules": rules}
 
 

@@ -25,3 +25,25 @@ def test_swarm_keeps_leader_drops_copies():
     assert sw.copy_of({"symbol": "HOLD", "mint": "C", "vol_1h": 200000}, now=1180) is None  # bigger one takes over
     assert sw.copy_of({"symbol": "HOLD", "mint": "A", "vol_1h": 90000}, now=1240) == "C"
     assert sw.copy_of({"symbol": "HOLD", "mint": "B", "vol_1h": 5000}, now=1180 + 31 * 60) is None  # window over
+
+
+def test_call_hit15_tracking_and_open_pct():
+    from desk.aitrader import AITrader
+    t = AITrader.__new__(AITrader)
+    t.cfg = {"call_hit_pct": 15.0, "call_miss_pct": -15.0}
+    c = {"px": 1.0, "t": 0}
+    t._track(c, 1.08, 60)
+    assert c.get("hit") is None and c["hi"] == 8.0
+    t._track(c, 0.9, 120)
+    assert c.get("hit") is None and c["lo"] == -10.0
+    t._track(c, 1.2, 300)
+    assert c["hit"] == "win" and c["hit_min"] == 5.0
+    t._track(c, 0.5, 400)   # first line touched wins
+    assert c["hit"] == "win"
+    d = {"px": 1.0, "t": 0}
+    t._track(d, 0.8, 60)
+    assert d["hit"] == "loss"
+    assert AITrader.score_bucket(None) == "no score" and AITrader.score_bucket(50) == "50-64"
+    # half sold at +20% for $60 of a $100 buy, other half now at -40% price: whole trade = (60 + 0.5*0.6*100)/100 - 1 = -10%
+    p = {"size_usd": 100.0, "realized_usd": 60.0, "qty": 50.0, "entry_px": 1.0, "last_px": 0.6}
+    assert AITrader.open_pct(p) == -10.0
