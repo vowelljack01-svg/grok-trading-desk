@@ -105,3 +105,10 @@ def test_rebuy_wait_config_present():
     import json
     c = json.load(open("config.json"))
     assert c["rebuy_wait"]["minutes"] == 60
+
+
+def test_two_sided_tape_is_not_a_dump():
+    # LDR 10:41Z Dec 9: 46.7 SOL sold vs 49.8 bought on a $33.8k pool -> busy, not a dump: deep hold stays on
+    t = {"trade_style": "core_hold", "liq_at_entry": 33797.0, "entry_tape": {"sell_sol": 46.73, "buy_sol": 49.8}}
+    assert deep_hold_plan(t, {}) is not None
+    assert deep_hold_plan(dict(t, entry_tape={"sell_sol": 46.73, "buy_sol": 5.0}), {}) is None
