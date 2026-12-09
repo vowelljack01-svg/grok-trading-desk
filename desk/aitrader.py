@@ -374,11 +374,12 @@ class AITrader:
         if cw:
             snap["chart"] = cw
         reoffer = str(snap.get("note") or "").startswith("re-offer")
+        orig_sv = None
         if reoffer:
             if not cw or "floor is forming" not in cw:
                 return   # still falling: stays queued, no AI call spent
             with self.lock:
-                self.skipped_vertical.pop(tok["mint"], None)
+                orig_sv = self.skipped_vertical.pop(tok["mint"], None)
         out = self._call("Candidate coin (JSON). BUY or SKIP?\n" + json.dumps(snap, default=str), ENTRY_SCHEMA)
         if not out:
             return
@@ -386,7 +387,9 @@ class AITrader:
             if any(w in (out.get("reason") or "").lower() for w in ("vertical", "chas", "top of", "spike", "parabolic",
                                                                       "new lows", "no floor", "falling", "higher low")):
                 with self.lock:
-                    self.skipped_vertical[tok["mint"]] = (time.time(), tok["price_usd"])
+                    # a re-offer skip keeps the ORIGINAL (time, skip price) (Grok #8 17:45Z): re-queuing at the dip price would
+                    # block the floor it is waiting for, and a fresh time would stretch the 60-min window
+                    self.skipped_vertical[tok["mint"]] = orig_sv or (time.time(), tok["price_usd"])
                     if len(self.skipped_vertical) > 2000:
                         self.skipped_vertical.clear()
             log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "src": tok.get("_src"),
