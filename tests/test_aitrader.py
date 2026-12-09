@@ -292,3 +292,22 @@ def test_ai_is_asked_on_a_run_and_on_a_giveback(desk, monkeypatch):
     for px in (1.05, 1.20, 1.21, 1.12, 1.09, 1.08):
         at(px)
     assert moments == ["running (new high)", "giving back half of the run"]
+
+
+def test_blocked_peak_and_giveback_asks_are_retried(desk, monkeypatch):
+    # Grok #8 18:04Z: an ask blocked by an in-flight call must not use up the moment
+    ai = _ai(desk, monkeypatch, [])
+    ai.cfg["every_min"] = 999
+    ai.open(dict(TOK), 5, "scalp", "test")
+    moments = []
+    ai._put = lambda job: moments.append(job[2]["position"]["moment"]) or True
+    p = ai.state["open"]["AIm1nt"]
+
+    def at(px, pending):
+        p["pending"] = pending
+        ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": px}})
+    at(1.22, True)     # +20% near the high while a call is in flight: nothing sent
+    at(1.21, False)    # next tick: the run ask goes out
+    at(1.09, True)     # half giveback while busy
+    at(1.10, False)    # retried
+    assert moments == ["running (new high)", "giving back half of the run"]
