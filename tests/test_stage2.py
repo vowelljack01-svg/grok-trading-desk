@@ -226,7 +226,7 @@ def test_picky_mode_only_top_band_and_fresh_launch_off(desk):
     d = b.decide({**base, "stage": "bonding_curve", "pair_age_min": 5.0, "chg_5m": 5.0}, {})
     assert d["rule"] == "playbook_off" and d["size_mult"] == 0
     d = b.decide({**base, "stage": "bonding_curve", "pair_age_min": 5.0, "chg_5m": 5.0}, {"source": "waitlist"})
-    assert d["size_mult"] == 0 and d["rule"] == "R5"    # wins pass 2: confirmed curve entries skipped
+    assert d["rule"] == "R5_small" and 0 < d["size_mult"] <= 0.5    # Dec 9: confirmed curve entries = half-size try
     b.cfg["skip_curve_confirmed"] = False
     d = b.decide({**base, "stage": "bonding_curve", "pair_age_min": 5.0, "chg_5m": 5.0}, {"source": "waitlist"})
     assert d["size_mult"] > 0
