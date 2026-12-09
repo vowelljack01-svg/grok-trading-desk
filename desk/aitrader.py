@@ -526,18 +526,20 @@ class AITrader:
             mins = (now - p["opened_ts"]) / 60
             pct = (px / p["entry_px"] - 1) * 100
             last = p["asks"][-1] if p["asks"] else None
-            moment = None
             hi_pct = (p["high"] / p["entry_px"] - 1) * 100
             pk = self.cfg["peak_ask_pct"]
+            moment, mark_sent = None, {}
+            # Event moments come first; their flags are set only once the ask is really queued (Grok #8 18:04Z), so an
+            # ask blocked by an in-flight call or a full queue is retried on the next tick instead of being used up.
             if pct <= self.cfg["dip_pct"] and not p.get("dipped"):
-                p["dipped"], moment = True, "first dip"
+                moment, mark_sent = "first dip", {"dipped": True}
             # PEAK ASKS (hourly review 12 PM CT Dec 9: QLOCK +27 -> -6.5, P=NIS +20 -> +2, dolkangi +18 -> +6 gave back between
             # 5-min check-ins): ask the AI when a move first runs (sell into the buy pressure?) and when it gives back half of a
-            # run. Timing only, the AI still decides. Each re-arms only after a new peak 25% above the last asked one.
+            # run. Timing only, the AI still decides. The run ask re-arms only after a new peak 25% above the last asked one.
             elif pct >= pk and hi_pct >= (p.get("peak_asked") or 0) * 1.25 and pct >= hi_pct * 0.9:
-                p["peak_asked"], p["giveback_asked"], moment = hi_pct, False, "running (new high)"
+                moment, mark_sent = "running (new high)", {"peak_asked": hi_pct, "giveback_asked": False}
             elif hi_pct >= pk and not p.get("giveback_asked") and pct <= hi_pct / 2:
-                p["giveback_asked"], moment = True, "giving back half of the run"
+                moment, mark_sent = "giving back half of the run", {"giveback_asked": True}
             elif mins >= self.cfg["every_min"] and (last is None or mins - last >= self.cfg["every_min"]):
                 moment = "check-in"
             if moment and not p.get("pending"):
@@ -550,8 +552,11 @@ class AITrader:
                         "coin_now": coin_view(tok)}
                 if p.get("x"):
                     snap["x_talk_at_buy"] = p["x"]
-                if not self._put(("hold", m, snap)):
+                if self._put(("hold", m, snap)):
+                    p.update(mark_sent)
+                else:
                     p["pending"] = False
+                    p["asks"].pop()
         self._save()
 
     def _safety(self, p, tok, now):
