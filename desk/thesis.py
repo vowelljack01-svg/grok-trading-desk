@@ -22,7 +22,7 @@ log = logging.getLogger("desk.thesis")
 
 DEFAULTS = {"enabled": True, "story_keep": 0.35, "story_vm": 0.05, "pool_keep": 0.85, "lower_low_pct": 5.0,
             "bucket_min": 3.0, "crowd_keep": 0.35, "holders_out_max": 3, "flow_min": 0.85,
-            "break_at": 1, "break_reads": 2, "keep_reads": 40}
+            "break_at": 1, "break_reads": 2, "keep_reads": 40, "vote_after_min": 20.0, "need_core_lost": True}
 
 
 def conf(cfg):
@@ -89,7 +89,11 @@ def read(t, tok, mid, minutes_open, cfg=None, holders_out=0):
     checks = {k_: bool(v_) for k_, v_ in checks.items()}
     score = sum(checks.values())
     red = e and mid < e
-    th["weak"] = (th.get("weak", 0) + 1) if (score <= c["break_at"] and red) else 0
+    # Grok #8 14:43Z: 30-s/5m flow is the noisiest check, so a break needs floor or crowd among the lost; and inside the
+    # scalp room (first vote_after_min) only rug exits + the floor act, so the brain doesn't bring back an early stop.
+    core_lost = not checks["floor"] or not checks["crowd"]
+    can_vote = minutes_open >= c["vote_after_min"] and (core_lost or not c["need_core_lost"])
+    th["weak"] = (th.get("weak", 0) + 1) if (score <= c["break_at"] and red and can_vote) else 0
     pct = round((mid / e - 1) * 100, 1) if e else None
     if score != th.get("score"):
         log.info("THESIS %s %.1f min %+.1f%%: %d/4 %s", t.get("symbol"), minutes_open, pct or 0, score,

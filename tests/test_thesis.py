@@ -26,9 +26,11 @@ def test_normal_dip_with_volume_and_buyers_holds():
 def test_dead_coin_with_sellers_breaks_after_two_reads():
     t = _t()
     dead = dict(TOK, vol_5m=2000, buys_5m=40, sells_5m=120, liq_usd=16000)
-    why, _ = thesis.read(t, dead, 0.80, 1.0)
+    why, _ = thesis.read(t, dead, 0.80, 2.0)
+    assert why is None   # inside the scalp room: only rug exits act
+    why, _ = thesis.read(t, dead, 0.80, 21.0)
     assert why is None   # one bad read is noise
-    why, _ = thesis.read(t, dead, 0.78, 1.5)
+    why, _ = thesis.read(t, dead, 0.78, 21.5)
     assert why and "thesis broke" in why and "story" in why
 
 
@@ -43,8 +45,8 @@ def test_green_trade_never_thesis_sold():
 def test_pool_pulled_breaks_floor():
     t = _t()
     pulled = dict(TOK, liq_usd=5000, vol_5m=1000, buys_5m=50, sells_5m=200)
-    thesis.read(t, pulled, 0.9, 1)
-    why, ch = thesis.read(t, pulled, 0.9, 2)
+    thesis.read(t, pulled, 0.9, 21)
+    why, ch = thesis.read(t, pulled, 0.9, 22)
     assert why and not ch["floor"]
 
 
@@ -59,3 +61,11 @@ def test_room_does_not_end_with_brain_on():
     t.update(plan="day", stop=0.70)
     plans.apply(t, "scalp", c)
     assert t["deep_hold"] == 1 and abs(t["stop"] - 0.70) < 1e-9
+
+
+def test_flow_and_story_alone_never_break():
+    t = _t()
+    quiet = dict(TOK, vol_5m=1000, buys_5m=200, sells_5m=400)   # story + flow fail, floor + crowd hold
+    for m in (21, 22, 23, 24):
+        why, ch = thesis.read(t, quiet, 0.85, m)
+        assert why is None and ch["floor"] and ch["crowd"]
