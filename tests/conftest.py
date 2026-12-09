@@ -70,6 +70,7 @@ def learning_cfg():
     c["starting_balance_usd"] = 100
     c["risk"]["round_guard"] = {"enabled": False}
     c["tape"] = {"enabled": False}
+    c["plans"] = {"enabled": False}   # conviction plans have their own tests (test_plans); these assert the old exits
     return c
 
 

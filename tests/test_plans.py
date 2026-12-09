@@ -1,0 +1,67 @@
+from desk import plans
+from desk.r5 import spike_half
+from tests.test_spike_half import Desk
+
+CFG = {"plans": {"enabled": True}}
+GOOD = {"mcap": 100000, "liq_usd": 25000, "vol_5m": 30000, "vol_1h": 300000, "buys_5m": 400, "sells_5m": 200,
+        "pair_age_min": 50, "chg_1h": 120, "stage": "graduated"}
+
+
+def test_score_parts_from_study():
+    s = plans.score(GOOD, {"buy_sol": 30, "sell_sol": 5}, {"authors": 10})
+    assert s["score"] >= 80 and s["parts"]["x_talk"] == 15 and s["parts"]["runner"] == 10
+    thin = dict(GOOD, liq_usd=5000, buys_5m=100, sells_5m=150)   # pool/mcap < 0.1 and sellers in control
+    assert plans.level(plans.score(thin)["score"], plans.conf(CFG)) == "fade"
+    dump = plans.score(GOOD, {"buy_sol": 1, "sell_sol": 40})
+    assert dump["parts"]["tape"] == -20
+
+
+def test_plan_capped_by_hold_state():
+    c = plans.conf(CFG)
+    t = {"hold_state": "risk", "stage": "graduated"}
+    p, info = plans.at_open(t, GOOD, {"buy_sol": 30}, {"authors": 10}, CFG)
+    assert info["raw"] == "long" and p == "scalp"
+    t = {"hold_state": "safe", "stage": "graduated"}
+    p, _ = plans.at_open(t, GOOD, {"buy_sol": 30}, {"authors": 10}, CFG)
+    assert p == "long"
+    t = {"hold_state": "safe", "stage": "bonding_curve"}
+    p, _ = plans.at_open(t, GOOD, {"buy_sol": 30}, {"authors": 10}, CFG)
+    assert p == "day"
+    assert c["day_at"] < c["long_at"]
+
+
+def test_apply_day_sets_hold_exits_and_scalp_keeps_stop():
+    c = plans.conf(CFG)
+    t = {"entry_ref": 1.0, "stop": 0.88}
+    plans.apply(t, "day", c)
+    assert t["deep_hold"] == 1 and abs(t["stop"] - 0.70) < 1e-9 and t["spike_pct"] == 20
+    s = {"entry_ref": 1.0, "stop": 0.88}
+    plans.apply(s, "scalp", c)
+    assert s["stop"] == 0.88 and not s.get("deep_hold") and s["profit_locks"]
+
+
+def test_rescore_up_when_green_and_down_when_score_falls():
+    t = {"entry_ref": 1.0, "stop": 0.88, "stage": "graduated", "hold_state": "risk"}
+    plans.stamp(t, "scalp", {"score": 50, "parts": {}, "raw": "scalp"})
+    plans.apply(t, "scalp", plans.conf(CFG))
+    assert plans.rescore(t, GOOD, 1.02, 5, CFG, now=1000) is None          # not green enough yet
+    assert plans.rescore(t, GOOD, 1.15, 6, CFG, now=1030) is None          # rescore waits ~60 s
+    assert plans.rescore(t, GOOD, 1.15, 6, CFG, now=1100) == "day"
+    assert t["deep_hold"] == 1 and t["stop"] >= 0.88 and len(t["plan_path"]) == 2
+    bad = dict(GOOD, buys_5m=100, sells_5m=300, vol_5m=1000)
+    assert plans.rescore(t, bad, 1.05, 9, CFG, now=1200) == "scalp"
+    assert not t["deep_hold"] and t["stop"] >= 0.88
+
+
+def test_long_plan_spike_override():
+    t = {"id": "a", "entry_ref": 1.0}
+    plans.apply(t, "long", plans.conf(CFG))
+    d = Desk(t, {"spike_half": {"pct": 20, "frac": 0.5}})
+    assert not spike_half(d, t, 1.3)          # long hold sells its third at +50, not +20
+    assert spike_half(d, t, 1.55) and d.executor.calls == [(1.55, 0.33)]
+
+
+def test_off_by_default():
+    assert plans.conf({})["enabled"] is False
+    t = {"plan": "scalp", "entry_ref": 1.0}
+    assert plans.rescore(t, GOOD, 2.0, 10, {}, now=5000) is None

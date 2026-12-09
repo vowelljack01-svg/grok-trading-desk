@@ -95,6 +95,8 @@ FEATURE_COLS = {  # per-trade learning features (added by migration on existing 
     "rt_cov": "TEXT",   # r5 ticks by live-price outcome for this trade (live / stale / unseen / mismatch ...)
     "exit_tells": "TEXT", "pullback": "TEXT", "holders_out": "TEXT",   # Grok's exit tells at each live high (shadow): peaks + first two-tell price
     "sf_pool_ratio": "REAL",   # SOL sold in the sell-flow window per $1k of pool at the flow trigger (shadow rug tell)
+    "plan": "TEXT", "plan_start": "TEXT", "plan_score": "{real}", "plan_score_now": "{real}", "plan_path": "TEXT",
+    "spike_pct": "{real}", "spike_frac": "{real}",   # conviction plans (desk/plans.py)
     "flow_held": "INTEGER",   # times the reason-to-hold kept the trade through a live sell-flow exit (#55)
 }
 
@@ -226,7 +228,7 @@ class DB:
             if row.get(bcol) is not None:
                 row[bcol] = int(bool(row[bcol]))
         for jcol in ("decision_reasons", "entry_candles", "entry_flow", "conviction_top", "conviction_features", "outcome_factors",
-                     "profit_locks", "vol_exit", "entry_tape", "hold_reason", "rt_cov", "exit_tells", "pullback", "holders_out"):
+                     "profit_locks", "vol_exit", "entry_tape", "hold_reason", "rt_cov", "exit_tells", "pullback", "holders_out", "plan_path"):
             if isinstance(row.get(jcol), (list, dict)):
                 row[jcol] = json.dumps(row[jcol], default=str)
         if row.get("went_green") is not None:
@@ -247,7 +249,7 @@ class DB:
         for t in out:
             t["trail_armed"] = bool(t.get("trail_armed"))
             for c in ("signal", "ticket", "rugcheck_flags", "decision_reasons", "entry_candles", "entry_flow",
-                      "conviction_top", "conviction_features", "outcome_factors", "profit_locks", "vol_exit", "hold_reason", "rt_cov", "exit_tells", "pullback", "holders_out"):
+                      "conviction_top", "conviction_features", "outcome_factors", "profit_locks", "vol_exit", "hold_reason", "rt_cov", "exit_tells", "pullback", "holders_out", "plan_path"):
                 if isinstance(t.get(c), str):
                     try:
                         t[c] = json.loads(t[c])

@@ -603,7 +603,11 @@ class Executor(_Agent):
             cm = getattr(self.desk, "conviction", None)
             if cm is not None:
                 trade["obs_key"] = cm.record_candidate(tok, {**dec, "size_mult": 1.0}, cv)
+        from . import plans as plans_
+        pc_ = plans_.conf(self.cfg)
         rh = runner_hold_plan(tok, self.cfg)
+        if rh and pc_["enabled"]:   # conviction plans own the exits; the runner read is a score part
+            trade["runner_tag"], rh = 1, None
         if rh:   # conviction hold on a coin that is already proving itself (Jack, Dec 8: "fumbled the bag on Shitcoin")
             trade.update(stop=base * (1 - rh["stop_pct"] / 100), activation_price=base * (1 + rh["activation_pct"] / 100),
                          trail_pct=rh["trail_pct"], time_stop_minutes=rh["time_stop_minutes"],
@@ -612,6 +616,9 @@ class Executor(_Agent):
         ch = core_hold_plan(self.desk, c.mint, tok, tape_info, self.cfg)
         if not ch and (c.signal or {}).get("style") == "meta_comeback":   # hold while the reasons hold (401K9)
             ch = {**CORE_HOLD, **((self.cfg or {}).get("core_hold") or {}), "why": (c.signal or {}).get("text", "meta comeback")[:200]}
+        if ch and pc_["enabled"]:   # plans own the exits; the crowd-confirmed re-buy is kept as a note
+            trade["entry_tape"] = {**trade["entry_tape"], "core": ch["why"]}
+            ch = None
         if ch:   # re-buy on a coin whose crowd is still arriving: hold it as a core position (Jack, Dec 8: Shitcoin, HOE)
             trade.update(stop=base * (1 - ch["stop_pct"] / 100), activation_price=base * (1 + ch["activation_pct"] / 100),
                          trail_pct=ch["trail_pct"], time_stop_minutes=ch["time_stop_minutes"], partial_tp_pct=None,
@@ -620,8 +627,19 @@ class Executor(_Agent):
             trade["entry_tape"] = {**trade["entry_tape"], "core": ch["why"]}
         hs = hold_state(self.desk, trade, self.cfg)
         trade["hold_state"] = hs["state"]
-        dh = deep_hold_plan(trade, self.cfg) if hs["state"] == "safe" or not hs["gate"] else None
-        if not dh and hs["state"] == "safe":
+        if pc_["enabled"]:   # CONVICTION PLANS (Jack, Dec 9): every trade = score -> fade / scalp / day hold / long hold
+            plan_, pinfo_ = plans_.at_open(trade, tok, tape_info, tape_info.get("x_early"), self.cfg)
+            if plan_ == "fade" and pc_["fade_live"] and (c.signal or {}).get("source") != "manual":
+                return self.log(c.mint, c.symbol, "NOT_FILLED",
+                                [f"fade: conviction score {pinfo_['score']} < {pc_['fade_below']} "
+                                 f"({', '.join(f'{k} {v:+d}' for k, v in pinfo_['parts'].items() if v < 0) or 'weak'})"],
+                                {"plan": pinfo_}, ref=t.trade_id)
+            if plan_ == "fade":
+                plan_ = "scalp"
+            plans_.stamp(trade, plan_, pinfo_)
+            plans_.apply(trade, plan_, pc_, base=base)
+        dh = None if pc_["enabled"] else (deep_hold_plan(trade, self.cfg) if hs["state"] == "safe" or not hs["gate"] else None)
+        if not dh and hs["state"] == "safe" and not pc_["enabled"]:
             dh = seasoned_hold_plan(trade, self.cfg)
             if dh:
                 trade["trade_style"] = trade.get("trade_style") or "seasoned_hold"

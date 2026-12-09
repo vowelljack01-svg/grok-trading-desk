@@ -464,7 +464,8 @@ class Desk:
                           "pnl_usd": round(b.liq_value(t) - t["size_usd"] - t["entry_fee"], 2),
                           "pnl_pct": round((b.liq_value(t) - t["size_usd"] - t["entry_fee"]) / (t["size_usd"] + t["entry_fee"]) * 100, 1),
                           "stop": t["stop"], "trail_armed": t["trail_armed"], "trail_stop": t["trail_stop"],
-                          "strategy": t.get("strategy") or "pump",
+                          "strategy": t.get("strategy") or "pump", "plan": t.get("plan"),
+                          "plan_score": t.get("plan_score_now", t.get("plan_score")),
                           "trail_arms_at": t["activation_price"], "high": t["high_water"],
                           "minutes_open": round(clock.minutes_since(t["opened_at"]), 1),
                           "exit_rule": (f"trailing stop at {t['trail_stop']:.6g}" if t["trail_armed"]
@@ -493,7 +494,7 @@ class Desk:
             "open": open_rows,
             "recent": [{"strategy": t.get("strategy") or "pump", "symbol": t["symbol"], "url": t["url"], "pnl_usd": round(t["pnl_usd"] or 0, 2), "pnl_pct": t["pnl_pct"],
                         "reason": t["exit_reason"], "closed_local": clock.local_str(t["closed_at"], self.cfg, "%b %d %I:%M %p"),
-                        "mfe_pct": t["mfe_pct"], "mae_pct": t["mae_pct"], "fees_usd": round(t["fees_usd"] or 0, 2)} for t in closed[:10]],
+                        "mfe_pct": t["mfe_pct"], "mae_pct": t["mae_pct"], "fees_usd": round(t["fees_usd"] or 0, 2), "plan": t.get("plan"), "plan_score": t.get("plan_score")} for t in closed[:10]],
             "watch": self.watch[:5],
             "learning": self.learning_breakdown(b.db.trades("status='closed'", order="closed_at DESC", limit=2000)),
             "profile": self.cfg.get("profile", "default"),
@@ -586,6 +587,12 @@ class Desk:
                 pass
             except Exception:
                 pass
+        if t.get("plan"):   # conviction plan: re-read the score ~once a minute, move up/down a level
+            try:
+                from . import plans
+                plans.rescore(t, tok, mid, minutes_open, self.cfg)
+            except Exception:
+                log.exception("plan rescore failed (trade keeps its exits)")
         try:   # same spike half on the mark loop (covers trades without a live stream)
             from .r5 import spike_half
             spike_half(self, t, mid)

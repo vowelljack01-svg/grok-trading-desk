@@ -52,7 +52,13 @@ def build(desk, window=20, days=14):
     for t in rows:
         run += t.get("pnl_usd") or 0
         cum.append(round(run, 2))
-    return {"cum_usd": cum[-400:], "today": {"label": today.strftime("%a %b %d"), **_stats(tod)}, "trend": trend, "window": window,
+    from .plans import LABEL, ORDER
+    plan_rows = []   # conviction plans (desk/plans.py): today by the plan each trade STARTED in, and where it ended
+    for k in ORDER[1:]:
+        v = [t for t in tod if (t.get("plan_start") or t.get("plan")) == k]
+        if v:
+            plan_rows.append({"plan": k, "label": LABEL[k], "moved": sum(1 for t in v if t.get("plan") != k), **_stats(v)})
+    return {"plans": plan_rows, "cum_usd": cum[-400:], "today": {"label": today.strftime("%a %b %d"), **_stats(tod)}, "trend": trend, "window": window,
             "days": day_list, "hours": hour_list, "rolling": roll[-200:]}
 
 
@@ -84,7 +90,12 @@ def card(desk, open_rows=None, title=None):
         sc = max(abs(h["net_pct"] or 0) for h in hrs) or 1
         lines.append("<b>Hour by hour</b> (net % per trade)")
         lines += [f"<code>{h['label']:>5}</code> {_bar(h['net_pct'], sc)} {h['net_pct']:+.1f}%" for h in hrs if h["net_pct"] is not None]
+    if s.get("plans"):
+        lines.append("<b>By plan today</b>: " + " · ".join(
+            f"{p['label']} {p['trades']} {'+' if p['pnl_usd'] >= 0 else '-'}${abs(p['pnl_usd']):.2f}" for p in s["plans"]))
     if open_rows:
+        from .plans import LABEL
         lines.append(f"<b>Open ({len(open_rows)})</b>: " + " · ".join(
-            f"{o['symbol']} {o['pnl_pct']:+.0f}%" for o in open_rows[:8]))
+            f"{o['symbol']} {o['pnl_pct']:+.0f}%" + (f" [{LABEL.get(o['plan'], o['plan'])}]" if o.get("plan") else "")
+            for o in open_rows[:8]))
     return "\n".join(lines)

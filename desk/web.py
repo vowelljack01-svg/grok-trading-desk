@@ -123,6 +123,7 @@ SIMPLE = r"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewpo
 <div class="card"><div class="row"><h3 style="margin:0">🧠 Brain IQ (how smart the bot is getting)</h3><b id="iq" style="font-size:28px">–</b></div>
 <div id="iqparts" class="mut" style="margin:6px 0"></div><svg id="iqline" viewBox="0 0 300 150" preserveAspectRatio="none" style="height:90px"></svg>
 <div id="ready" style="margin-top:6px"></div></div>
+<div class="card"><h3>Conviction plans today (Fade skips · Scalp · Day hold · Long hold)</h3><div id="plans"></div></div>
 <div class="card"><h3>Strategy lines (paper, since the reset · today)</h3><div id="lines"></div></div>
 <div class="card"><h3>Where we can trade for real</h3><div id="venues"></div></div>
 <div class="card"><h3>Trend today: net % per trade, last <span id="win"></span> trades (above the line = making money)</h3><svg id="roll" viewBox="0 0 300 150" preserveAspectRatio="none"></svg></div>
@@ -146,6 +147,7 @@ async function load(){try{const[s,d]=await Promise.all([fetch("/api/simple",{cac
 const T=s.today||{};$("day").textContent=T.label||"";$("st").textContent=d.status;$("wr").textContent=T.win_rate==null?"–":T.win_rate+"%";$("ran").textContent=T.ran_10??"–";$("nt").textContent=T.trades??0;$("win").textContent=s.window;
 const tr=s.trend;$("trend").innerHTML=tr?(tr.verdict==="up"?`📈 Improving: last ${s.window} trades <b class="${sg(tr.last)}">${pc(tr.last)}</b> per trade vs ${pc(tr.prev)} before`:tr.verdict==="down"?`📉 Slipping: last ${s.window} trades <b class="${sg(tr.last)}">${pc(tr.last)}</b> per trade vs ${pc(tr.prev)} before`:`➡️ Steady: last ${s.window} trades <b class="${sg(tr.last)}">${pc(tr.last)}</b> per trade vs ${pc(tr.prev)} before`):`<span class="mut">Trend shows after ${s.window*2} trades today</span>`;
 line("roll",s.rolling||[]);bars("hrs",s.hours||[]);
+$("plans").innerHTML=(s.plans||[]).map(p=>`<div class="item"><div class="row"><span>${esc(p.label)}</span><span class="${sg(p.pnl_usd)}">${usd(p.pnl_usd)}</span></div><div class="mut">${p.trades} trades · ${p.win_rate}% won · ${pc(p.net_pct)} net${p.moved?" · "+p.moved+" changed plan while held":""}</div></div>`).join("")||'<div class="mut">No plan trades yet today</div>';
 try{const q=await fetch("/api/iq",{cache:"no-store"}).then(r=>r.json());const Q=q.today||{};$("iq").textContent=Q.iq??"–";
 const P=Q.points||{},R=Q.raw||{},f=x=>x==null?"–":x;$("iqparts").innerHTML=`Edge ${f(P.edge)} (${pc(R.edge_pct)}/trade) · Entries ${f(P.entries)} (${f(R.never_green_pct)}% never green) · Capture ${f(P.capture)} · Holds ${f(P.holds)} · Knowledge ${f(P.knowledge)} (${q.proven} proven)`;
 const H=(q.history||[]).filter(h=>h.iq!=null),el=$("iqline");if(H.length>1){const v=H.map(h=>h.iq),lo=Math.min(70,...v),hi=Math.max(150,...v),y=x=>(140-(x-lo)/(hi-lo)*130).toFixed(1);
@@ -154,7 +156,7 @@ $("ready").innerHTML=`<div class="mut">Ready to go live: ${q.ready_n} of ${q.rea
 $("lines").innerHTML=(L.lines||[]).map(l=>`<div class="item"><div class="row"><span>${l.live===false?"⛔ ":""}${esc(l.line)}</span><span class="${sg(l.net_usd)}">${usd(l.net_usd)}</span></div><div class="mut">${l.trades} trades · ${l.wins} wins · ${pc(l.net_pct)} net · today ${l.today_trades} trades <span class="${sg(l.today_net_usd)}">${usd(l.today_net_usd)}</span>${l.note?" · "+esc(l.note):""}</div></div>`).join("")||'<div class="mut">No trades yet</div>';
 $("venues").innerHTML=(L.venues||[]).map(v=>`<div class="item"><div class="row"><span>${v.live===true?"✅":v.live===false?"⛔":"🔎"} ${esc(v.venue)}</span></div><div class="mut">${esc(v.status)}</div></div>`).join("")}catch(e){}
 bars("days",s.days||[]);
-$("open").innerHTML=d.open.length?d.open.map(o=>`<div class="item"><div class="row"><a href="${esc(o.url)}" target="_blank">${esc(o.symbol)}</a><span class="${sg(o.pnl_pct)}">${pc(o.pnl_pct)}</span></div><div class="mut">${o.minutes_open}m open${o.trail_armed?" · riding the trail":""}</div></div>`).join(""):'<div class="mut">None right now</div>';
+$("open").innerHTML=d.open.length?d.open.map(o=>`<div class="item"><div class="row"><a href="${esc(o.url)}" target="_blank">${esc(o.symbol)}</a><span class="${sg(o.pnl_pct)}">${pc(o.pnl_pct)}</span></div><div class="mut">${o.plan?esc({scalp:"Scalp",day:"Day hold",long:"Long hold"}[o.plan]||o.plan)+(o.plan_score!=null?" (score "+Math.round(o.plan_score)+")":"")+" · ":""}${o.minutes_open}m open${o.trail_armed?" · riding the trail":""}</div></div>`).join(""):'<div class="mut">None right now</div>';
 $("recent").innerHTML=d.recent.length?d.recent.map(t=>`<div class="item"><div class="row"><a href="${esc(t.url)}" target="_blank">${esc(t.symbol)}</a><span class="${sg(t.pnl_pct)}">${pc(t.pnl_pct)}</span></div><div class="mut">${esc(String(t.reason||"").split(" (")[0].split(" - ")[0])} · ${esc(t.closed_local)}</div></div>`).join(""):'<div class="mut">No closed trades yet</div>';
 }catch(e){$("st").textContent="OFFLINE"}}load();setInterval(load,10000);
 </script></body></html>"""
