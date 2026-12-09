@@ -334,7 +334,7 @@ class AITrader:
         log.info("AI_OPEN %s", json.dumps({"id": p["id"], "symbol": p["symbol"], "mint": m, "size_usd": size, "size_pct": size_pct,
                                            "plan": plan, "why": p["why"], "price": tok["price_usd"], "src": p["src"],
                                            "x": x, "tape0": p["tape0"]}))
-        self._notify(f"🤖 AI BUY {p['symbol']} · ${size:.2f} · {plan.replace('_', ' ')}\nWhy: {p['why']}")
+        self._notify(f"🤖 AI 🟢 BUY {p['symbol']} ${size:.2f} · {plan.replace('_', ' ')} · {p['why'][:110]}")
         return p
 
     # ---------------------------------------------------------------- holding
@@ -445,7 +445,7 @@ class AITrader:
             if frac < 0.999:
                 self._save()
                 log.info("AI_TRIM %s", json.dumps({"id": p["id"], "symbol": p["symbol"], "proceeds": round(proceeds, 2), "reason": reason}))
-                self._notify(f"🤖 AI TRIM {p['symbol']} · sold half · {reason}")
+                self._notify(f"🤖 AI ✂️ SOLD HALF {p['symbol']} · {reason.replace('AI trim: ', '')[:110]}")
                 return p
             pnl = round(p["realized_usd"] - p["size_usd"], 2)
             row = {"id": p["id"], "symbol": p["symbol"], "mint": m, "opened_at": p["opened_at"], "closed_at": clock.iso(),
@@ -462,7 +462,8 @@ class AITrader:
             self.state["closed"] = (self.state["closed"] + [row])[-2000:]
             self._save()
         log.info("AI_CLOSE %s", json.dumps(row))
-        self._notify(f"🤖 AI SELL {row['symbol']} {row['pnl_pct']:+.1f}% (${pnl:+.2f}) · AI wallet {self.equity():.2f}\nWhy sold: {reason}")
+        self._notify(f"🤖 AI {'✅' if pnl > 0 else '🔻'} SELL {row['symbol']} {row['pnl_pct']:+.1f}% "
+                     f"({'+' if pnl >= 0 else '-'}${abs(pnl):.2f}) · {reason.replace('AI sell: ', '')[:110]}")
         return row
 
     # ---------------------------------------------------------------- reporting
@@ -492,6 +493,7 @@ class AITrader:
         tg = getattr(self.desk, "telegram", None)
         try:
             if tg is not None and hasattr(tg, "send"):
-                tg.send(text)
+                from .telegram import esc
+                tg.send(esc(text))
         except Exception:
             pass

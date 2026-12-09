@@ -117,7 +117,7 @@ SIMPLE = r"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewpo
 .item{padding:8px 0;border-top:1px solid #262a33}.item:first-child{border-top:0}a{color:var(--txt);text-decoration:none;font-weight:600}
 .k{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;text-align:center}.k b{display:block;font-size:22px}svg{width:100%;height:150px}
 </style></head><body><div class="w">
-<div class="card"><div class="row"><b>Today <span id="day" class="mut"></span></b><span class="mut"><span id="st"></span> · <a href="/full" class="mut">full dashboard</a></span></div>
+<div class="card"><div class="row"><b>Today <span id="day" class="mut"></span></b><span class="mut"><span id="st"></span> · <a href="/" class="mut">scoreboards</a> · <a href="/full" class="mut">full dashboard</a></span></div>
 <div id="trend" style="font-size:20px;margin:8px 0"></div>
 <div class="k"><div><b id="wr">–</b><span class="mut">win rate</span></div><div><b id="ran">–</b><span class="mut">ran +10% or more</span></div><div><b id="nt">–</b><span class="mut">trades</span></div></div></div>
 <div class="card"><h3>🤖 AI trader vs 📐 rules bot (own $500 paper wallets)</h3><div id="aivs"></div><div id="aiopen"></div><div id="airecent"></div></div>
@@ -166,6 +166,36 @@ $("recent").innerHTML=d.recent.length?d.recent.map(t=>`<div class="item"><div cl
 </script></body></html>"""
 
 
+BOARD = r"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Paper Desk</title><style>
+:root{--bg:#0f1115;--card:#181b22;--mut:#8a93a6;--txt:#e9edf5;--g:#22c55e;--r:#ef4444}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.4 -apple-system,system-ui,Segoe UI,Roboto,sans-serif}
+.w{max-width:820px;margin:0 auto;padding:12px}.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.card{background:var(--card);border-radius:14px;padding:12px}.mut{color:var(--mut);font-size:12px}.g{color:var(--g)}.r{color:var(--r)}
+h2{margin:0;font-size:16px}.big{font-size:30px;font-weight:700;margin:4px 0 0}.k{display:flex;justify-content:space-between;margin:6px 0 2px;font-size:13px}
+.k b{font-size:17px;display:block}h4{margin:12px 0 4px;font-size:12px;color:var(--mut);font-weight:600;text-transform:uppercase}
+.it{display:flex;justify-content:space-between;gap:6px;padding:5px 0;border-top:1px solid #262a33;font-size:13px}.it:first-of-type{border-top:0}
+.why{color:var(--mut);font-size:11px;display:block}a{color:var(--txt);text-decoration:none;font-weight:600}
+</style></head><body><div class="w">
+<div class="mut" style="display:flex;justify-content:space-between;margin:2px 2px 10px"><span>PAPER MONEY · today <span id="day"></span></span><span id="upd"></span></div>
+<div class="two"><div class="card" id="ai"></div><div class="card" id="rules"></div></div>
+<div class="mut" style="text-align:center;padding:14px"><a class="mut" href="/more">More charts</a> · <a class="mut" href="/full">Full details</a><br>Net after costs. Refreshes every 10 s.</div>
+</div><script>
+const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const sg=x=>x>0?"g":x<0?"r":"",pc=x=>x==null?"–":(x>0?"+":"")+Number(x).toFixed(1)+"%",m=x=>x==null?"–":(x<0?"-":"+")+"$"+Math.abs(x).toFixed(2);
+const nm=(o)=>o.url?`<a href="${esc(o.url)}" target="_blank">${esc(o.symbol)}</a>`:`<b>${esc(o.symbol)}</b>`;
+function side(icon,S){if(!S)return `<h2>${icon}</h2><div class="mut">Not running</div>`;
+return `<h2>${icon} ${esc(S.name)}</h2><div class="big ${sg(S.today_pnl_usd)}">${m(S.today_pnl_usd)}</div><div class="mut">today, closed trades</div>
+<div class="k"><span><b>${S.today_trades}</b>trades</span><span><b>${S.today_win_rate==null?"–":S.today_win_rate+"%"}</b>won</span><span><b>${S.open.length}</b>open</span></div>
+<div class="mut">Total: <span class="${sg(S.total_pnl_usd)}">${m(S.total_pnl_usd)}</span>${S.note?" · "+esc(S.note):""}</div>
+<h4>Open now</h4>${S.open.length?S.open.map(o=>`<div class="it"><span>${nm(o)}${o.plan?` <span class="mut">${esc(String(o.plan).replace("_"," "))}</span>`:""}</span><span class="${sg(o.pnl_pct)}">${pc(o.pnl_pct)}</span></div>`).join(""):'<div class="mut">None</div>'}
+<h4>Last trades</h4>${S.recent.length?S.recent.map(t=>`<div class="it"><span>${nm(t)}<span class="why">${esc(t.why)}</span></span><span class="${sg(t.pnl_usd)}">${pc(t.pnl_pct)}<span class="why" style="text-align:right">${m(t.pnl_usd)}</span></span></div>`).join(""):'<div class="mut">None yet today</div>'}`}
+async function load(){try{const b=await fetch("/api/board",{cache:"no-store"}).then(r=>r.json());$("day").textContent=b.label||"";
+$("ai").innerHTML=side("🤖",b.ai);$("rules").innerHTML=side("📐",b.rules);$("upd").textContent=new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}
+catch(e){$("upd").textContent="OFFLINE"}}load();setInterval(load,10000);
+</script></body></html>"""
+
+
 _CACHE, _CACHE_LOCK = {}, threading.Lock()
 
 
@@ -204,8 +234,13 @@ def make_handler(desk):
         def do_GET(self):
             path = self.path.split("?")[0]
             try:
-                if path == "/":
+                if path == "/":   # two scoreboards, AI vs rules (Jack, Dec 9 10:53 AM CT: "it's really confusing")
+                    return self._send(200, BOARD, "text/html; charset=utf-8")
+                if path == "/more":
                     return self._send(200, SIMPLE, "text/html; charset=utf-8")
+                if path == "/api/board":
+                    from . import simple
+                    return self._send(200, _cached("board", lambda: json.dumps(simple.board(desk), default=str)))
                 if path == "/full":
                     return self._send(200, PAGE, "text/html; charset=utf-8")
                 if path == "/api/iq":

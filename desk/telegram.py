@@ -22,6 +22,7 @@ from .plans import LABEL as PLAN_LABEL
 HEALTH_CONFIRM_S = 180     # a problem must persist this long before Telegram gets an alert
 HEALTH_CLEAR_S = 300       # ...and stay clear this long before a single 'recovered' message
 HEALTH_REALERT_S = 1800    # at most one repeat alert per problem per 30 min
+HEALTH_SRC_CONFIRM_S = 1800   # Dec 9 (Jack: confusing): a data-source hiccup must last 30 min before Telegram hears about it
 
 
 def _source_name(err):
@@ -401,7 +402,7 @@ class TelegramFeed:
         if self.desk.stop_event.is_set():
             return
         self._baseline()
-        self.send(self.startup_text(), priority=True)
+        log.info("telegram feed up: %s", self.startup_text().replace("\n", " | ")[:300])   # no Telegram post: every deploy restarts
         next_digest = time.time() + self.digest_s
         last_health = 0.0
         while not self.desk.stop_event.is_set():
@@ -421,7 +422,7 @@ class TelegramFeed:
             if time.time() >= next_digest:
                 next_digest = time.time() + self.digest_s
                 try:
-                    self.send_card(self.digest_text())
+                    self.send(self.digest_text())
                 except Exception:
                     log.exception("telegram digest failed")
             try:
@@ -440,8 +441,8 @@ class TelegramFeed:
         if self.desk.db.get_meta(DAILY_KEY) == day:
             return
         self.desk.db.set_meta(DAILY_KEY, day)
-        self.send(progress.scorecard_text(progress.build_progress(self.desk), title=f"🌙 <b>Daily scorecard</b> · {now.strftime('%b %d')}"),
-                  priority=True)
+        from . import simple
+        self.send(simple.board_card(self.desk, title=f"🌙 <b>Day end</b> · {now.strftime('%b %d')} · paper"), priority=True)
 
     def cmd_progress(self):
         return progress.scorecard_text(progress.build_progress(self.desk))
@@ -508,11 +509,13 @@ class TelegramFeed:
         return "\n".join(lines)
 
     def buy_text(self, t):
+        """One line per buy, labeled RULES (Jack, Dec 9 10:53 AM CT: Telegram was confusing next to the AI trader)."""
         from .plans import label
         pl = label(t)
         th = (t.get("thesis") or {}).get("why") if isinstance(t.get("thesis"), dict) else None
-        return (f"🟢 BUY {coin_link(t.get('symbol'), t.get('url'), t.get('mint'))} · {usd(t.get('size_usd'))}"
-                + (f" · {esc(pl)}" if pl else "") + (f"\nHolding because: {esc(th)}" if th else ""))
+        why = th or t.get("entry_reason") or ""
+        return (f"📐 RULES 🟢 BUY {coin_link(t.get('symbol'), t.get('url'), t.get('mint'))} {usd(t.get('size_usd'))}"
+                + (f" · {esc(pl)}" if pl else "") + (f" · {esc(str(why)[:110])}" if why else ""))
 
     def buy_text_full(self, t):
         sig = _loads(t.get("signal"), {}) or {}
@@ -547,15 +550,10 @@ class TelegramFeed:
 
     def sell_text(self, t):
         pnl = t.get("pnl_usd") or 0
-        try:
-            total = self.desk.rounds.all_time_pnl()
-            tot = f" · since reset {money(total, True)}"
-        except Exception:
-            tot = ""
-        return (f"{'✅' if pnl > 0 else '🔻'} SELL {coin_link(t.get('symbol'), t.get('url'), t.get('mint'))} "
-                f"<b>{pct(t.get('pnl_pct'))}</b> ({money(pnl, True)}){tot}"
-                + (f" · {esc(PLAN_LABEL.get(t.get('plan'), t.get('plan')))}" if t.get("plan") else "")
-                + (f"\nWhy sold: {esc(str(t.get('exit_reason'))[:90])}" if t.get("exit_reason") else ""))
+        from .simple import short_reason
+        why = short_reason(t.get("exit_reason"))
+        return (f"📐 RULES {'✅' if pnl > 0 else '🔻'} SELL {coin_link(t.get('symbol'), t.get('url'), t.get('mint'))} "
+                f"<b>{pct(t.get('pnl_pct'))}</b> ({money(pnl, True)})" + (f" · {esc(why)}" if why else ""))
 
     def sell_text_full(self, t):
         hold = None
@@ -617,7 +615,7 @@ class TelegramFeed:
     def digest_text(self):
         from . import simple
         s = self.desk.summary()
-        return simple.card(self.desk, s.get("open"))
+        return simple.board_card(self.desk, open_rows=s.get("open"))
 
     def digest_text_full(self):
         s = self.desk.summary()
@@ -749,7 +747,7 @@ class TelegramFeed:
             if now - e["last_bad"] > HEALTH_CLEAR_S:
                 e["first_bad"] = now          # a fresh episode
             e["last_bad"] = now
-            confirm = HEALTH_CONFIRM_S if k.startswith(("src:", "scanerr:")) else 0   # data-source hiccups are debounced
+            confirm = HEALTH_SRC_CONFIRM_S if k.startswith(("src:", "scanerr:")) else 0   # data-source hiccups are debounced
             if now - e["first_bad"] >= confirm and (not e["alerted"] or now - e["alerted_at"] >= HEALTH_REALERT_S):
                 e["alerted"], e["alerted_at"] = True, now
                 mins = (now - e["first_bad"]) / 60
@@ -846,7 +844,7 @@ class TelegramFeed:
     def cmd_status(self):
         from . import simple
         s = self.desk.summary()
-        return simple.card(self.desk, s.get("open"), title=f"📊 <b>Status</b> · {self._local()}") + "\nHealth: " + self.health_line(s)
+        return simple.board_card(self.desk, title=f"📊 <b>Status</b> · {self._local()} · paper · today", open_rows=s.get("open"))
 
     def cmd_status_full(self):
         s = self.desk.summary()

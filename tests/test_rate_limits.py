@@ -101,6 +101,10 @@ def test_health_alerts_debounced_for_source_errors(desk):
     for e in f.health_state.values():
         e["first_bad"] -= telegram.HEALTH_CONFIRM_S + 1
     f._check_health()
+    assert drain(f) == []                                   # 3 min is no longer enough (Dec 9: 30 min)
+    for e in f.health_state.values():
+        e["first_bad"] -= telegram.HEALTH_SRC_CONFIRM_S
+    f._check_health()
     msgs = drain(f)
     assert len(msgs) == 1 and "Alert" in msgs[0]            # persisted -> one alert
     f._check_health()
