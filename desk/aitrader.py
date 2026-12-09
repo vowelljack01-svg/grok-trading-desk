@@ -483,7 +483,8 @@ class AITrader:
             trig = "follow_up" if snap_note else ((src or {}).get("signal") or "scan")
             self._count_call("offered", trig)
             with self.lock:
-                self.call_log.append({"mint": m, "symbol": tok.get("symbol"), "t": now, "px": tok["price_usd"], "trigger": trig})
+                self.call_log.append({"mint": m, "symbol": tok.get("symbol"), "t": now, "px": tok["price_usd"], "trigger": trig,
+                                      "score": (src or {}).get("call_score")})
                 if len(self.call_log) > 3000:
                     del self.call_log[:1000]
         return ok
@@ -518,7 +519,8 @@ class AITrader:
         bought = {r.get("mint") for r in (self.state.get("closed") or [])[-300:]} | set(self.state["open"])
         for c in due:
             px = (toks.get(c["mint"]) or {}).get("price_usd")
-            g = {"symbol": c["symbol"], "mint": c["mint"], "trigger": c["trigger"], "bought": c["mint"] in bought}
+            g = {"symbol": c["symbol"], "mint": c["mint"], "trigger": c["trigger"], "score": c.get("score"), "bought": c["mint"] in bought,
+                 "score": c.get("score")}
             if not px:   # lookup miss (Dec 9 2:35 PM CT: every 30-min grade came back -99 = no price, McAfee +226% at 10 min)
                 g["no_price"] = True
                 out.append(g)
