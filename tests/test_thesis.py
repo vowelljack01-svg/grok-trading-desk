@@ -1,0 +1,61 @@
+from desk import thesis, plans
+
+TOK = {"vol_5m": 20000, "buys_5m": 300, "sells_5m": 200, "liq_usd": 20000, "mcap": 80000}
+
+
+def _t():
+    t = {"symbol": "X", "entry_ref": 1.0, "entry_reason": "pop"}
+    thesis.open_thesis(t, TOK, {"buy_sol": 30, "buyers": 60, "x_early": {"heat": "hot", "authors": 8}})
+    return t
+
+
+def test_open_writes_reasons():
+    t = _t()
+    assert "volume" in t["thesis"]["why"] and "X talk 8" in t["thesis"]["why"]
+
+
+def test_normal_dip_with_volume_and_buyers_holds():
+    t = _t()
+    dip = dict(TOK, liq_usd=17000, buys_5m=250, sells_5m=240)   # -30% dip, pool moved with price, buyers still there
+    for m in (1, 2, 3, 4, 5):
+        why, ch = thesis.read(t, dip, 0.70, m)
+        assert why is None
+    assert t["thesis"]["score"] >= 3
+
+
+def test_dead_coin_with_sellers_breaks_after_two_reads():
+    t = _t()
+    dead = dict(TOK, vol_5m=2000, buys_5m=40, sells_5m=120, liq_usd=16000)
+    why, _ = thesis.read(t, dead, 0.80, 1.0)
+    assert why is None   # one bad read is noise
+    why, _ = thesis.read(t, dead, 0.78, 1.5)
+    assert why and "thesis broke" in why and "story" in why
+
+
+def test_green_trade_never_thesis_sold():
+    t = _t()
+    dead = dict(TOK, vol_5m=2000, buys_5m=40, sells_5m=120)
+    for m in (1, 2, 3):
+        why, _ = thesis.read(t, dead, 1.10, m)
+        assert why is None   # locks/trail run green trades
+
+
+def test_pool_pulled_breaks_floor():
+    t = _t()
+    pulled = dict(TOK, liq_usd=5000, vol_5m=1000, buys_5m=50, sells_5m=200)
+    thesis.read(t, pulled, 0.9, 1)
+    why, ch = thesis.read(t, pulled, 0.9, 2)
+    assert why and not ch["floor"]
+
+
+def test_room_does_not_end_with_brain_on():
+    c = plans.conf({"plans": {"enabled": True}})
+    t = _t()
+    t.update(stop=0.88, plan="scalp")
+    plans.give_room(t, c)
+    assert not plans.end_room(t, 30.0, {"plans": {"enabled": True}})
+    assert t["deep_hold"] == 1 and abs(t["stop"] - 0.60) < 1e-9
+    # downgrade day -> scalp keeps the room floor, not a -12 line
+    t.update(plan="day", stop=0.70)
+    plans.apply(t, "scalp", c)
+    assert t["deep_hold"] == 1 and abs(t["stop"] - 0.70) < 1e-9

@@ -129,7 +129,11 @@ def apply(trade, plan, c, base=None, keep_stop=False):
     trade["plan"] = plan
     trade["spike_pct"], trade["spike_frac"] = p.get("spike_pct"), p.get("spike_frac")
     if plan == "scalp":
-        if trade.get("deep_hold"):   # coming down from a hold: back to a normal stop, never below where the stop already is
+        if trade.get("deep_hold") and isinstance(trade.get("thesis"), dict):   # brain on: down to scalp keeps the room floor
+            st = base * (1 - float(p.get("room_floor_pct", 40.0)) / 100)
+            trade["stop"] = max(trade.get("stop") or 0, st)
+            trade["deep_floor_pct"] = float(p.get("room_floor_pct", 40.0))
+        elif trade.get("deep_hold"):   # coming down from a hold: back to a normal stop, never below where the stop already is
             trade["deep_hold"] = 0
             st = base * (1 - 12.0 / 100)
             trade["stop"] = max(trade.get("stop") or 0, st)
@@ -160,6 +164,8 @@ def end_room(t, minutes_open, cfg):
     """After the room window: back to the normal scalp stop (-12% from the fill). Returns True when the room ended now."""
     if t.get("room") != 1 or t.get("plan") != "scalp":
         return False
+    if isinstance(t.get("thesis"), dict) and ((cfg or {}).get("thesis") or {}).get("enabled", True):
+        return False   # the conviction brain (desk/thesis.py) judges the hold from here: no clock, no -12% line
     c = conf(cfg)
     if minutes_open < float((c.get("scalp") or {}).get("room_min", 20.0)):
         return False

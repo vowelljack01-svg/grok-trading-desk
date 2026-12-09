@@ -498,8 +498,9 @@ class TelegramFeed:
     def buy_text(self, t):
         from .plans import label
         pl = label(t)
+        th = (t.get("thesis") or {}).get("why") if isinstance(t.get("thesis"), dict) else None
         return (f"🟢 BUY {coin_link(t.get('symbol'), t.get('url'), t.get('mint'))} · {usd(t.get('size_usd'))}"
-                + (f" · {esc(pl)}" if pl else ""))
+                + (f" · {esc(pl)}" if pl else "") + (f"\nHolding because: {esc(th)}" if th else ""))
 
     def buy_text_full(self, t):
         sig = _loads(t.get("signal"), {}) or {}
@@ -541,7 +542,8 @@ class TelegramFeed:
             tot = ""
         return (f"{'✅' if pnl > 0 else '🔻'} SELL {coin_link(t.get('symbol'), t.get('url'), t.get('mint'))} "
                 f"<b>{pct(t.get('pnl_pct'))}</b> ({money(pnl, True)}){tot}"
-                + (f" · {esc(PLAN_LABEL.get(t.get('plan'), t.get('plan')))}" if t.get("plan") else ""))
+                + (f" · {esc(PLAN_LABEL.get(t.get('plan'), t.get('plan')))}" if t.get("plan") else "")
+                + (f"\nWhy sold: {esc(str(t.get('exit_reason'))[:90])}" if t.get("exit_reason") else ""))
 
     def sell_text_full(self, t):
         hold = None
