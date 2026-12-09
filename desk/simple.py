@@ -59,7 +59,17 @@ def build(desk, window=20, days=14):
         if v:
             plan_rows.append({"plan": k, "label": LABEL[k], "moved": sum(1 for t in v if t.get("plan") != k), **_stats(v)})
     return {"plans": plan_rows, "cum_usd": cum[-400:], "today": {"label": today.strftime("%a %b %d"), **_stats(tod)}, "trend": trend, "window": window,
-            "days": day_list, "hours": hour_list, "rolling": roll[-200:]}
+            "days": day_list, "hours": hour_list, "rolling": roll[-200:], "ai": _ai(desk, cfg)}
+
+
+def _ai(desk, cfg):
+    ai = getattr(desk, "aitrader", None)
+    if ai is None:
+        return None
+    try:
+        return ai.summary(cfg.get("timezone", "America/Chicago"))
+    except Exception:
+        return None
 
 
 def _bar(v, scale, width=8):

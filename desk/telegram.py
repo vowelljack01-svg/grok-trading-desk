@@ -482,8 +482,20 @@ class TelegramFeed:
                        + (f"\n📉 All rounds so far: <b>{money(r['all_time_pnl_usd'], True)}</b> net"
                           if r.get("all_time_pnl_usd") is not None else "")
                        + (f"\n🛡️ {((s.get('headline') or {}).get('guard') or {}).get('text')}"
-                          if ((s.get('headline') or {}).get('guard') or {}).get('text') else ""))
-        return s, f"Balance <b>{usd(s['balance'])}</b>"
+                          if ((s.get('headline') or {}).get('guard') or {}).get('text') else "") + self._ai_line())
+        return s, f"Balance <b>{usd(s['balance'])}</b>" + self._ai_line()
+
+    def _ai_line(self):
+        ai = getattr(self.desk, "aitrader", None)
+        if ai is None:
+            return ""
+        try:
+            a = ai.summary()
+            t = a.get("today") or {}
+            return (f"\n🤖 AI trader wallet <b>{usd(a['equity'])}</b> ({money(a['pnl_usd'], True)}) · today {t.get('trades', 0)} "
+                    f"trades {money(t.get('pnl_usd', 0), True)} · {len(a.get('open') or [])} open")
+        except Exception:
+            return ""
 
     def startup_text(self):
         s = self.desk.summary()
@@ -1031,6 +1043,10 @@ def start_telegram(desk):
             return None
         feed = TelegramFeed(desk, token, chat)
         feed.start()
+        try:
+            desk.telegram = feed   # AI trader BUY/SELL lines go out through the same feed
+        except Exception:
+            pass
         return feed
     except Exception:
         log.exception("telegram feed failed to start (trading continues)")
