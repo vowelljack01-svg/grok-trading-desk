@@ -140,3 +140,17 @@ def test_overall_deadline():
     t0 = _t.time()
     out = xread.early_authors("MINTslow", now - 7200, {"xread": {"max_pages": 50, "deadline_s": 1.0}}, fetch=slow, now=now)
     assert _t.time() - t0 < 1.5 and not out["growth_ok"]
+
+
+def test_x_heat_tags():
+    from desk import xread
+    now = 1_800_000_000
+
+    def ct(sec_ago):
+        import datetime
+        return datetime.datetime.fromtimestamp(now - sec_ago, datetime.timezone.utc).strftime("%a %b %d %H:%M:%S +0000 %Y")
+    hot = [{"author": {"userName": f"h{i}"}, "createdAt": ct(30 * i)} for i in range(4)]
+    assert xread.early_authors("MINTh", now - 7200, {}, fetch=lambda q, *a: {"tweets": hot}, now=now)["heat"] == "hot"
+    old = [{"author": {"userName": f"o{i}"}, "createdAt": ct(3000 + 20 * i)} for i in range(8)]
+    assert xread.early_authors("MINTo", now - 7200, {}, fetch=lambda q, *a: {"tweets": old}, now=now)["heat"] == "past_half_life"
+    assert xread.early_authors("MINTn", now - 7200, {}, fetch=lambda q, *a: {"tweets": []}, now=now)["heat"] == "none"

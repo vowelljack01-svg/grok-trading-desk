@@ -171,7 +171,17 @@ def early_authors(mint, since_ts, cfg=None, fetch=None, now=None, until_ts=None)
     # Retweets count once per original post. Lower bound when the page is full (newest 20 posts).
     new10 = sum(1 for a, ts in first.items() if end - 600 <= ts <= end)
     orig = {(tw.get("retweeted_tweet") or {}).get("id") for tw in tweets if tw.get("retweeted_tweet")}
-    out = {"authors": len(handles), "posts": len(tweets), "more": bool(d.get("has_next_page")), "sample": handles[:8],
+    # X HEAT (Grok #8 11:53Z, 557 desk trades, both halves): "hot" = >= 3 CA posts in the last 5 min and >= 50% of the
+    # busiest 5 min before it (-$0.09/trade vs -$0.63 ordinary); "past_half_life" = peak 5 min had >= 4 posts and the last
+    # 5 min < 25% of it (-$1.21/trade). Retweets excluded. SHADOW tag only: graded on Dec 10+ before any hold change.
+    pts = sorted(x for x in (_ts(tw.get("createdAt")) for tw in tweets if not tw.get("retweeted_tweet")) if x is not None and x <= end)
+    last5 = sum(1 for x in pts if x > end - 300)
+    peak5 = 0
+    for i, x in enumerate(pts):
+        peak5 = max(peak5, sum(1 for y in pts[i:] if y < x + 300))
+    heat = "hot" if last5 >= 3 and last5 >= 0.5 * peak5 else \
+        "past_half_life" if peak5 >= 4 and last5 < 0.25 * peak5 else ("none" if not pts else "ordinary")
+    out = {"heat": heat, "last5": last5, "peak5": peak5, "authors": len(handles), "posts": len(tweets), "more": bool(d.get("has_next_page")), "sample": handles[:8],
            "new_10m": new10, "retweets": sum(1 for tw in tweets if tw.get("retweeted_tweet")), "rt_origs": len(orig - {None}), "growth_ok": bool(window_covered), "pages": pages}
     with _LOCK:
         _CACHE[mint] = (now, out)
