@@ -305,6 +305,11 @@ class Desk:
                 sk = self.skeptic.review(a)
                 self._ai_call(c, a, sk)   # CALL CHANNEL: every candidate past the rug-safety gates goes to the AI trader
                 is_manual = (c.signal or {}).get("source") in ("manual", "desk_call")
+                # CALL BOT (Jack, Dec 9 1:15 PM CT: "focus on the AI trader and the other thing just be simply a call bot"):
+                # with call_bot.trade false the rules bot only finds, checks and posts calls; the AI makes every trade.
+                # Jack's own Telegram paste ('manual') still buys on the paper desk.
+                if not (self.cfg.get("call_bot") or {}).get("trade", True) and (c.signal or {}).get("source") != "manual":
+                    continue
                 if sk.verdict == "REJECTED" or a.verdict != "SUPPORTED":
                     try:
                         r0 = (sk.hard or [])[:1] if sk.verdict == "REJECTED" else (a.reasons or [])[:1]

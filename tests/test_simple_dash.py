@@ -30,3 +30,28 @@ def test_board_has_ai_and_rules_sides(desk):
 def test_board_page_served(desk):
     from desk import web
     assert "/api/board" in web.BOARD and "AI" not in web.BOARD.split("<script>")[0].split("<body>")[0]
+
+
+def test_call_bot_mode_does_not_trade_and_board_shows_calls(desk):
+    from conftest import MINT, tok
+    desk.cfg["call_bot"] = {"trade": False}
+    desk.md.toks[MINT] = tok(0.01)
+    desk.scan_cycle()
+    assert not desk.book.open                     # the rules bot only calls now
+    b = simple.board(desk, open_rows=[])
+    assert b["rules"]["name"] == "Call bot" and b["rules"]["calls_only"] and "calls" in b["rules"]
+    from desk import web
+    assert "function calls(" in web.BOARD and "function line(" in web.BOARD
+
+
+def test_ai_curve_is_a_running_total(desk, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    from desk.aitrader import AITrader
+    ai = AITrader(desk, {})
+    rows = [{"closed_at": "2026-12-09T17:00:00+00:00", "pnl_usd": -2.0},
+            {"closed_at": "2026-12-09T16:00:00+00:00", "pnl_usd": 1.0},
+            {"closed_at": "2026-12-09T18:00:00+00:00", "pnl_usd": 3.5}]
+    assert [p[1] for p in ai.curve(rows)] == [1.0, -1.0, 2.5]
+    ai._count_call("offered", "scan")
+    ai._count_call("bought", "scan")
+    assert ai.state["calls"]["offered"] == 1 and ai.state["calls"]["by_src"]["scan"]["bought"] == 1

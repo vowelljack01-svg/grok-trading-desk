@@ -186,17 +186,27 @@ const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"]/g,c
 const sg=x=>x>0?"g":x<0?"r":"",pc=x=>x==null?"–":(x>0?"+":"")+Number(x).toFixed(1)+"%",m=x=>x==null?"–":(x<0?"-":"+")+"$"+Math.abs(x).toFixed(2);
 const nm=(o)=>o.url?`<a href="${esc(o.url)}" target="_blank">${esc(o.symbol)}</a>`:`<b>${esc(o.symbol)}</b>`;
 function side(icon,S){if(!S)return `<h2>${icon}</h2><div class="mut">Not running</div>`;
-return `<h2>${icon} ${esc(S.name)}</h2><div class="big ${sg(S.today_pnl_usd)}">${m(S.today_pnl_usd)}</div><div class="mut">today, closed trades</div>
+return `<h2>${icon} ${esc(S.name)}</h2><div class="big ${sg(S.today_pnl_usd)}">${m(S.today_pnl_usd)}</div><div class="mut">today, closed trades</div>${S.curve?line(S.curve):""}
 <div class="k"><span><b>${S.today_trades}</b>trades</span><span><b>${S.today_win_rate==null?"–":S.today_win_rate+"%"}</b>won</span><span><b>${S.open.length}</b>open</span></div>
 <div class="mut">Total: <span class="${sg(S.total_pnl_usd)}">${m(S.total_pnl_usd)}</span>${S.note?" · "+esc(S.note):""}</div>
 <h4>Open now</h4>${S.open.length?S.open.map(o=>`<div class="it"><span>${nm(o)}${o.plan?` <span class="mut">${esc(String(o.plan).replace("_"," "))}</span>`:""}</span><span class="${sg(o.pnl_pct)}">${pc(o.pnl_pct)}</span></div>`).join(""):'<div class="mut">None</div>'}
 <h4>Last trades</h4>${S.recent.length?S.recent.map(t=>`<div class="it"><span>${nm(t)}<span class="why">${esc(t.why)}</span></span><span class="${sg(t.pnl_usd)}">${pc(t.pnl_pct)}<span class="why" style="text-align:right">${m(t.pnl_usd)}</span></span></div>`).join(""):'<div class="mut">None yet today</div>'}`}
+function line(C){if(!C||C.length<2)return '<div class="mut" style="margin:8px 0">Line chart starts after 2 closed trades</div>';
+const W=320,H=90,v=C.map(p=>p[1]),lo=Math.min(0,...v),hi=Math.max(0,...v),sp=(hi-lo)||1,x=i=>(i/(C.length-1))*W,y=q=>H-4-((q-lo)/sp)*(H-8);
+const pts=v.map((q,i)=>x(i).toFixed(1)+","+y(q).toFixed(1)).join(" "),last=v[v.length-1],col=last>=0?"var(--g)":"var(--r)";
+return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:90px;margin:8px 0 2px;display:block"><line x1="0" x2="${W}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" stroke="#3a3f4b" stroke-dasharray="4 4"/><polyline fill="none" stroke="${col}" stroke-width="2" points="${pts}"/></svg><div class="mut">AI wallet, running total of closed trades (${C.length} trades) · dashed line = $0</div>`}
+function calls(S){const C=S.calls||{};const by=C.by_src||[],rs=C.results||[];
+return `<h2>📣 ${esc(S.name)}</h2><div class="big">${C.offered||0}</div><div class="mut">calls sent to the AI today · it bought <b>${C.bought||0}</b></div>
+<h4>Calls by source</h4>${by.length?by.map(b=>`<div class="it"><span>${esc(String(b[0]).replace("_"," "))}</span><span class="mut">${b[1]} sent · ${b[2]} bought</span></div>`).join(""):'<div class="mut">None yet today</div>'}
+<h4>How the AI did on each call type today</h4>${rs.length?rs.map(r=>`<div class="it"><span>${esc(String(r[0]).replace("_"," "))}<span class="why">${r[1]} trades · ${r[2]} won</span></span><span class="${sg(r[3])}">${m(r[3])}</span></span></div>`).join(""):'<div class="mut">No closed AI trades yet today</div>'}
+${S.open.length?`<h4>Old rules trades still open</h4>`+S.open.map(o=>`<div class="it"><span>${nm(o)}</span><span class="${sg(o.pnl_pct)}">${pc(o.pnl_pct)}</span></div>`).join(""):""}
+<div class="mut" style="margin-top:8px">The call bot finds and checks coins and posts them to the AI. It doesn't trade.</div>`}
 function book(P){if(!P)return "";const R=P.rules||[];
 return `<h2>🧠 What the AI has taught itself</h2><div class="mut">${R.length?`Playbook v${P.version} · rewritten from its own trades · ${esc(P.summary)}`:`No rules yet: it writes a lesson after every trade and builds its playbook after a few closes (${P.lessons_n||0} lessons so far).`}</div>
 ${R.map(r=>{const k=r.record;return `<div class="it"><span><b>${esc(r.id)}</b> ${esc(r.rule)}<span class="why">${esc(r.evidence)}</span></span><span class="${k?sg(k.net):""}" style="white-space:nowrap">${k?m(k.net)+`<span class="why" style="text-align:right">${k.n} trades</span>`:'<span class="mut">new</span>'}</span></div>`}).join("")}
 ${(P.lessons||[]).length?`<h4>Latest lessons</h4>`+P.lessons.map(l=>`<div class="it"><span>${esc(l.lesson)}<span class="why">${esc(l.symbol)} ${pc(l.result_pct)}</span></span></div>`).join(""):""}`}
 async function load(){try{const b=await fetch("/api/board",{cache:"no-store"}).then(r=>r.json());$("day").textContent=b.label||"";
-$("ai").innerHTML=side("🤖",b.ai);$("book").innerHTML=book((b.ai||{}).playbook);$("rules").innerHTML=side("📐",b.rules);$("upd").textContent=new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}
+$("ai").innerHTML=side("🤖",b.ai);$("book").innerHTML=book((b.ai||{}).playbook);$("rules").innerHTML=(b.rules&&b.rules.calls_only)?calls(b.rules):side("📐",b.rules);$("upd").textContent=new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}
 catch(e){$("upd").textContent="OFFLINE"}}load();setInterval(load,10000);
 </script></body></html>"""
 

@@ -133,7 +133,8 @@ def board(desk, open_rows=None):
             open_rows = desk.summary().get("open") or []
         except Exception:
             open_rows = []
-    rules = {"name": "Rules bot", "today_pnl_usd": T["pnl_usd"], "today_trades": T["trades"], "today_win_rate": T["win_rate"],
+    calls_only = not (desk.cfg.get("call_bot") or {}).get("trade", True)
+    rules = {"name": "Call bot" if calls_only else "Rules bot", "calls_only": calls_only, "today_pnl_usd": T["pnl_usd"], "today_trades": T["trades"], "today_win_rate": T["win_rate"],
              "total_pnl_usd": round(total, 2) if total is not None else None,
              "open": [{"symbol": o.get("symbol"), "url": o.get("url"), "pnl_pct": o.get("pnl_pct"), "pnl_usd": o.get("pnl_usd"),
                        "size_usd": o.get("size_usd")} for o in open_rows],
@@ -150,9 +151,37 @@ def board(desk, open_rows=None):
                        for o in A.get("open") or []],
               "recent": [{"symbol": r.get("symbol"), "pnl_pct": r.get("pnl_pct"), "pnl_usd": r.get("pnl_usd"),
                           "why": short_reason(r.get("exit_reason"))} for r in (A.get("recent") or [])[:6]],
-              "playbook": A.get("playbook") or {},
+              "playbook": A.get("playbook") or {}, "curve": A.get("curve") or [],
               "note": ("AI budget used up for today" if A.get("capped") else ("waiting for the API key" if A.get("ready") is False else ""))}
+    if calls_only:
+        C = (A or {}).get("calls") or {}
+        rules["calls"] = {"offered": C.get("offered", 0), "bought": C.get("bought", 0),
+                          "by_src": sorted(([k, v.get("offered", 0), v.get("bought", 0)] for k, v in (C.get("by_src") or {}).items()),
+                                           key=lambda x: -x[1])[:6],
+                          "results": call_results(desk)}
     return {"label": T["label"], "ai": ai, "rules": rules}
+
+
+def call_results(desk, tz="America/Chicago"):
+    """How the AI did today on each kind of call (scan, smart_money, graduation, higher_low...): trades, wins, net $."""
+    ai = getattr(desk, "aitrader", None)
+    if ai is None:
+        return []
+    try:
+        z = ZoneInfo(desk.cfg.get("timezone", tz))
+        today = clock.now().astimezone(z).date()
+        g = {}
+        for r in ai.state.get("closed") or []:
+            if clock.parse(r["closed_at"]).astimezone(z).date() != today:
+                continue
+            k = ((r.get("src") or {}).get("signal") or "scan")
+            x = g.setdefault(k, [k, 0, 0, 0.0])
+            x[1] += 1
+            x[2] += 1 if (r.get("pnl_usd") or 0) > 0 else 0
+            x[3] = round(x[3] + float(r.get("pnl_usd") or 0), 2)
+        return sorted(g.values(), key=lambda x: -x[1])
+    except Exception:
+        return []
 
 
 def short_reason(r):
@@ -173,6 +202,10 @@ def board_card(desk, title=None, open_rows=None):
     out = [title or f"⏱ <b>{clock.local_str(clock.iso(), desk.cfg, '%I:%M %p').lstrip('0')}</b> · paper · today"]
     for icon, side in (("🤖", b["ai"]), ("📐", b["rules"])):
         if not side:
+            continue
+        if side.get("calls_only"):
+            C = side.get("calls") or {}
+            out.append(f"📣 <b>CALL BOT</b>: {C.get('offered', 0)} calls to the AI today · AI bought {C.get('bought', 0)}")
             continue
         wr = f" · {side['today_win_rate']}% won" if side["today_win_rate"] is not None else ""
         out.append(f"{icon} <b>{side['name'].upper()}</b>: <b>{_m(side['today_pnl_usd'])}</b> today · {side['today_trades']} trades{wr}"
