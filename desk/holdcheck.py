@@ -190,7 +190,7 @@ def start_once(desk, cfg=None, delay_s=60.0):
 # those old coins"). Safe-state trades (pair >= 45 min, not a re-entry). From each buy signal, 5-minute candles:
 # entries: now (our fill) or a limit d% below it within 30 min; exits: +10 target, or half at +20 then a 25% trail; both with
 # a -40 floor, rug (< 5% of entry) = -100%, 4 h max. When a candle hits both levels the low is taken first (conservative).
-FLAG2 = "entry_exit_study_dec9_v1"
+FLAG2 = "entry_exit_study_dec9_v2"
 
 
 def sim_exit(cs, e, t_in, plan, floor=40.0, max_h=4.0, rug_frac=0.05):
@@ -220,6 +220,44 @@ def sim_exit(cs, e, t_in, plan, floor=40.0, max_h=4.0, rug_frac=0.05):
     return (got[0] * 0.5 + last * 0.5) if got else last
 
 
+def floor_entry(cs, t0, look_back_min=30.0, window_min=90.0, band=0.03, gap_min=10.0, bounce=0.03):
+    """Jack's playbook floor: price tests the same low 2+ times (within +-3%, 10+ min apart) and the second test candle
+    closes 3%+ off its low -> buy at that close. A break more than 3% below the floor resets it."""
+    pre = [c for c in cs if t0 - look_back_min * 60 <= c[0] < t0]
+    floor = min(c[3] for c in pre) if pre else None
+    touches = []
+    for c in cs:
+        if c[0] < t0 or c[0] > t0 + window_min * 60:
+            continue
+        lo, cl = c[3], c[4]
+        if floor is None or lo < floor * (1 - band):
+            floor, touches = lo, [c[0]]
+            continue
+        if lo <= floor * (1 + band):
+            if touches and c[0] - touches[-1] >= gap_min * 60 and cl >= lo * (1 + bounce):
+                return cl, c[0]
+            if not touches or c[0] - touches[-1] >= gap_min * 60:
+                touches.append(c[0])
+    return None
+
+
+def higher_low_entry(cs, t0, window_min=90.0, step=0.03):
+    """Higher low on real buyers (5-min candles): a swing low >= 3% above the previous swing low, then a candle closing
+    above the high of the swing-low candle -> buy at that close."""
+    w = [c for c in cs if t0 - 1800 <= c[0] <= t0 + window_min * 60]
+    lows = []
+    for i in range(1, len(w) - 1):
+        if w[i][3] <= w[i - 1][3] and w[i][3] <= w[i + 1][3]:
+            if lows and w[i][3] >= lows[-1] * (1 + step) and w[i][0] >= t0:
+                for j in range(i + 1, len(w)):
+                    if w[j][4] > w[i][2]:
+                        return w[j][4], w[j][0]
+                    if w[j][3] < w[i][3]:
+                        break
+            lows.append(w[i][3])
+    return None
+
+
 def entry_exit(t, cs, dips=(0, 5, 8, 12), window_min=30.0):
     fill = float(t.get("fill_price") or 0)
     t0 = _ts(t.get("opened_at"))
@@ -238,6 +276,14 @@ def entry_exit(t, cs, dips=(0, 5, 8, 12), window_min=30.0):
                 continue
             e, t_in = fill * (1 - d / 100), hit[0]
         out[f"d{d}"] = {p: (None if (r := sim_exit(cs, e, t_in, p)) is None else round(r - fee, 2)) for p in ("t10", "h20")}
+    for k, fn in (("floor2", floor_entry), ("hl", higher_low_entry)):
+        hit = fn(cs, t0)
+        if not hit:
+            out[k] = None
+            continue
+        e, t_in = hit
+        out[k] = {p: (None if (r := sim_exit(cs, e, t_in, p)) is None else round(r - fee, 2)) for p in ("t10", "h20")}
+        out[k]["vs_fill_pct"] = round((e / fill - 1) * 100, 1)
     return out
 
 
@@ -272,7 +318,7 @@ def run_entries(desk, sleep_s=8.0):
     for half in ("H1", "H2", "ALL"):
         rs = [r for r in rows if half == "ALL" or (half == "H1") == (str(r["opened_at"]) < "2026-12-09T00:00")]
         s = {"n": len(rs), "actual_usd": round(sum(r["size_usd"] * r["actual_pct"] / 100 for r in rs), 2)}
-        for d in ("d0", "d5", "d8", "d12"):
+        for d in ("d0", "d5", "d8", "d12", "floor2", "hl"):
             for p in ("t10", "h20"):
                 vals = [(r["size_usd"], r[d][p]) for r in rs if r.get(d) and r[d].get(p) is not None]
                 s[f"{d}_{p}"] = {"n": len(vals), "usd": round(sum(sz * v / 100 for sz, v in vals), 2)}
@@ -295,7 +341,7 @@ def start_entry_study_once(desk, delay_s=90.0):
 
     def go():
         time.sleep(delay_s)
-        for _ in range(80):   # let the quick-trade hold check finish first (shared GeckoTerminal budget)
+        for _ in range(0):   # runs alongside the hold check (Jack wants it now); both pace their GeckoTerminal calls
             try:
                 if desk.db.get_meta(FLAG):
                     break
