@@ -112,3 +112,20 @@ def test_rug_close_is_graded_at_minus_99(desk, monkeypatch):
 def test_prompt_says_skip_the_vertical_candle():
     from desk.aitrader import SYSTEM
     assert "Never buy the vertical candle" in SYSTEM and "SKIP" in SYSTEM
+
+
+def test_dev_seller_on_young_coin_is_smallest_and_sold_on_next_dev_sell(desk, monkeypatch):
+    import collections
+    now = time.time()
+    led = type("L", (), {})()
+    led.mints = {"AIm1nt": {"flow": collections.deque([(now - 5, True, 1.0, "w1")]), "dev": "dev1", "last": now, "create": now - 120}}
+    led.pos = {("dev1", "AIm1nt"): {"bs": 0.5, "ss": 0.8}}
+    desk.smart = type("S", (), {"led": led})()
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 6, "plan": "day_hold", "reason": "crowd"}])
+    ai._x_heat = lambda tok: None
+    ai._entry(dict(TOK, pair_age_min=3), {"coin": {}})
+    p = ai.state["open"]["AIm1nt"]
+    assert p["dev_seller"] and p["size_pct"] == 1 and p["plan"] == "scalp" and p["dev_net_sol"] == -0.3
+    led.pos[("dev1", "AIm1nt")]["ss"] = 1.2
+    ai._hold("AIm1nt", {"position": {"symbol": "AIC", "pnl_pct": 0}})
+    assert not ai.state["open"] and "dev sold again" in ai.state["closed"][-1]["exit_reason"]
