@@ -7,7 +7,7 @@
   EXECUTOR accepts only Risk-sealed tickets and makes SIMULATED fills (slippage + fees). No real orders exist.
   LOGGER   (logger.AuditLog) append-only hash-chained audit of every decision.
 """
-import datetime, re
+import datetime, re, time
 from dataclasses import dataclass, field
 from . import clock, copycat, costs, exits, strategy
 
@@ -516,6 +516,15 @@ class Executor(_Agent):
         tape_ok, tape_why, tape_info = tape.check(self.desk, {**tok, "playbook": pb_now} if pb_now else tok, self.cfg)
         if not tape_ok:
             return self.log(c.mint, c.symbol, "NOT_FILLED", [f"tape: {tape_why}"], {"tape": tape_info}, ref=t.trade_id)
+        try:   # early X read (score input, no gate): distinct accounts posting the CA since ~2 h before the pool opened
+            from . import xread
+            if xread.enabled():
+                age_ = float(tok.get("pair_age_min") or 0)
+                xr = xread.early_authors(c.mint, time.time() - (age_ + 120) * 60, self.cfg)
+                if xr is not None:
+                    tape_info = {**tape_info, "x_early": xr}
+        except Exception:
+            pass
         px = tape.fill_ref(tok, tape_info, self.cfg)
         pay = tape.pay_px(tok, tape_info, self.cfg) if tape_info.get("live") else px
         if pay > px:
