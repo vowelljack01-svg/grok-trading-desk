@@ -253,3 +253,26 @@ def test_reoffer_skip_keeps_original_skip_price(desk, monkeypatch):
     assert ai.consider(dict(TOK, price_usd=0.90)) is True             # above the dip, still below the 1.00 skip
     ai._entry(*jobs[-1][1:])
     assert len(ai.client.calls) == 3 and ai.state["open"]["AIm1nt"]["reoffer"] == 1
+
+
+def test_failed_call_on_reoffer_keeps_it_queued(desk, monkeypatch):
+    # Grok #8 17:48Z: a transient AI failure at the floor must not drop the coin from the re-offer queue
+    ai = _ai(desk, monkeypatch, [{"action": "SKIP", "size_pct": 4, "plan": "scalp", "rules_used": [], "reason": "vertical candle"},
+                                 {"action": "BUY", "size_pct": 8, "plan": "scalp", "rules_used": [], "reason": "floor"}])
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok: None
+    ai._entry(dict(TOK, price_usd=1.00), {"coin": {}})
+    first = ai.skipped_vertical["AIm1nt"]
+    ai.asked["AIm1nt"] = time.time()
+    jobs = []
+    ai._put = lambda job: jobs.append(job) or True
+    ai._chart = lambda tok: "pulled back, higher lows for 2 min (a floor is forming)"
+    assert ai.consider(dict(TOK, price_usd=0.90)) is True
+    real_call = ai._call
+    ai._call = lambda *a, **k: None
+    ai._entry(*jobs[-1][1:])
+    assert ai.skipped_vertical["AIm1nt"] == first
+    ai._call = real_call
+    assert ai.consider(dict(TOK, price_usd=0.91)) is True
+    ai._entry(*jobs[-1][1:])
+    assert len(ai.client.calls) == 2 and ai.state["open"]["AIm1nt"]["reoffer"] == 1
