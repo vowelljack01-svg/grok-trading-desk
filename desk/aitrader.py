@@ -33,7 +33,7 @@ DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "d
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
-HOLD_NOTE = ("Early dips are normal on meme coins: in the first 20 minutes a 10-30% dip while the pool is intact and buyers "
+HOLD_NOTE = ("This note overrides any playbook rule about percent stops. Early dips are normal on meme coins: in the first 20 minutes a 10-30% dip while the pool is intact and buyers "
              "are still trading is NOT a reason to sell (Dec 9: about 20 AI sells at minute 5 at -5..-25% were nearly all red "
              "and many coins came back). SELL when the reason you bought is gone (pool draining, dev dumping, the crowd and "
              "buyers gone, distribution) or into strength when buyers are paying up. TRIM to lock some of a run.\n")
@@ -71,10 +71,11 @@ SYSTEM = (
     "Missing data (unknown stage or age, no live tape) is never on its own a reason to buy or to skip. "
     "Give one short plain-English reason.")
 
+EARLY_CUT = re.compile(r"(exit|sell|cut|stop)[^.;]{0,60}?(-|down |loss of |losing )\s?([1-2]?\d)\s?%", re.I)
 DATA_RULE = re.compile(r"unrecorded|not recorded|is recorded|are recorded|missing data|not logged|data is missing|"
                        r"recorded at entry|without (the )?data", re.I)
 
-PB_REV = 4   # bump to force one playbook rewrite at the next start
+PB_REV = 5   # bump to force one playbook rewrite at the next start
 
 LEARN_NOTE = (
     " Everything above is a set of STARTING HINTS from your owner, not fixed law. You learn: after every trade you write "
@@ -995,7 +996,10 @@ class AITrader:
             "changed). Small samples are weak evidence: say so in the evidence line. Rugs count at -99%. Every rule must be "
             "about TRADING (when to buy, how big, when to hold or sell): never a complaint about missing data. Your "
             "rules must keep you trading several calls every hour: prefer rules about size, timing and exits over "
-            "blanket skips, and never write a rule that would make you skip most calls (only 'asleep' is a skip).\n"
+            "blanket skips, and never write a rule that would make you skip most calls (only 'asleep' is a skip). "
+            "NEVER write a fixed-percent stop that sells a position in a 10-30% dip (Jack's rule: hold through normal "
+            "dips, sell when the reason you bought is gone or into strength; Dec 9: ROY and DeTards were cut at -29% "
+            "by an 'exit a losing scalp at -10%' rule). Exit rules must be about the tape, the pool, the dev or the crowd.\n"
             + json.dumps(body, default=str))
         out = self._call(prompt, PLAYBOOK_SCHEMA)
         if not out or not isinstance(out.get("rules"), list):
@@ -1010,6 +1014,12 @@ class AITrader:
             if again and isinstance(again.get("rules"), list):
                 out = again
             out["rules"] = [r for r in out["rules"] if not DATA_RULE.search(str(r.get("rule") or ""))]
+        # EARLY-%-CUT GUARD (Jack Dec 9 2:02 PM CT "fix it every minute"; v6 R3.6 'exit a losing scalp at -10%' overrode
+        # the early-hold rule): drop any rule that sells on a fixed small percent loss.
+        cut = [r for r in out["rules"] if EARLY_CUT.search(str(r.get("rule") or ""))]
+        if cut:
+            log.info("AI_PLAYBOOK_DROPPED %s", json.dumps([r.get("rule") for r in cut]))
+            out["rules"] = [r for r in out["rules"] if not EARLY_CUT.search(str(r.get("rule") or ""))]
         ver = int((self.state.get("playbook") or {}).get("version") or 0) + 1
         rules = []
         for r in out["rules"][: int(self.cfg["playbook_max_rules"])]:
