@@ -177,7 +177,7 @@ def test_chart_words_reads_vertical_and_floor():
 
 def test_coin_memory_reaches_the_ai(desk, monkeypatch):
     ai = _ai(desk, monkeypatch, [])
-    ai.state["closed"] = [{"mint": "AIm1nt", "closed_at": "2026-12-09T16:00:00+00:00", "pnl_pct": -20.0, "high_pct": 5.0,
+    ai.state["closed"] = [{"mint": "AIm1nt", "closed_at": "2020-01-01T16:00:00+00:00", "pnl_pct": -20.0, "high_pct": 5.0,
                            "held_min": 3.0, "exit_reason": "AI sell: sellers took over", "pnl_usd": -2.0}]
     jobs = []
     ai._put = lambda job: jobs.append(job) or True
@@ -570,3 +570,10 @@ def test_watch_ends_after_window(desk, monkeypatch):
     ai.state["watch"]["X"] = {"symbol": "X", "t0": time.time() - 100 * 60, "px0": 1.0, "liq0": 1000, "looks": 0, "last_look": 0}
     ai.watch_tick({})
     assert "X" not in ai.state["watch"]
+
+
+def test_no_quick_rebuy_after_a_sell(desk, monkeypatch):
+    from desk import clock
+    ai = _ai(desk, monkeypatch, [])
+    ai.state["closed"].append({"mint": "AIm1nt", "closed_at": clock.iso()})
+    assert ai.consider(dict(TOK)) is False and ai.why_not.get("sold_recently")
