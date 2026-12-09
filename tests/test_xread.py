@@ -123,3 +123,20 @@ def test_failed_later_page_keeps_and_bills_what_was_read():
         return {"tweets": [{"author": {"userName": "a"}}], "has_next_page": True, "next_cursor": "c2"}
     out = xread.early_authors("MINTfail", now - 7200, {}, fetch=fetch, now=now)
     assert out["authors"] == 1 and out["pages"] == 2 and not out["growth_ok"]
+
+
+def test_overall_deadline():
+    import time as _t
+    from desk import xread
+    now = 1_800_000_000
+    full = lambda q, cur=None: {"tweets": [{"author": {"userName": f"{cur}{i}"}} for i in range(20)],
+                                "has_next_page": cur != "p4", "next_cursor": {None: "p2", "p2": "p3", "p3": "p4"}.get(cur)}
+    out = xread.early_authors("MINTfast", now - 7200, {"xread": {"max_pages": 5, "deadline_s": 6}}, fetch=full, now=now)
+    assert out["pages"] == 4 and out["growth_ok"]
+
+    def slow(q, cur=None):
+        _t.sleep(0.4)
+        return {"tweets": [{"author": {"userName": f"{cur}x"}}], "has_next_page": True, "next_cursor": f"{cur}n"}
+    t0 = _t.time()
+    out = xread.early_authors("MINTslow", now - 7200, {"xread": {"max_pages": 50, "deadline_s": 1.0}}, fetch=slow, now=now)
+    assert _t.time() - t0 < 1.5 and not out["growth_ok"]

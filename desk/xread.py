@@ -113,13 +113,22 @@ def early_authors(mint, since_ts, cfg=None, fetch=None, now=None, until_ts=None)
     q = f"{mint} since_time:{int(since_ts)}" + (f" until_time:{int(until_ts)}" if until_ts else "")
     end = until_ts or now
 
+    t_start = time.time()
+    deadline = c.get("deadline_s")   # one overall budget for all pages (live buy path); None = per-page timeouts only
+
+    def _left():
+        return None if deadline is None else float(deadline) - (time.time() - t_start)
+
     def _get(cursor=None):
         if fetch is not None:
             return fetch(q) if cursor is None else fetch(q, cursor)
+        to = float(c.get("timeout_s", 4.0))
+        if _left() is not None:
+            to = max(0.5, min(to, _left()))
         p_ = {"query": q, "queryType": "Latest", **({"cursor": cursor} if cursor else {})}
         req = urllib.request.Request(URL + "?" + urllib.parse.urlencode(p_),
                                      headers={"X-API-Key": os.environ["TWITTERAPI_KEY"], "accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=float(c.get("timeout_s", 4.0))) as r:
+        with urllib.request.urlopen(req, timeout=to) as r:
             return json.load(r)
     try:
         d = _get()
@@ -128,6 +137,8 @@ def early_authors(mint, since_ts, cfg=None, fetch=None, now=None, until_ts=None)
         # read reaches the query start (since_ts). Page to the end, capped (max_pages); growth_ok only if it got there.
         pages = 1
         while (d or {}).get("has_next_page") and (d or {}).get("next_cursor") and pages < int(c.get("max_pages", 5)):
+            if _left() is not None and _left() < 0.5:   # out of time: the read stays incomplete (growth_ok false)
+                break
             try:
                 d2 = _get(d["next_cursor"])
             except Exception as e:   # keep (and bill) what was read; the read stays incomplete -> growth_ok false
