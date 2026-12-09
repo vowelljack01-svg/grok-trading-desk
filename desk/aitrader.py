@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -831,6 +831,13 @@ class AITrader:
         px = p.get("last_px")
         if px and px <= p["entry_px"] * c["rug_floor"]:
             return "safety: rug floor (price under half of entry)"
+        # HOUSE-MONEY GUARD (Dec 9 4:40 PM CT): on a brand-new launch (< 15 min old at buy) that the AI already trimmed, the
+        # rest is sold once price is back at entry. XMOTES trimmed +22% -> closed -10.4%, Bridge trimmed +27% (high +43%) ->
+        # rug floor -28%: new launches dump from the top in 1-3 min, faster than the next hold ask.
+        ga = c.get("young_trim_guard_min")
+        if (ga and px and p.get("realized_usd", 0) > 0 and p.get("age0") is not None and float(p["age0"]) < float(ga)
+                and px <= p["entry_px"]):
+            return "safety: trimmed new launch fell back to entry (keep the house money)"
         liq, l0 = tok.get("liq_usd"), p.get("liq0")
         if liq is not None and l0 and liq < l0 * c["rug_liq_keep"]:
             return "safety: pool drained"

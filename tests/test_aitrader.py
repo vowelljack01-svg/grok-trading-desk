@@ -491,3 +491,17 @@ def test_stale_tape_guard():
     ok = {"live": True, "last_trade_s_ago": 3, "5m": {"buyers": 40, "sellers": 20}}
     assert trust_tape(ok, {"buys_5m": 500, "sells_5m": 300}) is ok
     assert trust_tape({}, {"buys_5m": 50}) == {}
+
+
+def test_trimmed_new_launch_sold_back_at_entry(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [])
+    ai.open({**TOK, "pair_age_min": 2.0}, 4, "scalp", "new launch")
+    ai.close("AIm1nt", "AI trim", frac=0.5)   # trimmed half
+    assert "AIm1nt" in ai.state["open"]
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": TOK["price_usd"] * 0.99}})
+    assert not ai.state["open"] and "house money" in ai.state["closed"][-1]["exit_reason"]
+    # older coin, same path: no guard (AI decides)
+    ai.open({**TOK, "pair_age_min": 60.0}, 4, "scalp", "older")
+    ai.close("AIm1nt", "AI trim", frac=0.5)
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": TOK["price_usd"] * 0.99}})
+    assert "AIm1nt" in ai.state["open"]
