@@ -197,3 +197,29 @@ def test_smart_money_mint_becomes_a_call(desk):
     finally:
         st.signal = orig
     assert any(c.signal.get("source") == "smart_money" for c in cands)
+
+
+def test_vertical_skip_is_reoffered_on_pullback(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [{"action": "SKIP", "size_pct": 4, "plan": "scalp", "rules_used": [], "reason": "vertical candle, chasing"}])
+    ai._entry(dict(TOK), {"coin": {}})
+    ai.asked["AIm1nt"] = time.time()
+    jobs = []
+    ai._put = lambda job: jobs.append(job) or True
+    assert ai.consider(dict(TOK, price_usd=0.97)) is False          # not pulled back enough
+    assert ai.consider(dict(TOK, price_usd=0.90)) is True and "re-offer" in jobs[0][2]["note"]
+
+
+def test_fresh_graduation_becomes_a_call(desk):
+    from conftest import tok as mk
+    from desk import data
+    t = mk(stage="graduated", pair_age_min=20.0)
+    t["mint"] = "GRADmint"
+    data.LAST_SRC["GRADmint"] = "pumpportal:migration"
+    import desk.strategy as st
+    orig = st.signal
+    st.signal = lambda tok, cfg: (None, "no momentum")
+    try:
+        cands, _ = desk.scout.scan([t], set(), set())
+    finally:
+        st.signal = orig
+    assert any(c.signal.get("source") == "graduation" for c in cands)
