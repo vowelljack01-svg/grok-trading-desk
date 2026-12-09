@@ -90,3 +90,24 @@ def test_spend_survives_restart():
     xread._charge(66667)
     assert not xread._budget_ok(10.0)
     xread.set_store(None)
+
+
+def test_spend_charged_before_store_is_added():
+    import importlib
+    from desk import xread
+    importlib.reload(xread)
+
+    class DB:
+        m = {}
+
+        def get_meta(self, k):
+            return self.m.get(k)
+
+        def set_meta(self, k, v):
+            self.m[k] = dict(v)
+    db = DB()
+    db.m["xread_spend"] = {"month": xread._month(), "tweets": 70}
+    xread._charge(30)                      # early scan, store not set yet
+    xread.set_store(db)
+    assert xread._budget_ok(10.0) and xread._SPEND["tweets"] == 100 and db.m["xread_spend"]["tweets"] == 100
+    xread.set_store(None)

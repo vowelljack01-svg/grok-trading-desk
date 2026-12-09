@@ -45,7 +45,11 @@ def _load():
     try:
         m = _STORE["db"].get_meta("xread_spend") or {}
         if m.get("month") == _month():
-            _SPEND.update(month=m["month"], tweets=max(int(m.get("tweets") or 0), _SPEND["tweets"]))
+            # add, not max: reads charged before the store was set (early scan after a deploy) are not in the DB yet
+            pre = _SPEND["tweets"] if _SPEND["month"] == m["month"] else 0
+            _SPEND.update(month=m["month"], tweets=int(m.get("tweets") or 0) + pre)
+            if pre:
+                _STORE["db"].set_meta("xread_spend", dict(_SPEND))
     except Exception as e:
         log.info("xread spend load failed: %s", e)
 
