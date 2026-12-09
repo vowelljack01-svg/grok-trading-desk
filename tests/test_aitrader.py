@@ -617,3 +617,18 @@ def test_watch_trigger_buy_acceleration():
     assert "speeding up" in AITrader.watch_trigger(tok, w, tv)
     tv["5m"]["sol_bought"] = 40.0   # 3 SOL in 30 s is below the 5-min pace
     assert AITrader.watch_trigger(tok, w, tv) is None
+
+
+def test_ai_rug_exit_books_deep_rug_at_stream_price(desk, monkeypatch):
+    import collections
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 8, "watch_for": "", "rules_used": [], "reason": "crowd"}])
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    ai._entry(dict(TOK), {"coin": {}})
+    now = time.time()
+    ai.state["open"]["AIm1nt"]["opened_ts"] = now - 60
+    led = type("L", (), {})()
+    led.mints = {"AIm1nt": {"flow": collections.deque([(now - 2, False, 40.0, "w1")]), "px": 0.0005}}   # $0.075 vs $1 mark
+    led.pos = {}
+    desk.smart = type("S", (), {"led": led, "sol_usd": 150.0})()
+    assert ai.rug_watch(now) == ["AIm1nt"] and ai.state["closed"][-1]["pnl_pct"] <= -90
