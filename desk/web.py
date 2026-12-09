@@ -179,6 +179,7 @@ h2{margin:0;font-size:16px}.big{font-size:30px;font-weight:700;margin:4px 0 0}.k
 </style></head><body><div class="w">
 <div class="mut" style="display:flex;justify-content:space-between;margin:2px 2px 10px"><span>PAPER MONEY · today <span id="day"></span></span><span id="upd"></span></div>
 <div class="two"><div class="card" id="ai"></div><div class="card" id="rules"></div></div>
+<div class="card" id="book" style="margin-top:10px"></div>
 <div class="mut" style="text-align:center;padding:14px"><a class="mut" href="/more">More charts</a> · <a class="mut" href="/full">Full details</a><br>Net after costs. Refreshes every 10 s.</div>
 </div><script>
 const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -190,8 +191,12 @@ return `<h2>${icon} ${esc(S.name)}</h2><div class="big ${sg(S.today_pnl_usd)}">$
 <div class="mut">Total: <span class="${sg(S.total_pnl_usd)}">${m(S.total_pnl_usd)}</span>${S.note?" · "+esc(S.note):""}</div>
 <h4>Open now</h4>${S.open.length?S.open.map(o=>`<div class="it"><span>${nm(o)}${o.plan?` <span class="mut">${esc(String(o.plan).replace("_"," "))}</span>`:""}</span><span class="${sg(o.pnl_pct)}">${pc(o.pnl_pct)}</span></div>`).join(""):'<div class="mut">None</div>'}
 <h4>Last trades</h4>${S.recent.length?S.recent.map(t=>`<div class="it"><span>${nm(t)}<span class="why">${esc(t.why)}</span></span><span class="${sg(t.pnl_usd)}">${pc(t.pnl_pct)}<span class="why" style="text-align:right">${m(t.pnl_usd)}</span></span></div>`).join(""):'<div class="mut">None yet today</div>'}`}
+function book(P){if(!P)return "";const R=P.rules||[];
+return `<h2>🧠 What the AI has taught itself</h2><div class="mut">${R.length?`Playbook v${P.version} · rewritten from its own trades · ${esc(P.summary)}`:`No rules yet: it writes a lesson after every trade and builds its playbook after a few closes (${P.lessons_n||0} lessons so far).`}</div>
+${R.map(r=>{const k=r.record;return `<div class="it"><span><b>${esc(r.id)}</b> ${esc(r.rule)}<span class="why">${esc(r.evidence)}</span></span><span class="${k?sg(k.net):""}" style="white-space:nowrap">${k?m(k.net)+`<span class="why" style="text-align:right">${k.n} trades</span>`:'<span class="mut">new</span>'}</span></div>`}).join("")}
+${(P.lessons||[]).length?`<h4>Latest lessons</h4>`+P.lessons.map(l=>`<div class="it"><span>${esc(l.lesson)}<span class="why">${esc(l.symbol)} ${pc(l.result_pct)}</span></span></div>`).join(""):""}`}
 async function load(){try{const b=await fetch("/api/board",{cache:"no-store"}).then(r=>r.json());$("day").textContent=b.label||"";
-$("ai").innerHTML=side("🤖",b.ai);$("rules").innerHTML=side("📐",b.rules);$("upd").textContent=new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}
+$("ai").innerHTML=side("🤖",b.ai);$("book").innerHTML=book((b.ai||{}).playbook);$("rules").innerHTML=side("📐",b.rules);$("upd").textContent=new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}
 catch(e){$("upd").textContent="OFFLINE"}}load();setInterval(load,10000);
 </script></body></html>"""
 

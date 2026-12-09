@@ -29,7 +29,8 @@ DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "d
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0,
             "every_min": 5.0, "dip_pct": -15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
             "rug_liq_keep": 0.40, "rug_floor": 0.50, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
-            "min_size_usd": 5.0, "x_daily_reads": 40, "x_size_mult": 1.25}
+            "min_size_usd": 5.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
+            "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
 SYSTEM = (
     "You are an aggressive but disciplined Solana meme-coin day trader running your own $500 paper wallet. You make the "
@@ -48,12 +49,34 @@ SYSTEM = (
     "who sold most of their bag is a warning; a dev still holding is neutral. X/Twitter talk (when shown) may only add size "
     "or hold time and is never a reason to skip: no X talk is NOT bad. Give one short plain-English reason.")
 
+LEARN_NOTE = (
+    " Everything above is a set of STARTING HINTS from your owner, not fixed law. You learn: after every trade you write "
+    "a lesson, and a few times a day you rewrite your OWN PLAYBOOK from your real results. Where your playbook (below) "
+    "and the hints disagree, trust your playbook - it is built from your own trades.")
+
+LESSON_SCHEMA = {"type": "object", "properties": {
+    "lesson": {"type": "string", "description": "one specific, testable lesson in under 30 words"},
+    "about": {"type": "string", "enum": ["entry", "exit", "size", "coin_pick", "nothing_new"]}},
+    "required": ["lesson", "about"], "additionalProperties": False}
+
+PLAYBOOK_SCHEMA = {"type": "object", "properties": {
+    "rules": {"type": "array", "items": {"type": "object", "properties": {
+        "id": {"type": "string", "description": "short stable id, e.g. R1; keep the id when you keep or reword a rule"},
+        "rule": {"type": "string", "description": "the rule in one plain sentence"},
+        "evidence": {"type": "string", "description": "the trades / numbers behind it, one short line"},
+        "status": {"type": "string", "enum": ["new", "kept", "changed"]}},
+        "required": ["id", "rule", "evidence", "status"], "additionalProperties": False}},
+    "dropped": {"type": "array", "items": {"type": "string"}, "description": "ids dropped because results did not back them"},
+    "summary": {"type": "string", "description": "one line: what changed and why"}},
+    "required": ["rules", "dropped", "summary"], "additionalProperties": False}
+
 ENTRY_SCHEMA = {"type": "object", "properties": {
     "action": {"type": "string", "enum": ["BUY", "SKIP"]},
     "size_pct": {"type": "integer", "description": "percent of wallet to spend, 1 to 10"},
     "plan": {"type": "string", "enum": ["scalp", "day_hold", "long_hold"]},
+    "rules_used": {"type": "array", "items": {"type": "string"}, "description": "ids of your playbook rules behind this call"},
     "reason": {"type": "string"}},
-    "required": ["action", "size_pct", "plan", "reason"], "additionalProperties": False}
+    "required": ["action", "size_pct", "plan", "rules_used", "reason"], "additionalProperties": False}
 
 HOLD_SCHEMA = {"type": "object", "properties": {
     "verdict": {"type": "string", "enum": ["HOLD", "SELL", "TRIM"]},
@@ -151,6 +174,7 @@ class AITrader:
         self.asked = {}           # mint -> last time the AI was asked to buy it
         self.first_liq = {}       # mint -> (first time considered, pool USD then): pool trend for the AI
         self.x_reads = {"day": None, "n": 0}
+        self.learn_todo = []      # lesson / playbook jobs run before new candidates
         self.state = self._load("aitrader_state") or {}
         if not self.state.get("cash") and not self.state.get("open"):
             self.state = {"start": self.cfg["start_usd"], "cash": self.cfg["start_usd"], "open": {}, "closed": [],
@@ -202,7 +226,7 @@ class AITrader:
             import anthropic
             self.client = anthropic.Anthropic(timeout=30.0, max_retries=1)
         r = self.client.messages.create(
-            model=self.cfg["model"], max_tokens=self.cfg["max_tokens"], system=SYSTEM,
+            model=self.cfg["model"], max_tokens=self.cfg["max_tokens"], system=self.system_text(),
             output_config={"effort": self.cfg["effort"], "format": {"type": "json_schema", "schema": schema}},
             messages=[{"role": "user", "content": content}])
         self._book_spend(r.usage)
@@ -219,13 +243,22 @@ class AITrader:
 
     def _run(self):
         while True:
-            try:
-                job = self.q.get(timeout=60)
-            except queue.Empty:
-                return
+            job = None
+            with self.lock:
+                if self.learn_todo:
+                    job = self.learn_todo.pop(0)
+            if job is None:
+                try:
+                    job = self.q.get(timeout=60)
+                except queue.Empty:
+                    return
             try:
                 if job[0] == "entry":
                     self._entry(*job[1:])
+                elif job[0] == "lesson":
+                    self._lesson(*job[1:])
+                elif job[0] == "playbook":
+                    self._playbook()
                 else:
                     self._hold(*job[1:])
             except Exception as e:   # never let the AI trader hurt the desk
@@ -300,6 +333,7 @@ class AITrader:
         dev_seller = dn is not None and dn < 0 and float(tok.get("pair_age_min") or 99) < 10
         if dev_seller:
             size_pct, plan = 1, "scalp"
+        tok["_rules_used"] = [str(r)[:12] for r in (out.get("rules_used") or [])][:6]
         self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"), dev_seller=dev_seller)
 
     def _x_heat(self, tok):
@@ -344,6 +378,8 @@ class AITrader:
                  "liq0": tok.get("liq_usd"), "plan": plan, "why": reason[:200], "last_px": tok["price_usd"],
                  "last_seen": time.time(), "high": tok["price_usd"], "asks": [], "dipped": False,
                  "src": tok.get("_src") or {}, "x": x, "size_pct": size_pct, "dev_seller": bool(dev_seller),
+                 "rules_used": tok.get("_rules_used") or [], "tape_at_buy": tape or {},
+                 "age0": tok.get("pair_age_min"), "stage0": tok.get("stage"), "chg5_0": tok.get("chg_5m"),
                  "dev_net_sol": _dev_net(tape), "dev_sold0": ((tape or {}).get("dev") or {}).get("sold_sol")
                  if isinstance((tape or {}).get("dev"), dict) else None,
                  "tape0": {k: (tape or {}).get(k) for k in ("30s", "5m", "new_buyers_10m", "dev") if (tape or {}).get(k) is not None}}
@@ -362,6 +398,13 @@ class AITrader:
         """Called from the desk's mark loop: price the AI positions, run the code safety exits, queue AI hold checks."""
         with self.lock:
             mints = list(self.state["open"])
+            boot = (not self.state.get("playbook") and len(self.state.get("closed") or []) >= 3
+                    and not getattr(self, "_boot_pb", False) and self.ready())
+            if boot:   # first playbook from the trades it already has, instead of waiting for 8 more closes
+                self._boot_pb = True
+                self.learn_todo.append(("playbook",))
+        if boot:
+            self._start()
         if not mints:
             return
         try:
@@ -480,7 +523,8 @@ class AITrader:
                    "held_min": round((time.time() - p["opened_ts"]) / 60, 1),
                    "high_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1), "src": p.get("src") or {},
                    "x_heat": (p.get("x") or {}).get("heat"), "size_pct": p.get("size_pct"),
-                   "dev_net_sol": p.get("dev_net_sol"), "dev_seller": p.get("dev_seller")}
+                   "dev_net_sol": p.get("dev_net_sol"), "dev_seller": p.get("dev_seller"),
+                   "rules_used": p.get("rules_used") or [], "pair_age_min": p.get("age0"), "stage": p.get("stage0")}
             # grading (Grok #8): rugs count at -99% on the part still held, same as the rules bot's scorecard
             if reason.startswith("safety: rug") or reason.startswith("safety: pool drained"):
                 row["rug"] = True
@@ -489,9 +533,127 @@ class AITrader:
             self.state["closed"] = (self.state["closed"] + [row])[-2000:]
             self._save()
         log.info("AI_CLOSE %s", json.dumps(row))
+        self._learn_from(row, p)
         self._notify(f"🤖 AI {'✅' if pnl > 0 else '🔻'} SELL {row['symbol']} {row['pnl_pct']:+.1f}% "
                      f"({'+' if pnl >= 0 else '-'}${abs(pnl):.2f}) · {reason.replace('AI sell: ', '')[:110]}")
         return row
+
+    # ---------------------------------------------------------------- learning (Jack, Dec 9 11:07 AM CT: "Can the AI not make
+    # its own rules ... can it learn and grow and adapt?"). After every close the AI writes a lesson; every few closes (or
+    # every 3 h) it rewrites its own playbook from its lessons and the real per-rule results. The playbook goes into every
+    # call. Rules whose trades lose money are flagged so the rewrite drops or fixes them.
+    def system_text(self):
+        pb = (self.state.get("playbook") or {}).get("rules") or []
+        if not pb:
+            return SYSTEM + LEARN_NOTE + " Your playbook is empty so far: you have not learned anything yet."
+        st = self.rule_stats()
+        lines = []
+        for r in pb:
+            k = st.get(r["id"]) or {}
+            rec = f" [your record: {k['n']} trades, {k['wins']} won, net ${k['net']:+.2f}]" if k.get("n") else ""
+            lines.append(f"{r['id']}: {r['rule']}{rec}")
+        return SYSTEM + LEARN_NOTE + "\nYOUR OWN PLAYBOOK (cite the ids you use in rules_used):\n" + "\n".join(lines)
+
+    def rule_stats(self):
+        out = {}
+        for r in self.state.get("closed") or []:
+            for rid in r.get("rules_used") or []:
+                k = out.setdefault(rid, {"n": 0, "wins": 0, "net": 0.0})
+                k["n"] += 1
+                k["wins"] += 1 if r["pnl_usd"] > 0 else 0
+                k["net"] = round(k["net"] + (r.get("pnl_usd_rug99", r["pnl_usd"])), 2)
+        return out
+
+    def _learn_from(self, row, p):
+        if not self.ready():
+            return
+        facts = {"symbol": row["symbol"], "result_pct": row["pnl_pct"], "result_usd": row["pnl_usd"], "held_min": row["held_min"],
+                 "best_pct_while_held": row["high_pct"], "plan": row["plan"], "why_bought": row["why"],
+                 "why_sold": row["exit_reason"], "rug": bool(row.get("rug")), "pair_age_min_at_buy": p.get("age0"),
+                 "stage": p.get("stage0"), "chg_5m_at_buy": p.get("chg5_0"), "tape_at_buy": p.get("tape_at_buy") or {},
+                 "x_talk_at_buy": p.get("x"), "rules_used": p.get("rules_used") or []}
+        with self.lock:
+            self.learn_todo.append(("lesson", facts))
+            n = int(self.state.get("closes_since_playbook") or 0) + 1
+            self.state["closes_since_playbook"] = n
+            last = float((self.state.get("playbook") or {}).get("ts") or 0)
+            if n >= self.cfg["playbook_every"] or (n >= 2 and time.time() - last >= self.cfg["playbook_max_h"] * 3600):
+                self.state["closes_since_playbook"] = 0
+                self.learn_todo.append(("playbook",))
+        self._start()
+
+    def _lesson(self, facts):
+        if self.over_cap():
+            return
+        out = self._call("One of your trades just closed (JSON). What is the lesson? Be specific (numbers, what you saw at "
+                         "the buy, what happened). If it was ordinary noise, say nothing_new.\n" + json.dumps(facts, default=str),
+                         LESSON_SCHEMA)
+        if not out or out.get("about") == "nothing_new":
+            return
+        les = {"t": clock.iso(), "symbol": facts["symbol"], "result_pct": facts["result_pct"], "about": out.get("about"),
+               "lesson": (out.get("lesson") or "")[:240]}
+        with self.lock:
+            self.state["lessons"] = ((self.state.get("lessons") or []) + [les])[-int(self.cfg["lessons_keep"]):]
+            self._save()
+        log.info("AI_LESSON %s", json.dumps(les))
+
+    def _playbook(self):
+        if self.over_cap():
+            return
+        rows = list(self.state.get("closed") or [])[-80:]
+        n = len(rows)
+        st = self.rule_stats()
+        old = (self.state.get("playbook") or {}).get("rules") or []
+        losing = [rid for rid, k in st.items() if k["n"] >= self.cfg["rule_drop_n"] and k["net"] < 0]
+        def grp(key):
+            g = {}
+            for r in rows:
+                k = key(r)
+                x = g.setdefault(k, {"n": 0, "wins": 0, "net": 0.0})
+                x["n"] += 1
+                x["wins"] += 1 if r["pnl_usd"] > 0 else 0
+                x["net"] = round(x["net"] + r.get("pnl_usd_rug99", r["pnl_usd"]), 2)
+            return g
+        age = lambda r: "unknown" if r.get("pair_age_min") is None else ("<10m" if r["pair_age_min"] < 10 else
+                                                                         "10-60m" if r["pair_age_min"] < 60 else "1h+")
+        body = {"your_recent_trades": n, "net_usd": round(sum(r.get("pnl_usd_rug99", r["pnl_usd"]) for r in rows), 2),
+                "wins": sum(1 for r in rows if r["pnl_usd"] > 0),
+                "by_plan": grp(lambda r: r.get("plan")), "by_stage": grp(lambda r: r.get("stage") or "unknown"),
+                "by_pair_age": grp(age), "by_x_heat": grp(lambda r: r.get("x_heat") or "not read"),
+                "rule_records": st, "losing_rules_must_drop_or_fix": losing, "current_playbook": old,
+                "lessons_newest_first": [f"{l['symbol']} {l['result_pct']:+.0f}%: {l['lesson']}"
+                                         for l in (self.state.get("lessons") or [])[-40:][::-1]]}
+        out = self._call(
+            f"Rewrite YOUR OWN trading playbook from your real results (JSON below). At most {self.cfg['playbook_max_rules']} "
+            "rules. Each rule must be specific and checkable on the data you see at a buy or while holding (tape, age, "
+            "stage, pool, holders, dev, X talk), with the evidence behind it. Keep rules your results back, change ones that "
+            "half-work, drop ones the results don't back (every id in losing_rules_must_drop_or_fix must be dropped or "
+            "changed). Small samples are weak evidence: say so in the evidence line. Rugs count at -99%.\n"
+            + json.dumps(body, default=str), PLAYBOOK_SCHEMA)
+        if not out or not isinstance(out.get("rules"), list):
+            return
+        rules = [{"id": str(r.get("id"))[:12], "rule": str(r.get("rule"))[:240], "evidence": str(r.get("evidence"))[:200],
+                  "status": r.get("status")} for r in out["rules"][: int(self.cfg["playbook_max_rules"])] if r.get("rule")]
+        pbk = {"ts": time.time(), "at": clock.iso(), "rules": rules, "dropped": [str(x)[:12] for x in out.get("dropped") or []],
+               "summary": str(out.get("summary") or "")[:240], "version": int((self.state.get("playbook") or {}).get("version") or 0) + 1,
+               "trades_seen": n}
+        with self.lock:
+            hist = (self.state.get("playbook_history") or [])
+            if self.state.get("playbook"):
+                hist = (hist + [{k: self.state["playbook"].get(k) for k in ("at", "version", "summary", "rules")}])[-10:]
+            self.state["playbook_history"] = hist
+            self.state["playbook"] = pbk
+            self._save()
+        log.info("AI_PLAYBOOK %s", json.dumps(pbk))
+        new = sum(1 for r in rules if r["status"] == "new")
+        self._notify(f"🤖 AI rewrote its playbook (v{pbk['version']}, {len(rules)} rules: {new} new, {len(pbk['dropped'])} dropped) · {pbk['summary'][:120]}")
+
+    def playbook_view(self):
+        pb = self.state.get("playbook") or {}
+        st = self.rule_stats()
+        return {"version": pb.get("version"), "at": pb.get("at"), "summary": pb.get("summary"),
+                "rules": [{**r, "record": st.get(r["id"])} for r in pb.get("rules") or []],
+                "lessons": (self.state.get("lessons") or [])[-5:][::-1], "lessons_n": len(self.state.get("lessons") or [])}
 
     # ---------------------------------------------------------------- reporting
     def equity(self):
@@ -514,7 +676,7 @@ class AITrader:
                           "pnl_pct": round(((p.get("last_px") or p["entry_px"]) / p["entry_px"] - 1) * 100, 1)}
                          for p in self.state["open"].values()],
                 "recent": rows[-10:][::-1], "spend": {k: self.spend.get(k) for k in ("day_usd", "day_calls", "usd")},
-                "ready": self.ready(), "capped": self.over_cap()}
+                "ready": self.ready(), "capped": self.over_cap(), "playbook": self.playbook_view()}
 
     def _notify(self, text):
         tg = getattr(self.desk, "telegram", None)
