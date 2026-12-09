@@ -299,10 +299,21 @@ def token_pairs(mints, ttl=PAIR_TTL_S):
             data = get_json(f"{DEX}/tokens/v1/solana/" + ",".join(chunk), stale_ok=False)
         except Exception as e:
             err = e
+            miss = []
             for m in chunk:
                 hit = _PAIR_CACHE.get(m)
                 if hit and time.time() - hit[0] <= PAIR_STALE_MAX_S:
                     out[m] = hit[1]
+                else:
+                    miss.append(m)
+            # GECKO FALLBACK (Dec 9 2:17 PM CT: DexScreener timed out for 45+ min, 0 coins priced, the AI got no calls)
+            gp = gecko_pairs(miss) if miss and not is_mark() else {}
+            if gp:
+                STATS["gecko_fallback"] = STATS.get("gecko_fallback", 0) + len(gp)
+                t = time.time()
+                for m, ps in gp.items():
+                    out[m] = ps
+                    _PAIR_CACHE[m] = (t, ps)
             continue
         by = {}
         for p in data if isinstance(data, list) else []:
@@ -333,6 +344,58 @@ def lookup(mints, ttl=None):
         t = build_token(m, pairs, now)
         if t:
             out[m] = t
+    return out
+
+
+_GECKO_DEX = {"pump-fun": "pumpfun", "pumpswap": "pumpswap", "raydium": "raydium", "raydium-clmm": "raydium",
+              "raydium-cp": "raydium-cp", "meteora": "meteora", "meteora-damm-v2": "meteora", "meteora-dbc": "meteora",
+              "orca": "orca", "fluxbeam": "fluxbeam"}
+
+
+def _gecko_pair(mint, pool, tok_attr=None):
+    """One GeckoTerminal pool as a DexScreener-shaped pair (only the fields build_token reads)."""
+    a = pool.get("attributes") or {}
+    rel = pool.get("relationships") or {}
+    dex = ((rel.get("dex") or {}).get("data") or {}).get("id") or ""
+    tx = a.get("transactions") or {}
+    created = a.get("pool_created_at")
+    try:
+        import datetime as _dt
+        created_ms = _dt.datetime.fromisoformat(str(created).replace("Z", "+00:00")).timestamp() * 1000 if created else None
+    except Exception:
+        created_ms = None
+    ta = tok_attr or {}
+    return {"chainId": "solana", "dexId": _GECKO_DEX.get(dex, dex), "pairAddress": a.get("address"),
+            "url": f"https://www.geckoterminal.com/solana/pools/{a.get('address')}",
+            "baseToken": {"address": mint, "symbol": ta.get("symbol") or (a.get("name") or "?").split(" / ")[0],
+                          "name": ta.get("name") or a.get("name")},
+            "priceUsd": a.get("base_token_price_usd"), "marketCap": a.get("market_cap_usd"), "fdv": a.get("fdv_usd"),
+            "liquidity": {"usd": _f(a.get("reserve_in_usd"))},
+            "volume": {k: _f((a.get("volume_usd") or {}).get(g), 0.0) for k, g in (("m5", "m5"), ("h1", "h1"), ("h24", "h24"))},
+            "priceChange": {k: _f((a.get("price_change_percentage") or {}).get(k)) for k in ("m5", "h1", "h24")},
+            "txns": {k: {"buys": (tx.get(k) or {}).get("buys", 0), "sells": (tx.get(k) or {}).get("sells", 0)} for k in ("m5", "h1")},
+            "pairCreatedAt": created_ms, "source": "gecko"}
+
+
+def gecko_pairs(mints):
+    """Fallback pairs from GeckoTerminal tokens/multi + top pools when DexScreener fails. {mint: [pairs]}.
+    One call per 30 mints, at most 3 calls (Gecko free tier ~30 req/min, shared with candles and discovery)."""
+    out = {}
+    mints = list(dict.fromkeys(m for m in mints if m))[:90]
+    for i in range(0, len(mints), 30):
+        chunk = mints[i:i + 30]
+        try:
+            d = get_json(f"{GECKO}/tokens/multi/" + ",".join(chunk) + "?include=top_pools", timeout=10)
+        except Exception:
+            break
+        pools = {p.get("id"): p for p in (d or {}).get("included") or [] if p.get("type") == "pool"}
+        for t in (d or {}).get("data") or []:
+            ta = t.get("attributes") or {}
+            m = ta.get("address")
+            ids = [x.get("id") for x in (((t.get("relationships") or {}).get("top_pools") or {}).get("data") or [])]
+            ps = [_gecko_pair(m, pools[x], ta) for x in ids if x in pools]
+            if m and ps:
+                out[m] = ps
     return out
 
 
