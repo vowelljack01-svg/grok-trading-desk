@@ -119,6 +119,13 @@ def test_real_move_fills_and_marks_on_live_price(desk, monkeypatch):
     p = ai.state["open"][COIN["mint"]]
     assert abs(p["last_px"] - 1.59) < 1e-9                                 # marked on live: no fake -37%
     assert p["high"] <= 1.59
+    # RISKYGIGA Dec 10 23:48Z: the tape goes quiet for 60 s; the last swap is still the price, not the stale quote
+    st["last"] = now - 60
+    ai.mark(lookup=lambda ms: {COIN["mint"]: dict(COIN, price_usd=1.0)})
+    assert abs(ai.state["open"][COIN["mint"]]["last_px"] - 1.59) < 1e-9
+    st["last"] = now - 900                                                 # long-dead stream: the quote takes over
+    ai.mark(lookup=lambda ms: {COIN["mint"]: dict(COIN, price_usd=1.0)})
+    assert abs(ai.state["open"][COIN["mint"]]["last_px"] - 1.0) < 1e-9
 
 
 def test_outlier_buy_plus_sell_into_it_is_still_a_mismatch(desk, monkeypatch):
