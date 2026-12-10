@@ -29,8 +29,8 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0}, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 300, "normal_s": 60}, "big_old_skip": True, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
-            "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 300, "normal_s": 60}, "big_old_skip": True, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
+            "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 400, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
 JUDGE_NOTE = ("EXIT JUDGE (Jack Dec 10 7:38 AM CT: no one-dimensional, arbitrary trade rules). The code no longer sells on "
@@ -40,7 +40,9 @@ JUDGE_NOTE = ("EXIT JUDGE (Jack Dec 10 7:38 AM CT: no one-dimensional, arbitrary
               "buy. 'moment' says why you are being asked; a 'code signal' in it is a hint, not an order. Small young coins "
               "swing 10-30% in seconds and still run (ETHPAD: bought $6k mcap, dipped to entry 2 s after +17%, then doubled); "
               "big old coins move slowly, judge them on the bigger picture. Sell into strength when buyers stop paying up, "
-              "sell when the reason you bought is gone, hold while it is intact. TRIM = sell half once.\n")
+              "sell when the reason you bought is gone, hold while it is intact. TRIM = sell half once. Weigh the 'story' (name/idea, "
+              "news tie-in, X posts now vs at the buy): growing organic talk on an original idea earns room through dips; "
+              "talk turning into 'Nx on my call' recaps means the crowd is exiting.\n")
 
 HOLD_NOTE = ("This note overrides any playbook rule about percent stops. Early dips are normal on meme coins: in the first 20 minutes a 10-30% dip while the pool is intact and buyers "
              "are still trading is NOT a reason to sell (Dec 9: about 20 AI sells at minute 5 at -5..-25% were nearly all red "
@@ -93,6 +95,12 @@ SYSTEM = (
     "(e.g. 'higher low after this pullback', 'buyers come back with volume'). The code watches it for up to 90 minutes and "
     "brings it back to you, with what changed, when momentum starts or it bounces off a low - up to 5 looks. Buy right "
     "before the pop and sell into the pump. SKIP = a bad coin you never want (rug signs, dumping dev, dead). "
+    "STORY (Jack Dec 10 7:53 AM CT): read 'story' like a human: the name and idea (funny? a fresh idea nobody has done? "
+    "tied to today's news or a live meta?) and the actual X posts (real people reacting and replying vs caller templates "
+    "like 'Nx on my call' / 'join my TG', which are late exit liquidity). A strong, original story with organic talk earns "
+    "a bigger value and a plan to hold through dips; a weak or copied story is a quick flip at most. No X talk on a brand "
+    "new coin is normal: judge the name and idea then. dex_paid = someone paid for the DexScreener profile (commitment). "
+    "Conviction first: a strong story is the reason to own it; then your job is a good entry, not reacting to % swings. "
     "Give one short plain-English reason.")
 
 EARLY_CUT = re.compile(r"(exit|sell|cut|stop)[^.;]{0,60}?(-|down |loss of |losing )\s?([1-2]?\d)\s?%", re.I)
@@ -953,6 +961,15 @@ class AITrader:
         except (TypeError, ValueError):
             c1h = c5m = 0.0
         pumped_now = c1h >= float(pw.get("chg_1h", 1e9)) or c5m >= float(pw.get("chg_5m", 1e9))
+        # MICRO CAPS SWING (Jack Dec 10 7:54 AM CT: "these 200, 300% are coins at 5 to 20,000 market cap ... these swings are
+        # going to be huge percentage-wise"): $5k -> $20k is +300% and not a top. Under pump_watch.micro_mcap the % gates
+        # don't apply; the AI judges the run in dollars of market cap (snap['run']).
+        try:
+            mc_now = float(tok.get("mcap") or 0)
+        except (TypeError, ValueError):
+            mc_now = 0.0
+        if 0 < mc_now < float(pw.get("micro_mcap", 30000)):
+            pumped_now = False
         if pw and pumped_now and sig == "watch_entry" and not fresh_call:
             # WATCH PATH HOLE (Jack 6:14 AM CT "YALL are buying TOPS!!!": LOSS bought 06:11 CT at 1h +422% as a
             # watch re-offer; coins put on watch before #218 had no 'pumped' mark). A pumped coin from the watchlist is
@@ -1019,6 +1036,31 @@ class AITrader:
         if idle >= self.cfg.get("nudge_idle_min", 12):
             nudge = (f"NOTE: you have not bought anything for {min(int(idle), 999)} minutes. Jack requires several buys every hour. "
                      "Unless this coin has a REAL problem (rug signs, dev dumping, sellers clearly in control), BUY it at 2-4%.\n")
+        # STORY AT THE ENTRY (Jack Dec 10 7:53 AM CT, TOEVID19 sold -23% on flow numbers alone): the AI reads the coin's name
+        # and the actual X posts before it decides, not only after a buy. One cached read (2-10 min) per coin.
+        xs_ = self._x_heat(tok) if self.cfg.get("story_read", True) else None
+        snap["story"] = {"name": tok.get("name"), "symbol": tok.get("symbol"), "socials": tok.get("socials"),
+                         "website": tok.get("website"), "dex_paid": bool(tok.get("dex_paid")), "boosts": tok.get("boosts"),
+                         "x": ({k: xs_.get(k) for k in ("heat", "authors", "posts", "texts")} if xs_ else "no X read")}
+        try:
+            c1_ = float(tok.get("chg_1h") or 0)
+        except (TypeError, ValueError):
+            c1_ = 0.0
+        try:
+            mc1_ = float(tok.get("mcap") or 0)
+        except (TypeError, ValueError):
+            mc1_ = 0.0
+        if c1_ > -100 and mc1_ > 0:
+            # RUN IN DOLLARS, NOT % (Jack Dec 10 7:54 AM CT): +300% on a $5k coin is $5k -> $20k, normal launch movement.
+            snap["run"] = (f"market cap about ${mc1_ / (1 + c1_ / 100) / 1000:,.1f}k an hour ago -> ${mc1_ / 1000:,.1f}k now "
+                           f"({c1_:+.0f}%). Judge the run by market cap: under ~$30k, swings of a few hundred percent are normal "
+                           "for a launch and are not a top by themselves; dips of 20-40% are normal too.")
+        if c1_ >= 100 and not fresh_call and mc1_ >= float((self.cfg.get("pump_watch") or {}).get("micro_mcap", 30000)):
+            # ALREADY RAN (Jack 6:04/6:14 AM CT "YALL are buying TOPS"; TOEVID19 7:49 AM bought at 1h +392%, 6% off high)
+            snap["already_ran"] = (f"This coin already ran {c1_:.0f}% in the last hour to a ${mc1_ / 1000:,.0f}k market cap. "
+                                   "A small pullback on a run like this is usually the top, not the entry. BUY only if the "
+                                   "chart shows a real reset and a floor that held with buyers coming back, or the story "
+                                   "is strong enough that the run is just starting; otherwise WATCH.")
         out = self._call(nudge + "Candidate coin (JSON). BUY or SKIP?\n" + json.dumps(snap, default=str), ENTRY_SCHEMA)
         if not out:
             if orig_sv:   # failed call (timeout/API/bad JSON) keeps the re-offer queued (Grok #8 17:48Z)
@@ -1070,7 +1112,7 @@ class AITrader:
         plan = "flip"   # one way to trade (Jack Dec 9 5:10 PM CT): half at +15%, trail the rest
         # X HEAT (Grok #8 16:41Z, 557 desk trades, both halves): "hot" CA talk -$0.09/trade vs -$0.63 for the rest; X may only
         # ADD size or hold time, never be the reason to skip, so it is read only after a BUY (keeps the X spend small).
-        xh = self._x_heat(tok)
+        xh = xs_ or self._x_heat(tok)
         half = []
         if xh and xh.get("heat") == "hot_unverified":
             # CALLER-RING TALK (Grok #8 Dec 10 02:23Z): hot_unverified X = 9 trades -$57.56 on rug99 (Cupsey x3, DEKO, QEPE,
@@ -1096,7 +1138,11 @@ class AITrader:
             c1h = float(tok.get("chg_1h") or 0)
         except (TypeError, ValueError):
             c1h = 0.0
-        if c1h >= 300 and not fresh_call:
+        try:
+            mc_h = float(tok.get("mcap") or 0)
+        except (TypeError, ValueError):
+            mc_h = 0.0
+        if c1h >= 300 and not fresh_call and not (0 < mc_h < float((self.cfg.get("pump_watch") or {}).get("micro_mcap", 30000))):
             # LATE TO THE RUN (Dec 10 overnight: coins already +300% in 1h at entry = 17 trades -$2.76/trade, the worst
             # 1h bucket; coins red on the hour were the best at -$0.50). Not a skip: half size.
             half.append(f"already +{c1h:.0f}% in 1h")
@@ -1273,7 +1319,7 @@ class AITrader:
             xr = xread.early_authors(tok["mint"], time.time() - (age + 120) * 60, cfg)
             if not xr:
                 return None
-            return {k: xr.get(k) for k in ("heat", "last5", "peak5", "posts", "authors", "new_10m")}
+            return {k: xr.get(k) for k in ("heat", "last5", "peak5", "posts", "authors", "new_10m", "texts")}
         except Exception:
             log.exception("ai x read failed")
             return None
@@ -1310,7 +1356,7 @@ class AITrader:
             fee = size * c["fee_pct"] / 100
             qty = (size - fee) / fill
             p = {"id": f"AI-{tok.get('symbol')}-{m[:4]}-{int(time.time())}", "mint": m, "symbol": tok.get("symbol"),
-                 "pair": tok.get("pair"), "url": tok.get("url"), "opened_at": clock.iso(), "opened_ts": time.time(),
+                 "pair": tok.get("pair"), "url": tok.get("url"), "opened_at": clock.iso(), "opened_ts": time.time(), "name": tok.get("name"),
                  "entry_px": tok["price_usd"], "fill": fill, "qty": qty, "size_usd": size, "realized_usd": 0.0,
                  "liq0": tok.get("liq_usd"), "plan": plan, "why": reason[:200], "last_px": tok["price_usd"],
                  "last_seen": time.time(), "high": tok["price_usd"], "asks": [], "dipped": False,
@@ -1800,6 +1846,21 @@ class AITrader:
                 snap["chart"] = cw
             with self.lock:
                 p0 = dict(self.state["open"].get(m) or {})
+            # STORY WHILE HOLDING (Jack Dec 10 7:53 AM CT): a fresh X read at most every exit_judge.story_s (10 min) per
+            # position, so the judge sees whether talk is growing, organic, or turning into recap posts.
+            st_s = float((self.cfg.get("exit_judge") or {}).get("story_s", 600))
+            if p0 and self.cfg.get("story_read", True) and time.time() - float(p0.get("story_ts") or 0) >= st_s:
+                age_ = float(p0.get("age0") or 0) + (time.time() - float(p0.get("opened_ts") or time.time())) / 60
+                xn_ = self._x_heat({"mint": m, "pair_age_min": age_})
+                with self.lock:
+                    if m in self.state["open"]:
+                        self.state["open"][m]["story_ts"] = time.time()
+                        if xn_:
+                            self.state["open"][m]["x_now"] = xn_
+                if xn_:
+                    p0["x_now"] = xn_
+            snap["story"] = {"name": p0.get("name"), "symbol": p0.get("symbol"),
+                             "x_now": p0.get("x_now") or "no fresh X read"}
             d1 = ((tv or {}).get("dev") or {}) if isinstance((tv or {}).get("dev"), dict) else {}
             if p0.get("dev_seller") and d1.get("sold_sol") is not None and d1["sold_sol"] > (p0.get("dev_sold0") or 0) + 0.01:
                 self.close(m, f"dev sold again ({d1['sold_sol']:.2f} SOL sold, was {p0.get('dev_sold0') or 0:.2f} at buy)", frac=1.0)
