@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -1235,6 +1235,14 @@ class AITrader:
                     p["first_take"], p["last_px"] = True, live
                     act = (f"push fading at +{pct:.0f}%: sold {int(self.cfg['first_take_frac'] * 100)}% into it ({fade})",
                            float(self.cfg["first_take_frac"]))
+                elif (not p.get("first_take") and pct <= float(self.cfg.get("cut_red_pct", -10))
+                      and (p["high"] / p["entry_px"] - 1) * 100 < float(self.cfg.get("cut_green_max", 2))
+                      and self._fade(m, led, lock, now_, pct, 0.0, sellers_only=True)):
+                    # NEVER-GREEN LOSER, SELLERS IN CONTROL (deep dig Dec 9 4 PM-7:45 PM CT: 11 trades never went green
+                    # = -$62.68 of the -$66.69; QEPE sat to -50% over 15 min, BALLS -55%): cut it on the live tape when
+                    # sellers are clearly ahead, instead of waiting for the AI's next look or the -50% rug floor.
+                    p["last_px"] = live
+                    act = (f"cut: never went green, down {pct:.0f}% with sellers in control on the live tape", 1.0)
                 elif p.get("first_take"):
                     trail = max(p["entry_px"], p["high"] * (1 - float(self.cfg["runner_trail_pct"]) / 100))
                     if live <= trail:
@@ -1246,7 +1254,7 @@ class AITrader:
                 out.append(m)
         return out
 
-    def _fade(self, m, led, lock, now, pct, hi_pct):
+    def _fade(self, m, led, lock, now, pct, hi_pct, sellers_only=False):
         """Is the green push fading on the live tape? Sellers clearly ahead in the last fade_window_s (SOL), or buyers gone
         quiet while the price gives back over a third of the run. Returns a plain reason or None."""
         with (lock if lock is not None else threading.RLock()):
@@ -1256,6 +1264,8 @@ class AITrader:
         bought = sum(x[2] for x in flow if x[0] >= cut and x[1])
         if sold >= float(self.cfg.get("fade_min_sol", 0.5)) and sold >= float(self.cfg.get("fade_sell_lead", 1.5)) * bought:
             return f"sellers took over: {sold:.1f} SOL sold vs {bought:.1f} bought in {self.cfg.get('fade_window_s', 30):.0f}s"
+        if sellers_only:
+            return None
         if hi_pct > 0 and pct <= hi_pct * 2 / 3 and bought < float(self.cfg.get("fade_min_sol", 0.5)):
             return f"push stalled: off the +{hi_pct:.0f}% high with buyers gone quiet ({bought:.1f} SOL bought in {self.cfg.get('fade_window_s', 30):.0f}s)"
         return None
