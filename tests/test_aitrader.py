@@ -1375,7 +1375,7 @@ def test_watch_x_reads_have_their_own_cap_and_a_missing_baseline_is_set_first(de
     ai.watch_tick(hot)
     assert not seen and w["x_authors0"] == 5                          # first read only sets the baseline
     w["x_ck"] = 0
-    ai.x_reads = {"day": time.strftime("%Y-%m-%d", time.gmtime()), "n": 390}
+    ai.x_reads = {"day": time.strftime("%Y-%m-%d", time.gmtime()), "n": int(0.9 * ai.cfg["x_daily_reads"])}
     ai._x_heat = lambda t: {"authors": 9, "news_domains": []}
     ai.watch_tick(hot)
     assert not seen                                                   # day's X reads past 75%: entries keep the rest
