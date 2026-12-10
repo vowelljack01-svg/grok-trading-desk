@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45, "min_value": 50, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 300, "normal_s": 60}, "big_old_skip": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45, "min_value": 50, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 300, "normal_s": 60}, "big_old_skip": True, "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 400, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -91,12 +91,11 @@ SYSTEM = (
     "back once they are 8+ minutes old and moving (Dec 9: 12 buys under 5 min old, 1 winner, about -$66). Young coins "
     "(8-30 min) are NOT asleep just because they have few holders or a quiet minute - that is what launches look like "
     "(Dec 9 after 5 PM: buys 9-22 min old went 4 for 4 green). "
-    "YOU MUST TRADE: you get well over 100 calls an hour and should buy the best several of them every hour, never zero "
-    "(Dec 9 1:22-2:35 PM CT you skipped every call and Jack asked why the AI buys nothing). When a setup is decent but "
-    "not perfect, BUY SMALL (4%) instead of skipping - a small loss teaches more than a skip. Jack Dec 9 6:18 PM CT: "
-    "'trade way more' - you skipped about 5 of every 6 calls this evening; aim to buy at least 1 in 3 calls that reach "
-    "you (rugs are already screened out by code; after the buy YOU judge the exit, on the exit_plan you write now). Skip only real problems: "
-    "asleep, the vertical candle itself, sellers clearly in control, a dumping dev, an obvious rug. "
+    "TRADE ACTIVELY, NEVER GAMBLE (Jack Dec 10 8:29 AM CT: 'a quick flip is fine, but it needs to make sense ... you don't "
+    "have a deep basis on it. It's just a gamble, and you got to stop that'). Buy the several best setups every hour, "
+    "but every BUY needs a real basis you can name in 'setup': a story or talk building plus buyers stepping in on a floor "
+    "or base, a reset after a run with buyers back, etc. 'Buyers arriving, no rug signs' or 'young and small' alone is a "
+    "gamble: SKIP or WATCH. Rugs are screened by code; after the buy YOU judge the exit on the exit_plan you write now. "
     "Missing data (unknown stage or age, no live tape) is never on its own a reason to buy or to skip. "
     "THREE CHOICES (Jack Dec 9 5:09 PM CT, how the old bot found its best entries): BUY = the entry is here now. WATCH = a "
     "good coin but not the entry yet (just pumped, no floor yet, buyers resting): say in watch_for what entry you want "
@@ -162,8 +161,10 @@ ENTRY_SCHEMA = {"type": "object", "properties": {
     "mode": {"type": "string", "enum": ["flip", "conviction_hold"], "description": "flip = quick flip into buy pressure; "
              "conviction_hold = strong story that hasn't run yet: hold for 2-4x through normal dips while the story is alive"},
     "story_why": {"type": "string", "description": "one line: new or done before? news/meta tie-in? funny? already ran?"},
+    "setup": {"type": "string", "description": "BUY only: the basis for this trade in one line (story/talk + what the chart "
+              "and buyers are doing). 'buyers arriving, no rug signs' is not a setup. Empty otherwise"},
     "reason": {"type": "string"}},
-    "required": ["action", "size_pct", "watch_for", "rules_used", "value", "exit_plan", "story_score", "mode", "story_why",
+    "required": ["action", "size_pct", "watch_for", "rules_used", "value", "exit_plan", "story_score", "mode", "story_why", "setup",
                  "reason"], "additionalProperties": False}
 
 HOLD_SCHEMA = {"type": "object", "properties": {
@@ -1104,8 +1105,8 @@ class AITrader:
         idle = (time.time() - last_buy) / 60 if last_buy else 999
         nudge = ""
         if idle >= self.cfg.get("nudge_idle_min", 12):
-            nudge = (f"NOTE: you have not bought anything for {min(int(idle), 999)} minutes. Jack requires several buys every hour. "
-                     "Unless this coin has a REAL problem (rug signs, dev dumping, sellers clearly in control), BUY it at 2-4%.\n")
+            nudge = (f"NOTE: you have not bought anything for {min(int(idle), 999)} minutes. Jack wants steady trading, but "
+                     "never a gamble: look hard for a real setup in this coin; BUY only if you can name one.\n")
         # STORY AT THE ENTRY (Jack Dec 10 7:53 AM CT, TOEVID19 sold -23% on flow numbers alone): the AI reads the coin's name
         # and the actual X posts before it decides, not only after a buy. One cached read (2-10 min) per coin.
         xs_ = self._x_heat(tok) if self.cfg.get("story_read", True) else None
@@ -1193,13 +1194,16 @@ class AITrader:
             val_ = int(out.get("value") if out.get("value") is not None else 100)
         except (TypeError, ValueError):
             val_ = 100
-        if fresh_call and val_ < int(fl_.get("min_value", 50)):
+        manual_ = (tok.get("_src") or {}).get("signal") in ("manual", "desk_call")
+        if not manual_ and (val_ < int(fl_.get("min_value", 50))
+                            or (self.cfg.get("need_setup", True) and not str(out.get("setup") or "").strip())):
+            # NO GAMBLES (Jack 8:29 AM CT): every buy, not only fresh ones, needs the AI's own value 50+ and a named setup.
             # CONVICTION FIRST (Jack Dec 10 8:16 AM CT "why is the bot buying coins that are 1 and 2 minutes old, 2,000
             # market cap ... What's it seeing? What's the sentiment?"): fresh buys came in at value 38-45 on reasons like
             # "buyers arriving, no rug signs". A fresh coin is bought only when the AI itself values it 50+.
             log.info("AI_LOW_CONVICTION %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "value": val_,
                                                          "age_min": tok.get("pair_age_min"), "mcap": tok.get("mcap"),
-                                                         "reason": out.get("reason", "")[:200]}))
+                                                         "setup": str(out.get("setup") or "")[:160], "reason": out.get("reason", "")[:200]}))
             self._nope("low_conviction")
             return
         size_pct = max(4, min(int(self.cfg["max_size_pct"]), int(out.get("size_pct") or 8)))
@@ -1258,6 +1262,7 @@ class AITrader:
         # VALUE + EXIT PLAN AT THE BUY (Jack Dec 10 7:20 AM CT: the bot sees X, chart, holders and flow at once, puts a
         # value on the coin, calls the entry and already knows how it gets out). Logged for grading by value bucket.
         tok["_value"] = out.get("value")
+        tok["_setup"] = str(out.get("setup") or "")[:200]
         # STORY / CONVICTION (Jack Dec 10 8:26 AM CT: TOEVID19 = hot news + funny + hasn't run = a 2-4x hold, "that's
         # what the conviction brain is"). conviction_hold only with story_score >= story.hold_min (70); size capped at
         # story.max_size_pct (10) until the grade proves story trades beat the rest in net $ (Grok #8 14:06Z).
@@ -1506,7 +1511,7 @@ class AITrader:
                  "last_seen": time.time(), "high": tok["price_usd"], "asks": [], "dipped": False,
                  "src": tok.get("_src") or {}, "x": x, "size_pct": size_pct, "dev_seller": bool(dev_seller), "half": list(half_why or []),
                  "rules_used": tok.get("_rules_used") or [], "tape_at_buy": tape or {}, "reoffer": tok.get("_reoffer", 0),
-                 "value": tok.get("_value"), "exit_plan": tok.get("_exit_plan"), "story": tok.get("_story"),
+                 "value": tok.get("_value"), "exit_plan": tok.get("_exit_plan"), "story": tok.get("_story"), "setup": tok.get("_setup"),
                  "age0": tok.get("pair_age_min"), "stage0": tok.get("stage"), "act0": activity(tok), "chg5_0": tok.get("chg_5m"), "chg1h_0": tok.get("chg_1h"), "mcap0": tok.get("mcap"),
                  "dev_net_sol": _dev_net(tape), "dev_sold0": ((tape or {}).get("dev") or {}).get("sold_sol")
                  if isinstance((tape or {}).get("dev"), dict) else None,
@@ -1519,7 +1524,7 @@ class AITrader:
                                            "plan": plan, "why": p["why"], "price": tok["price_usd"], "src": p["src"],
                                            "x": x, "tape0": p["tape0"], "dev_net_sol": p["dev_net_sol"],
                                            "dev_seller": p["dev_seller"], "reoffer": p.get("reoffer", 0), "half": p["half"],
-                                           "value": p.get("value"), "exit_plan": p.get("exit_plan"), "story": p.get("story")}))
+                                           "value": p.get("value"), "exit_plan": p.get("exit_plan"), "story": p.get("story"), "setup": p.get("setup")}))
         self._notify(f"🤖 AI 🟢 BUY {p['symbol']} ${size:.2f} · {p['why'][:120]}", rich=("buy", p))
         return p
 
@@ -2070,7 +2075,7 @@ class AITrader:
                    "rules_used": p.get("rules_used") or [], "pair_age_min": p.get("age0"), "stage": p.get("stage0"), "activity": p.get("act0"),
                    "reoffer": p.get("reoffer", 0), "chg1h_0": p.get("chg1h_0"), "mcap0": p.get("mcap0"), "tape0": p.get("tape0") or {}, "chg5_0": p.get("chg5_0"),
                    "entry_px": p.get("entry_px"), "exit_px": px, "url": p.get("url"), "pair": p.get("pair"),
-                   "x": p.get("x"), "hold_shadow": p.get("hold_shadow"), "liq0": p.get("liq0"), "value": p.get("value"), "exit_plan": p.get("exit_plan"), "story": p.get("story"), "mfe_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1)}
+                   "x": p.get("x"), "hold_shadow": p.get("hold_shadow"), "liq0": p.get("liq0"), "value": p.get("value"), "exit_plan": p.get("exit_plan"), "story": p.get("story"), "setup": p.get("setup"), "mfe_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1)}
             # grading (Grok #8): rugs count at -99% on the part still held, same as the rules bot's scorecard
             if (reason.startswith("safety: rug") or reason.startswith("safety: pool drained")
                     or "price data gone" in reason or "dead coin" in reason):
