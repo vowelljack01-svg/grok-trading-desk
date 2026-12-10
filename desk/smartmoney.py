@@ -160,6 +160,7 @@ class Ledger:
             p["ss"] += ev["sol"]
             p["st"] += ev["tok"]
             p["n"] += 1
+            p["last_sell"] = ts
             if p["first_sell"] is None:
                 p["first_sell"] = ts
                 if ts - p["t0"] < self.cfg["fast_flip_s"]:

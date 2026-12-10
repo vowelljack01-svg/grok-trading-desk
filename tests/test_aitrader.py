@@ -147,6 +147,37 @@ def test_dev_net_seller_is_rug_blocked(desk, monkeypatch):
     assert not ai.state["open"] and ai.why_not.get("rug_screen") == 1 and not ai.client.calls
 
 
+def test_dev_who_sold_the_whole_bag_and_crowd_kept_buying_reaches_the_ai(desk, monkeypatch):
+    # Eisenkot Dec 10 (Jack 3:04 PM CT "you are missing bangers"): blocked at ~$5k for dev sold 5.48 vs 2.96 SOL, then
+    # +1,000% in 30 min. A dev with no bag left whose dump the crowd absorbed is not a rug in progress: the AI decides.
+    import collections
+    from desk.aitrader import tape_view, rug_block
+    now = time.time()
+    flow = [(now - 400, False, 5.48, "dev1")] + [(now - 300 + i * 10, True, 0.8, f"w{i}") for i in range(20)]
+    flow += [(now - 50, False, 2.0, "w0")]
+    led = type("L", (), {})()
+    led.mints = {"AIm1nt": {"flow": collections.deque(flow), "dev": "dev1", "last": now - 1, "create": now - 900}}
+    led.pos = {("dev1", "AIm1nt"): {"bs": 2.96, "bt": 1e6, "ss": 5.48, "st": 1e6, "last_sell": now - 400}}
+    desk.smart = type("S", (), {"led": led})()
+    tv = tape_view(desk, "AIm1nt", now=now)
+    assert tv["dev"]["sold_tok_frac"] == 1.0 and tv["dev"]["after"]["buyers"] == 20
+    assert rug_block(tv) is None and tv["dev_exit_survivor"]
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "plan": "flip", "reason": "crowd absorbed the dev"}])
+    ai._x_heat = lambda tok: None
+    ai._entry(dict(TOK, pair_age_min=15), {"coin": {}})
+    assert ai.client.calls and "DEV EXITED" in str(ai.client.calls[0])
+    # still holding a bag, too soon after the dump, or the crowd sold into it: blocked as before
+    for pos in ({"bs": 2.96, "bt": 1e6, "ss": 5.48, "st": 5e5, "last_sell": now - 400},
+                {"bs": 2.96, "bt": 1e6, "ss": 5.48, "st": 1e6, "last_sell": now - 60}):
+        led.pos = {("dev1", "AIm1nt"): pos}
+        assert "sold more" in rug_block(tape_view(desk, "AIm1nt", now=now))
+    led.pos = {("dev1", "AIm1nt"): {"bs": 2.96, "bt": 1e6, "ss": 5.48, "st": 1e6, "last_sell": now - 400}}
+    led.mints["AIm1nt"]["flow"].append((now - 5, False, 30.0, "w5"))
+    assert "sold more" in rug_block(tape_view(desk, "AIm1nt", now=now))
+    # an old ledger row with no last_sell (restored after a deploy) keeps the block
+    assert "sold more" in rug_block({"dev": {"bought_sol": 2.96, "sold_sol": 5.48}})
+
+
 def test_ai_writes_lessons_and_its_own_playbook(desk, monkeypatch):
     ai = _ai(desk, monkeypatch, [
         {"action": "BUY", "size_pct": 4, "plan": "scalp", "rules_used": [], "reason": "crowd"},
