@@ -65,3 +65,10 @@ def test_never_priced_call_is_unseen_not_dodged():
     f.called(_tok(1.0), now=0)
     g = f.finish([], now=101)[0]
     assert g["verdict"] == "unseen" and g["n_px"] == 0
+
+
+def test_record_from_before_n_px_keeps_its_real_verdict():
+    f = cf.CallFollow(follow_s=100)
+    f.recs["OLDpump"] = {"mint": "OLDpump", "symbol": "OLD", "t0": 0, "px0": 1.0, "hi": 150.0, "hi_min": 5, "lo": 0.0,
+                         "last": 20.0, "last_t": 50, "fates": {}, "fate": None, "ai": None, "bought": False, "calls": 1}
+    assert f.finish([], now=101)[0]["verdict"] == "big_miss"
