@@ -2238,6 +2238,13 @@ class AITrader:
                 # round trip filled the half at about -3% after a +42% spike; the judge was also told "sold 50%" as if
                 # done). Green takes into strength are the AI's own exit plan ("sell half into the first strong push")
                 # and are time-critical, so they fill at once; the judge decides the rest on its next check-in.
+                # THE SECOND HALF KEEPS THE WIN (Dec 10: Hybrid +15.6% high, Netunyehu +19%, QGUY +42% all trimmed half,
+                # then the entry-floor/trail signal went to the judge and the rest was sold at -5..-8% after the round
+                # trip, so all three finished red). Once half is banked, the trail/entry floor on the rest is the plan
+                # itself: it fills at once on its usual clock (2 min on fresh coins, the ETHPAD lesson), no judge wait.
+                if (act and not hard and p.get("first_take") and act[0].startswith("runner trail")
+                        and self.cfg.get("trimmed_floor_hard", True)):
+                    hard = True
                 green_take = bool(act) and frac_take(act)
                 if act and not hard and not green_take and self._judge_on() and self.ready() and not self.over_cap():
                     # (over the AI spend cap or no key: the code signal acts as before, so no position is left unmanaged)
