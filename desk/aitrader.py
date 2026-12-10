@@ -938,6 +938,14 @@ class AITrader:
             half.append("hot_unverified X")
         elif xh and str(xh.get("heat", "")).startswith("hot"):
             size_pct = min(int(self.cfg["max_size_pct"]), max(size_pct + 1, int(round(size_pct * self.cfg["x_size_mult"]))))
+        lt = snap.get("live_tape") if isinstance(snap.get("live_tape"), dict) else {}
+        b30 = int(((lt.get("30s") or {}).get("buyers")) or 0)
+        b5 = int(((lt.get("5m") or {}).get("buyers")) or 0)
+        if b30 >= 15 and b5 and b30 >= 0.6 * b5:
+            # BURST, NOT A BUSY TAPE (Grok #8 Dec 10 03:49Z): most of the 5m crowd arrived in the last 30 s. On Dec 9 closes
+            # with tape0 that was 6 trades, -$35.89, with both rugs (DEADFRESH 31 of 38 buyers in 30 s, Cupsey); the
+            # other 19 were -$4.18 with 0 rugs. In-sample, n=6: half size, not a skip.
+            half.append(f"buyer burst ({b30} of {b5} 5m buyers in the last 30 s)")
         with self.lock:
             lost_before = any(r.get("mint") == tok.get("mint") and float(r.get("pnl_usd") or 0) < 0
                               for r in self.state.get("closed", [])[-300:])
