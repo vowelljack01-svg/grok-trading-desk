@@ -54,3 +54,11 @@ def test_xread_news_domains_and_first_post_age():
                                  {"expanded_url": "https://dexscreener.com/solana/x"}]}}]
     out = xread.early_authors("MINTnews1", 0, {}, fetch=lambda q, *a: {"tweets": tw}, now=1796911800 + 600)
     assert out["news_domains"] == ["nytimes.com"] and out["first_post_min_ago"] is not None
+
+
+def test_news_domains_keep_post_outlets_and_reddit():
+    urls = ["https://nypost.com/a", "https://www.reddit.com/r/x", "https://t.co/abc", "https://dexscreener.com/solana/x"]
+    tw = [{"author": {"userName": "a"}, "text": "x", "createdAt": "Thu Dec 10 13:50:00 +0000 2026",
+           "entities": {"urls": [{"expanded_url": u} for u in urls]}}]
+    out = xread.early_authors("MINTnews2", 0, {}, fetch=lambda q, *a: {"tweets": tw}, now=1796912400)
+    assert out["news_domains"] == ["nypost.com", "reddit.com"]
