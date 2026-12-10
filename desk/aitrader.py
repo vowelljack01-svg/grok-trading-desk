@@ -1347,6 +1347,8 @@ class AITrader:
             elif mins >= self.cfg.get("first_check_min", 0) and mins >= self.cfg["every_min"] and (
                     last is None or mins - last >= self.cfg["every_min"]):
                 moment = "check-in"
+            if moment and (p.get("src") or {}).get("lane") == "fresh":
+                moment = None   # fresh lane runs the tested plan only (no AI sells; 白色雄鹰 was AI-sold -16% at 2 min)
             if moment and not p.get("pending"):
                 p["asks"].append(round(mins, 1))
                 p["pending"] = True
@@ -1495,7 +1497,8 @@ class AITrader:
                     dpct = (down / p["entry_px"] - 1) * 100
                     if dpct <= max(5.0, sh["hi"] - 10.0):
                         sh["exit_pct"] = round(dpct, 1)
-                if not p.get("first_take") and float(self.cfg.get("fade_min_pct") or 0) <= pct < float(ft):
+                if (not p.get("first_take") and float(self.cfg.get("fade_min_pct") or 0) <= pct < float(ft)
+                        and (p.get("src") or {}).get("lane") != "fresh"):
                     fade = self._fade(m, led, lock, now_, pct, (p["high"] / p["entry_px"] - 1) * 100)
                 if not p.get("first_take") and pct >= float(ft):
                     self._hold_shadow_arm(p, m, led, lock, now_, pct)
@@ -1509,6 +1512,16 @@ class AITrader:
                     p["first_take"], p["last_px"] = True, live
                     act = (f"push fading at +{pct:.0f}%: sold {int(self.cfg['first_take_frac'] * 100)}% into it ({fade})",
                            float(self.cfg["first_take_frac"]))
+                elif not p.get("first_take") and (p.get("src") or {}).get("lane") == "fresh":
+                    # FRESH LANE = THE TESTED PLAN (PRERUN_X sim on 2-min reads): before the +15% take, the -15% cut is
+                    # judged on a 2-minute clock, not on every 1 s tick (live CLOAK was cut -26% on a tick, 白色雄鹰 sold
+                    # -16% at 2 min; a 1 s cut on young curve noise is a different, untested exit). Rug safety still runs.
+                    k = int((now_ - float(p.get("opened_ts") or now_)) // 120)
+                    if k > int(p.get("fresh_ck") or 0):
+                        p["fresh_ck"] = k
+                        if (down / p["entry_px"] - 1) * 100 <= float(self.cfg.get("curve_cut_pct") or -15):
+                            p["last_px"] = live
+                            act = (f"cut: fresh coin down {(down / p['entry_px'] - 1) * 100:.0f}% at the {2 * k}-min check", 1.0)
                 elif (not p.get("first_take") and self.cfg.get("protect_arm_pct") is not None
                       and (p["high"] / p["entry_px"] - 1) * 100 >= float(self.cfg["protect_arm_pct"])
                       and (down / p["entry_px"] - 1) * 100 <= float(self.cfg.get("protect_floor_pct") or 0.0)):

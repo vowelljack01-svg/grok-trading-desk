@@ -973,3 +973,15 @@ def test_fresh_lane_buys_young_curve_coin_with_no_x_talk(desk, monkeypatch):
     # old or graduated coins never take the lane
     assert ai._fresh_lane(dict(young, mint="Old1", pair_age_min=60), {"coin": {}}) is False
     assert ai._fresh_lane(dict(young, mint="Grad1", stage="graduated"), {"coin": {}}) is False
+
+
+def test_fresh_lane_cut_on_two_minute_clock(desk, monkeypatch):
+    ai = _bought(desk, monkeypatch)
+    p = ai.state["open"]["AIm1nt"]
+    p["src"] = {"lane": "fresh"}
+    p["stage0"] = "bonding_curve"
+    led = _live(desk, 0.80)
+    assert _tick(ai, led, 0.80) == []                   # -20% on a 1 s tick inside the first 2 min: no cut
+    p["opened_ts"] = time.time() - 130                  # the 2-min check
+    out = _tick(ai, led, 0.80)
+    assert out == ["AIm1nt"] and "2-min check" in ai.state["closed"][-1]["exit_reason"]
