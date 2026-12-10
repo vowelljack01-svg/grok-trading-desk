@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 120.0, "watch_looks": 6, "watch_gap_s": 180, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45, "min_value": 50, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 120.0, "watch_looks": 6, "watch_gap_s": 180, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "watch_x_daily": 100, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45, "min_value": 50, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 400, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -430,6 +430,7 @@ class AITrader:
         self.skipped_vertical = {}   # mint -> (time, price) when skipped as too vertical (re-offer on a pullback)
         self.fresh_seen = set()      # mints the fresh lane has already looked at (first sighting only)
         self.fresh_x = {"day": None, "n": 0}
+        self.watch_x = {"day": None, "n": 0}     # X re-reads of watched passes (own sub-cap, Grok #8 15:24Z)
         self.learn_todo = []      # lesson / playbook jobs run before new candidates
         self.state = self._load("aitrader_state") or {}
         if not self.state.get("cash") and not self.state.get("open"):
@@ -520,7 +521,7 @@ class AITrader:
             self.state["watch"][m_] = {"symbol": tok.get("symbol"), "t0": time.time(), "px0": tok["price_usd"],
                                        "liq0": tok.get("liq_usd"), "looks": 0, "last_look": time.time(), "hi": 0.0, "lo": 0.0,
                                        "age0": float(tok.get("pair_age_min") or 0), "pass": how, "value0": v,
-                                       "x_authors0": int(((tok.get("_x0") or {}).get("authors")) or 0),
+                                       "x_authors0": (int((tok.get("_x0") or {}).get("authors") or 0) if tok.get("_x0") else None),
                                        "news0": list(((tok.get("_x0") or {}).get("news_domains")) or []), "x_ck": time.time(),
                                        "watch_for": str(out.get("watch_for") or out.get("setup") or
                                                         "momentum turning: a floor holding with buyers and 5m money coming in")[:160],
@@ -614,7 +615,9 @@ class AITrader:
         log.info("AI_STATUS %s", json.dumps({"ready": self.ready(), "over_cap": self.over_cap(), "day_usd": s.get("day_usd"),
                                              "month_usd": s.get("usd"), "caps": [self.cfg["daily_usd"], self.cfg["monthly_usd"]],
                                              "queue": self.q.qsize(), "worker": bool(self.thread and self.thread.is_alive()),
-                                             "open": len(self.state["open"]), "why_not_2m": self.why_not}))
+                                             "open": len(self.state["open"]), "x_reads": self.x_reads.get("n"),
+                                             "watch_x": self.watch_x.get("n"), "watching": len(self.state["watch"]),
+                                             "why_not_2m": self.why_not}))
         self.why_not = {}
 
     def _put(self, job):
@@ -863,11 +866,24 @@ class AITrader:
                         net_in = float(tv["5m"].get("sol_bought") or 0) > float(tv["5m"].get("sol_sold") or 0)
                     else:
                         net_in = float(tok.get("buys_5m") or 0) > float(tok.get("sells_5m") or 0)
-                    if net_in:
+                    # own sub-cap, and never past 75% of the day's X reads, so new-coin entries keep their X read (Grok 15:24Z)
+                    xday = time.strftime("%Y-%m-%d", time.gmtime())
+                    if self.watch_x.get("day") != xday:
+                        self.watch_x = {"day": xday, "n": 0}
+                    xn = self.x_reads.get("n", 0) if self.x_reads.get("day") == xday else 0
+                    if (net_in and self.watch_x["n"] < int(c.get("watch_x_daily", 100))
+                            and xn < 0.75 * float(c["x_daily_reads"])):
+                        self.watch_x["n"] += 1
                         w["x_ck"] = now
                         xq.append((tok, w, age))
         for tok, w, age in xq:   # X reads outside the lock
-            xr = self._x_heat(tok) or {}
+            xr = self._x_heat(tok)
+            if not xr:
+                continue
+            if w.get("x_authors0") is None:   # no X read at the pass: this read only sets the baseline
+                with self.lock:
+                    w["x_authors0"], w["news0"] = int(xr.get("authors") or 0), list(xr.get("news_domains") or [])
+                continue
             a1, a0 = int(xr.get("authors") or 0), int(w.get("x_authors0") or 0)
             new_news = [d for d in (xr.get("news_domains") or []) if d not in (w.get("news0") or [])
                         and d != str(tok.get("website") or "").lower().split("//", 1)[-1].split("/", 1)[0].removeprefix("www.")]
