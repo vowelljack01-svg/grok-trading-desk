@@ -37,7 +37,9 @@ def _ai(desk, monkeypatch, bodies):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
     # most tests have no stream tape for their coin; the blind-buy block has its own test below
     ai = AITrader(desk, {"ai_trader": {"every_min": 0.0, "first_check_min": 0.0, "followup_gap_s": 0,
-                                       "rug_screen": {"need_tape": False}}})
+                                       "rug_screen": {"need_tape": False},
+                                       "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200,
+                                                      "reread_s": 1800, "only": False}}})
     ai.client = _Client(bodies)
     ai._start = lambda: None   # run jobs inline in tests
     return ai
@@ -985,3 +987,14 @@ def test_fresh_lane_cut_on_two_minute_clock(desk, monkeypatch):
     p["opened_ts"] = time.time() - 130                  # the 2-min check
     out = _tick(ai, led, 0.80)
     assert out == ["AIm1nt"] and "2-min check" in ai.state["closed"][-1]["exit_reason"]
+
+
+def test_fresh_only_mode_shadows_old_paths(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 8, "watch_for": "", "rules_used": [], "reason": "x"}])
+    ai.cfg["fresh_lane"] = dict(ai.cfg["fresh_lane"], only=True)
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    ai._entry(dict(TOK), {"coin": {}})
+    assert not ai.state["open"] and not ai.client.calls      # old path: logged only, no AI call, no buy
+    ai._entry(dict(TOK, _src={"signal": "manual"}), {"coin": {}})
+    assert "AIm1nt" in ai.state["open"]                        # Jack's manual buys still go through
