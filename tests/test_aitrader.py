@@ -220,6 +220,21 @@ def test_meta_wave_flags_a_news_coin_on_every_ask(desk, monkeypatch):
     desk.metawave = None
 
 
+def test_one_sided_thin_burst_is_a_note_not_a_gate(desk, monkeypatch):
+    # Dec 10 deep dive: Carlow/QuantOS/qSOL/trust bought into 4-9 wallets buying 2+ SOL in 30 s with 0 sellers: 0/4 wins
+    import collections
+    now = time.time()
+    led = type("L", (), {})()
+    led.mints = {"AIm1nt": {"flow": collections.deque([(now - 5 - i, True, 1.2, f"w{i}") for i in range(4)]), "dev": None,
+                            "last": now, "create": now - 900}}
+    led.pos = {}
+    desk.smart = type("S", (), {"led": led})()
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "plan": "flip", "reason": "burst"}])
+    ai._x_heat = lambda tok: None
+    ai._entry(dict(TOK, pair_age_min=15), {"coin": {}})
+    assert ai.client.calls and "ONE-SIDED THIN BURST" in str(ai.client.calls[0])
+
+
 def test_ai_writes_lessons_and_its_own_playbook(desk, monkeypatch):
     ai = _ai(desk, monkeypatch, [
         {"action": "BUY", "size_pct": 4, "plan": "scalp", "rules_used": [], "reason": "crowd"},
