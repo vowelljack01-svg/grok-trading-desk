@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0}, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 75}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0}, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 75}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 300, "normal_s": 60}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -1541,6 +1541,13 @@ class AITrader:
                 live = up
                 act = None
                 fade = None
+                # EXIT CLOCK FITS THE COIN (Jack Dec 10 7:34 AM CT: "older coins with high market caps are not going to
+                # move quick ... why would you buy that coin and then instantly sell it?"). Down-move exits (protect,
+                # cuts, trail) are judged on the coin's own clock, not every 1 s tick: big/old coins every 5 min, the
+                # rest every 1 min (fresh calls have their own 2-min plan below). Rug safety still runs every second.
+                clk = self._exit_clock(p)
+                k_ = int((now_ - float(p.get("opened_ts") or now_)) // clk)
+                ck_ok = k_ > int(p.get("exit_ck") or 0)
                 sh = p.get("hold_shadow")
                 if sh and sh.get("on") and sh.get("exit_pct") is None:
                     sh["hi"] = max(sh["hi"], round(pct, 1))
@@ -1572,7 +1579,7 @@ class AITrader:
                         if (down / p["entry_px"] - 1) * 100 <= float(self.cfg.get("curve_cut_pct") or -15):
                             p["last_px"] = live
                             act = (f"cut: fresh coin down {(down / p['entry_px'] - 1) * 100:.0f}% at the {2 * k}-min check", 1.0)
-                elif (not p.get("first_take") and self.cfg.get("protect_arm_pct") is not None
+                elif (ck_ok and not p.get("first_take") and self.cfg.get("protect_arm_pct") is not None
                       and (p["high"] / p["entry_px"] - 1) * 100 >= float(self.cfg["protect_arm_pct"])
                       and (down / p["entry_px"] - 1) * 100 <= float(self.cfg.get("protect_floor_pct") or 0.0)):
                     # GREEN NEVER GOES RED (Dec 10 overnight 02:06-11:53Z: 142 trades -$200.75; 57 trades peaked +2..15%
@@ -1581,7 +1588,7 @@ class AITrader:
                     # at entry close it, instead of riding down to the -15% cut or the rug floor.
                     p["last_px"] = live
                     act = (f"protect: was +{(p['high'] / p['entry_px'] - 1) * 100:.0f}%, back to entry on the live tape", 1.0)
-                elif (not p.get("first_take") and p.get("stage0") == "bonding_curve"
+                elif (ck_ok and not p.get("first_take") and p.get("stage0") == "bonding_curve"
                       and self.cfg.get("curve_cut_pct") is not None
                       and (down / p["entry_px"] - 1) * 100 <= float(self.cfg["curve_cut_pct"])):
                     # CURVE LOSS CAP (Dec 9 8:20 PM CT, Jack "no rugs" + "step it up"): bonding-curve scan buys Dec 9 were
@@ -1590,7 +1597,7 @@ class AITrader:
                     # 1 s price is real: two prints at -15% or worse before any green take close it.
                     p["last_px"] = live
                     act = (f"cut: curve coin down {(down / p['entry_px'] - 1) * 100:.0f}% on the live tape (loss cap)", 1.0)
-                elif (not p.get("first_take") and (down / p["entry_px"] - 1) * 100 <= float(self.cfg.get("cut_red_pct", -10))
+                elif (ck_ok and not p.get("first_take") and (down / p["entry_px"] - 1) * 100 <= float(self.cfg.get("cut_red_pct", -10))
                       and (p["high"] / p["entry_px"] - 1) * 100 < float(self.cfg.get("cut_green_max", 2))
                       and self._fade(m, led, lock, now_, pct, 0.0, sellers_only=True)):
                     # NEVER-GREEN LOSER, SELLERS IN CONTROL (deep dig Dec 9 4 PM-7:45 PM CT: 11 trades never went green
@@ -1610,16 +1617,30 @@ class AITrader:
                             p["last_px"] = live
                             act = (f"runner trail: {self.cfg['runner_trail_pct']:.0f}% off the high or back to entry "
                                    f"(high +{(p['high'] / p['entry_px'] - 1) * 100:.0f}%, {2 * k}-min check)", 1.0)
-                elif p.get("first_take"):
+                elif ck_ok and p.get("first_take"):
                     trail = max(p["entry_px"], p["high"] * (1 - float(self.cfg["runner_trail_pct"]) / 100))
                     if down <= trail:
                         p["last_px"] = live
                         act = (f"runner trail: {self.cfg['runner_trail_pct']:.0f}% off the high or back to entry "
-                               f"(high +{(p['high'] / p['entry_px'] - 1) * 100:.0f}%, live tick)", 1.0)
+                               f"(high +{(p['high'] / p['entry_px'] - 1) * 100:.0f}%, {clk // 60:.0f}-min check)", 1.0)
+                if ck_ok:
+                    p["exit_ck"] = k_
             if act:
                 self.close(m, act[0], frac=act[1])
                 out.append(m)
         return out
+
+    def _exit_clock(self, p):
+        """Seconds between down-move exit checks for this position: big/old coins move slowly (Jack Dec 10 7:34 AM CT)."""
+        ec = self.cfg.get("exit_clock") or {}
+        try:
+            mc = float(p.get("mcap0") or 0)
+            age = float(p.get("age0") or 0)
+        except (TypeError, ValueError):
+            mc = age = 0.0
+        if mc >= float(ec.get("big_mcap", 300000)) or age >= float(ec.get("old_min", 360)):
+            return float(ec.get("slow_s", 300))
+        return float(ec.get("normal_s", 60))
 
     def _hold_shadow_arm(self, p, m, led, lock, now, pct):
         """CONVICTION AT +15% (Grok #8 Dec 10 12:04Z), SHADOW: at the first take, would the brain switch flip -> hold?

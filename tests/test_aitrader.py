@@ -39,7 +39,9 @@ def _ai(desk, monkeypatch, bodies):
     ai = AITrader(desk, {"ai_trader": {"every_min": 0.0, "first_check_min": 0.0, "followup_gap_s": 0,
                                        "rug_screen": {"need_tape": False},
                                        "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200,
-                                                      "reread_s": 1800, "only": False}}})
+                                                      "reread_s": 1800, "only": False},
+                                       # exits act on every tick in tests; the per-coin clock has its own test
+                                       "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 1e-6, "normal_s": 1e-6}}})
     ai.client = _Client(bodies)
     ai._start = lambda: None   # run jobs inline in tests
     return ai
@@ -1031,3 +1033,16 @@ def test_fresh_runner_rest_gets_room_after_first_take(desk, monkeypatch):
     assert ai._safety(p, {"liq_usd": None}, time.time()) is None      # no house-money guard on fresh coins
     p["opened_ts"] = time.time() - 130
     assert _tick(ai, led, 0.99) == ["AIm1nt"]                          # still at entry at the 2-min check: out
+
+
+def test_big_old_coin_exits_on_a_slow_clock(desk, monkeypatch):
+    # Jack Dec 10 7:34 AM CT: big older coins move slowly, don't buy and instantly sell
+    ai = _bought(desk, monkeypatch)
+    ai.cfg["exit_clock"] = {"big_mcap": 300000, "old_min": 360, "slow_s": 300, "normal_s": 60}
+    p = ai.state["open"]["AIm1nt"]
+    p["mcap0"], p["high"] = 900000, p["entry_px"] * 1.10      # was +10%: protect armed
+    assert ai._exit_clock(p) == 300
+    led = _live(desk, 0.99)
+    assert _tick(ai, led, 0.99) == []                         # back at entry in the first 5 min: no quick dump
+    p["opened_ts"] = time.time() - 310
+    assert _tick(ai, led, 0.99) == ["AIm1nt"]                 # still there at the 5-min check: protect closes it
