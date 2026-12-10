@@ -84,3 +84,18 @@ def test_pipe_alerts_on_buy_that_does_not_open_and_on_stale_position(desk, monke
     ai.state["open"]["OLDcoin1pump"]["last_seen"] -= 900
     kinds = [a[0] for a in ai.pipe_check(now=ai._pipe_t + 601)]
     assert "open_failed" in kinds and "stale_marks" in kinds
+
+
+def test_no_buy_when_live_price_and_quote_disagree(desk, monkeypatch):
+    # Amy Dec 10 16:22Z: bought on a live tick 59% over the quote, sold at the quote 3 s later = -40% on a price gap
+    import time as _t
+    buy = {"action": "BUY", "value": 60, "setup": "higher low", "story_score": 30, "mode": "flip", "size_pct": 4,
+           "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x"}
+    ai = _live_ai(desk, monkeypatch, [buy, buy])
+    st = {"px": 1.59, "last": _t.time()}
+    desk.smart = type("S", (), {"led": type("L", (), {"mints": {COIN["mint"]: st}})(), "sol_usd": 1.0})()
+    ai._entry(dict(COIN, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    assert not ai.state["open"] and ai.pipe.get("out:price_mismatch") == 1 and COIN["mint"] not in ai.asked
+    st["px"] = 1.05                         # sources agree within 25%: buys at the live price
+    ai._entry(dict(COIN, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    assert abs(ai.state["open"][COIN["mint"]]["entry_px"] - 1.05) < 1e-9
