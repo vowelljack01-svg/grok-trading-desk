@@ -666,3 +666,12 @@ def test_ai_rug_exit_ignores_two_sided_volume(desk, monkeypatch):
     assert ai.rug_watch(now) == [] and "AIm1nt" in ai.state["open"]
     led.mints["AIm1nt"]["px"] = 0.7 / 150   # same flow, price now -30%: a rug
     assert ai.rug_watch(now) == ["AIm1nt"]
+
+
+def test_summary_hourly(desk, monkeypatch):
+    from desk import clock
+    ai = _ai(desk, monkeypatch, [])
+    now = clock.iso()
+    ai.state["closed"] = [{"closed_at": now, "pnl_usd": 2.0}, {"closed_at": now, "pnl_usd": -1.0}]
+    h = ai.summary()["hourly"]
+    assert len(h) == 1 and h[0]["trades"] == 2 and h[0]["wins"] == 1 and h[0]["pnl_usd"] == 1.0

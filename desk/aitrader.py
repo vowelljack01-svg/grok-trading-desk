@@ -1405,6 +1405,14 @@ class AITrader:
         today = clock.now().astimezone(z).date()
         rows = list(self.state.get("closed") or [])
         tod = [r for r in rows if clock.parse(r["closed_at"]).astimezone(z).date() == today]
+        # HOUR BY HOUR (Jack Dec 9 6:12 PM CT): today's closes per CT hour
+        hrs = {}
+        for r in tod:
+            h = clock.parse(r["closed_at"]).astimezone(z).hour
+            x = hrs.setdefault(h, {"hour": h, "trades": 0, "wins": 0, "pnl_usd": 0.0})
+            x["trades"] += 1
+            x["wins"] += 1 if r["pnl_usd"] > 0 else 0
+            x["pnl_usd"] = round(x["pnl_usd"] + r["pnl_usd"], 2)
         eq = self.equity()
         return {"equity": eq, "start": self.state.get("start", self.cfg["start_usd"]),
                 "pnl_usd": round(eq - self.state.get("start", self.cfg["start_usd"]), 2), "since": self.state.get("since"),
@@ -1420,6 +1428,7 @@ class AITrader:
                 "recent": rows[-10:][::-1], "spend": {k: self.spend.get(k) for k in ("day_usd", "day_calls", "usd")},
                 "ready": self.ready(), "capped": self.over_cap(), "playbook": self.playbook_view(),
                 "calls": self.state.get("calls") or {}, "curve": self.curve(rows),
+                "hourly": [hrs[h] for h in sorted(hrs)],
                 "watch": [{"symbol": w.get("symbol"), "watch_for": w.get("watch_for"), "looks": w.get("looks", 0),
                            "min": round((time.time() - w["t0"]) / 60), "pct": w.get("hi"), "lo": w.get("lo")}
                           for w in list(self.state.get("watch", {}).values())[-12:]]}
