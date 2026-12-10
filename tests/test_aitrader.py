@@ -1038,6 +1038,10 @@ def test_big_old_coins_reach_the_ai_for_story_holds_only(desk, monkeypatch):
     ai._x_heat = lambda tok: None
     ai._chart = lambda tok, **kw: None
     big = dict(TOK, mcap=1_200_000, pair_age_min=30, _src={"signal": "scan", "call_score": 85})
+    ai.pace_ahead = lambda: True
+    ai._entry(dict(big), {"coin": {}})
+    assert not ai.client.calls and ai.why_not.get("big_old_pace") == 1   # spend ahead of pace: big/old asks wait
+    ai.pace_ahead = lambda: False
     ai._entry(dict(big), {"coin": {}})
     assert ai.client.calls and not ai.state["open"]            # asked, but a flip on a big coin is refused
     ai.asked.clear()
