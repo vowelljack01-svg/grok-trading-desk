@@ -1210,16 +1210,37 @@ class AITrader:
             self._gw_log_ts = now_
             log.info("AI_PRICE_CHECKS %s", json.dumps({"open": len(P), "live_stream": len(P) - len(stale),
                                                        "dex_10s": len(stale), "priced_now": len(fresh)}))
+        # TWO-PRINT CONFIRM (Dec 9 8:05 PM CT): one stray print made fake highs. TripleT showed "high +38%" on the
+        # tick while its own 30-min grade saw best +7.5%; the trail then sold the rest against that fake high. REVBTC
+        # was trimmed at "+28%" and was -12% 40 s later. A move now needs two separate prices that agree. Up moves
+        # (new high, first take, fade-sell) use the lower of the last two. Down moves (trail, cut) use the higher of
+        # the two. Every paper sell fills at the lower one.
+        seen = getattr(self, "_gw_prints", None)
+        if seen is None:
+            seen = self._gw_prints = {}
+        for m in list(seen):
+            if m not in P:
+                seen.pop(m, None)
         for m, lpx in P.items():
             live = fresh.get(m)
             if not lpx or not live or not (lpx * 0.5 <= live <= lpx * 3):
                 continue
+            with (lock if lock is not None else threading.RLock()):
+                tick_id = (led.mints.get(m) or {}).get("last") if m not in stale else ("dex", getattr(self, "_gw_lookup_ts", 0))
+            prints = seen.setdefault(m, [])
+            if not prints or prints[-1][0] != tick_id or prints[-1][1] != live:
+                prints.append((tick_id, live))
+                del prints[:-2]
+            if len(prints) < 2:
+                continue
+            up, down = min(x[1] for x in prints), max(x[1] for x in prints)
             with self.lock:
                 p = self.state["open"].get(m)
                 if not p:
                     continue
-                p["high"] = max(p.get("high") or live, live)
-                pct = (live / p["entry_px"] - 1) * 100
+                p["high"] = max(p.get("high") or up, up)
+                pct = (up / p["entry_px"] - 1) * 100
+                live = up
                 act = None
                 fade = None
                 if not p.get("first_take") and float(self.cfg.get("fade_min_pct") or 0) <= pct < float(ft):
@@ -1235,17 +1256,17 @@ class AITrader:
                     p["first_take"], p["last_px"] = True, live
                     act = (f"push fading at +{pct:.0f}%: sold {int(self.cfg['first_take_frac'] * 100)}% into it ({fade})",
                            float(self.cfg["first_take_frac"]))
-                elif (not p.get("first_take") and pct <= float(self.cfg.get("cut_red_pct", -10))
+                elif (not p.get("first_take") and (down / p["entry_px"] - 1) * 100 <= float(self.cfg.get("cut_red_pct", -10))
                       and (p["high"] / p["entry_px"] - 1) * 100 < float(self.cfg.get("cut_green_max", 2))
                       and self._fade(m, led, lock, now_, pct, 0.0, sellers_only=True)):
                     # NEVER-GREEN LOSER, SELLERS IN CONTROL (deep dig Dec 9 4 PM-7:45 PM CT: 11 trades never went green
                     # = -$62.68 of the -$66.69; QEPE sat to -50% over 15 min, BALLS -55%): cut it on the live tape when
                     # sellers are clearly ahead, instead of waiting for the AI's next look or the -50% rug floor.
                     p["last_px"] = live
-                    act = (f"cut: never went green, down {pct:.0f}% with sellers in control on the live tape", 1.0)
+                    act = (f"cut: never went green, down {(down / p['entry_px'] - 1) * 100:.0f}% with sellers in control on the live tape", 1.0)
                 elif p.get("first_take"):
                     trail = max(p["entry_px"], p["high"] * (1 - float(self.cfg["runner_trail_pct"]) / 100))
-                    if live <= trail:
+                    if down <= trail:
                         p["last_px"] = live
                         act = (f"runner trail: {self.cfg['runner_trail_pct']:.0f}% off the high or back to entry "
                                f"(high +{(p['high'] / p['entry_px'] - 1) * 100:.0f}%, live tick)", 1.0)
