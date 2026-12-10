@@ -12,7 +12,7 @@ def test_learning_config_values(learning_cfg):
     assert c["conviction"]["sizing"] is False and c["convrun"]["live"] is False
     assert c["risk"]["risk_per_trade_check_enabled"] is False
     assert c["risk"]["daily_loss_lock_enabled"] is False and c["risk"]["loss_streak"]["pause_enabled"] is False
-    assert c["scout"]["max_candidates_per_cycle"] == 10 and c["scout"]["cooldown_minutes"] <= 2
+    assert c["scout"]["max_candidates_per_cycle"] == 30 and c["scout"]["cooldown_minutes"] <= 2
     s = c["strategy"]
     assert (s["stop_pct"], s["activation_pct"], s["trail_pct"], s["time_stop_minutes"]) == (12, 30, 10, 45)
     assert c["skeptic"]["hard_only"] is True and c["skeptic"]["require_rugcheck"] is False
@@ -41,7 +41,7 @@ def add_coins(desk, n, stage="graduated"):
 def test_ten_concurrent_positions_at_ten_percent(ldesk):
     add_coins(ldesk, 12)
     r = ldesk.scan_cycle()
-    assert r["candidates"] == 10
+    assert r["candidates"] == min(12, ldesk.cfg["scout"]["max_candidates_per_cycle"])
     # max 2 new pump.fun entries per cycle (spread entries over time instead of bursts)
     assert len(r["opened"]) == min(10, ldesk.cfg["scout"].get("max_new_entries_per_cycle") or 10)
     sizes = [t["size_usd"] for t in r["opened"]]
