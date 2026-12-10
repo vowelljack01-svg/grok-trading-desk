@@ -162,3 +162,18 @@ def test_hot_mints_ranks_busiest_real_size_coins(tmp_path):
     sm.handle([ev("DUST", f"d{i}", 0.05) for i in range(300)], now)         # 15 SOL of dust
     sm.handle([ev("FEW", "x", 20.0)], now)                                  # one wallet
     assert sm.hot_mints(now + 1) == ["BIG", "MID"]
+
+
+def test_one_pool_per_mint_old_pair_stops_feeding_price(tmp_path):
+    # ABTC Dec 10 23:24Z: two PumpSwap pools mapped to one mint fed alternating stream prices (fill 1.3x quote, then a
+    # fake -44% catastrophe floor 11 s later with the pool unchanged)
+    from desk.db import DB
+    d = types.SimpleNamespace(db=DB(url="", sqlite_path=str(tmp_path / "p.sqlite3")))
+    sm = SmartMoney(d, {})
+    sm.on_scan({"M": {"pair": "POOL_A", "stage": "graduated", "price_usd": 1.0}})
+    sm.on_scan({"M": {"pair": "POOL_B", "stage": "graduated", "price_usd": 1.0}})
+    assert sm.pool_mint.get("POOL_B") == "M" and "POOL_A" not in sm.pool_mint
+    sm.handle([{"ev": "trade", "venue": "amm", "pool": "POOL_A", "user": "W", "buy": True, "sol": 0.01, "tok": 1.0, "px": 9.0}])
+    assert (sm.led.mints.get("M") or {}).get("px") is None
+    sm.handle([{"ev": "trade", "venue": "amm", "pool": "POOL_B", "user": "W", "buy": True, "sol": 0.01, "tok": 1.0, "px": 0.007}])
+    assert sm.led.mints["M"]["px"] == 0.007

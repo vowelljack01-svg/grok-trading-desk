@@ -528,6 +528,16 @@ class SmartMoney:
                     if t.get("pair"):
                         self.pool_mint.pop(t["pair"], None)
                 elif t.get("pair") and t.get("stage") == "graduated":
+                    # ONE POOL PER MINT (ABTC Dec 10 23:24Z: bought on a stream px 1.3x the quote, the catastrophe floor
+                    # then fired 11 s later at -44% while the pool was unchanged and only dust traded: two PumpSwap pools
+                    # mapped to one mint fed alternating prices). Keep only the scan's current pair; drop the old one.
+                    mp = getattr(self, "_mint_pool", None)
+                    if mp is None:
+                        mp = self._mint_pool = {}
+                    old = mp.get(m)
+                    if old and old != t["pair"] and self.pool_mint.get(old) == m:
+                        self.pool_mint.pop(old, None)
+                    mp[m] = t["pair"]
                     self.pool_mint[t["pair"]] = m
                 if t.get("liq_usd"):
                     self.liq_usd[m] = t["liq_usd"]
@@ -536,7 +546,7 @@ class SmartMoney:
             self._px.update(px)
             if len(self.non_sol) > 20000:
                 self.non_sol.clear()
-            for d in (self.pool_mint, self.liq_usd, self._px):
+            for d in (self.pool_mint, self.liq_usd, self._px, getattr(self, "_mint_pool", {})):
                 if len(d) > 20000:
                     d.clear()
 
