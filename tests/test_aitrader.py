@@ -800,3 +800,20 @@ def test_blind_buy_is_blocked_by_default(desk, monkeypatch):
     desk.smart = type("S", (), {"led": led, "sol_usd": 150.0})()
     ai._entry(dict(TOK), {"coin": {}})
     assert "AIm1nt" not in ai.state["open"] and not ai.client.calls
+
+
+def test_rebuy_of_a_loser_and_caller_ring_x_go_in_at_half_size(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "watch_for": "", "rules_used": [], "reason": "x"}])
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    ai.state["closed"].append({"mint": "AIm1nt", "pnl_usd": -2.0})
+    ai._entry(dict(TOK), {"coin": {}})
+    p = ai.state["open"]["AIm1nt"]
+    assert abs(p["size_usd"] - 10.0) < 0.01 and "re-buy" in p["half"][0]
+    ai2 = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "watch_for": "", "rules_used": [], "reason": "x"}])
+    ai2._x_heat = lambda tok: {"heat": "hot_unverified"}
+    ai2._chart = lambda tok, **kw: None
+    ai2.state["open"].clear()
+    ai2.state["closed"] = []
+    ai2._entry(dict(TOK), {"coin": {}})
+    assert ai2.state["open"]["AIm1nt"]["half"] == ["hot_unverified X"]
