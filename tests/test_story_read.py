@@ -31,3 +31,9 @@ def test_launch_block_pump_fun_only():
     assert launch_block({"mint": "Xpump", "stage": "graduated", "liq_usd": 40})              # no liquidity
     assert launch_block({"mint": "Xpump", "stage": "graduated", "liq_usd": 40000}) is None
     assert launch_block({"mint": "Xpump", "stage": "bonding_curve", "_src": {"found_by": "dexscreener:search"}}) is None
+
+
+def test_launch_block_checks_the_pool_not_just_the_mint():
+    from desk.aitrader import launch_block
+    assert launch_block({"mint": "Xpump", "stage": "graduated", "liq_usd": 50000, "dex": "meteora"})
+    assert launch_block({"mint": "Xpump", "stage": "graduated", "liq_usd": 50000, "dex": "pumpswap"}) is None
