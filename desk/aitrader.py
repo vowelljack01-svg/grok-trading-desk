@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45, "min_value": 50, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 120.0, "watch_looks": 6, "watch_gap_s": 180, "watch_max": 150, "watch_pass_min": 30, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45, "min_value": 50, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 400, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -500,6 +500,34 @@ class AITrader:
                                              "watch_for": "first cooled push or bounce after the spike"}))
         return True
 
+    def _watch_pass(self, tok, out, how):
+        """A PASS IS NOT FINAL (Jack Dec 10 9:14 AM CT: "why aren't you constantly monitoring every call, every coin that's
+        remotely good ... you got to monitor the momentum and catch this"). A coin the AI skipped or rated short of a buy
+        (value >= watch_pass_min) goes on the watchlist; code re-reads it every scan for free (watch_trigger: money coming
+        in, buying speeding up, momentum starting, bounce off the low) and asks the AI again only when that shows up."""
+        try:
+            v = int(out.get("value")) if out.get("value") is not None else None
+        except (TypeError, ValueError):
+            v = None
+        if v is None or v < int(self.cfg.get("watch_pass_min", 30)):
+            return False
+        m_ = tok.get("mint")
+        if not m_ or not tok.get("price_usd"):
+            return False
+        with self.lock:
+            if m_ in self.state["watch"] or m_ in self.state["open"] or len(self.state["watch"]) >= int(self.cfg["watch_max"]):
+                return False
+            self.state["watch"][m_] = {"symbol": tok.get("symbol"), "t0": time.time(), "px0": tok["price_usd"],
+                                       "liq0": tok.get("liq_usd"), "looks": 0, "last_look": time.time(), "hi": 0.0, "lo": 0.0,
+                                       "age0": float(tok.get("pair_age_min") or 0), "pass": how, "value0": v,
+                                       "watch_for": str(out.get("watch_for") or out.get("setup") or
+                                                        "momentum turning: a floor holding with buyers and 5m money coming in")[:160],
+                                       "why": str(out.get("reason") or "")[:200],
+                                       "src": {k: v_ for k, v_ in (tok.get("_src") or {}).items() if k != "score_parts"}}
+        log.info("AI_WATCH %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "look": 0, "pass": how, "value": v,
+                                             "watch_for": self.state["watch"][m_]["watch_for"]}))
+        return True
+
     def pace_ahead(self):
         """True when today's AI spend is ahead of an even pace through the UTC day (+10% slack): extra 'awake' calls wait,
         so the daily cap is never hit and the core calls keep flowing all day."""
@@ -811,6 +839,8 @@ class AITrader:
                     continue
                 if not px or m in self.state["open"] or now - w.get("last_look", 0) < float(c["watch_gap_s"]):
                     continue
+                if w.get("pass") and self.pace_ahead():
+                    continue   # re-looks at passed coins wait while AI spend runs ahead of the day's pace
                 try:
                     tv = trust_tape(tape_view(self.desk, m, now), coin_view(tok))
                 except Exception:
@@ -1225,6 +1255,21 @@ class AITrader:
                                                 "value": out.get("value"), "story_score": out.get("story_score"),
                                                 "watch_for": out.get("watch_for", "")[:160], "reason": out.get("reason", "")[:200]}))
             return
+        if watching and out.get("action") != "BUY":
+            try:
+                v_ = int(out.get("value")) if out.get("value") is not None else 0
+            except (TypeError, ValueError):
+                v_ = 0
+            with self.lock:
+                w = self.state["watch"].get(m_)
+                keep = w is not None and v_ >= 40 and w.get("looks", 0) < int(self.cfg["watch_looks"])
+                if keep:   # not yet, not dead: keep re-reading it (ends on time/looks/pool pulled)
+                    w["why"] = str(out.get("reason") or "")[:200]
+            if keep:
+                log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "watched": 1, "kept": 1,
+                                                   "value": out.get("value"), "story_score": out.get("story_score"),
+                                                   "reason": out.get("reason", "")[:240]}))
+                return
         if watching:
             with self.lock:
                 w = self.state["watch"].pop(m_, None)
@@ -1251,6 +1296,7 @@ class AITrader:
                                                "reoffer": int(reoffer),
                                                "dev_net_sol": _dev_net(snap.get("live_tape")),
                                                "reason": out.get("reason", "")[:240]}))
+            self._watch_pass(tok, out, "skip")
             return
         try:
             val_ = int(out.get("value") if out.get("value") is not None else 100)
@@ -1267,6 +1313,7 @@ class AITrader:
                                                          "age_min": tok.get("pair_age_min"), "mcap": tok.get("mcap"),
                                                          "setup": str(out.get("setup") or "")[:160], "reason": out.get("reason", "")[:200]}))
             self._nope("low_conviction")
+            self._watch_pass(tok, out, "low_conviction")
             return
         size_pct = max(4, min(int(self.cfg["max_size_pct"]), int(out.get("size_pct") or 8)))
         plan = "flip"   # one way to trade (Jack Dec 9 5:10 PM CT): half at +15%, trail the rest

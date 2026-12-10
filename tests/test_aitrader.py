@@ -46,6 +46,8 @@ def _ai(desk, monkeypatch, bodies):
                                        "exit_judge": {"on": False},
                                        # entry-path tests use generic coins; the big/old skip has its own test
                                        "big_old_skip": False, "need_setup": False,
+                                       # skip follow-up tests; passes-onto-watchlist has its own test
+                                       "watch_pass_min": 101,
                                        # legacy % gates keep their own tests; live default hands them to the AI as notes
                                        "size_code_soft": True,
                                        "pump_watch": {"on": True, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0,
@@ -578,7 +580,7 @@ def test_watchlist_brings_coin_back_on_momentum_then_buys(desk, monkeypatch):
 
 def test_watch_ends_after_window(desk, monkeypatch):
     ai = _ai(desk, monkeypatch, [])
-    ai.state["watch"]["X"] = {"symbol": "X", "t0": time.time() - 100 * 60, "px0": 1.0, "liq0": 1000, "looks": 0, "last_look": 0}
+    ai.state["watch"]["X"] = {"symbol": "X", "t0": time.time() - 130 * 60, "px0": 1.0, "liq0": 1000, "looks": 0, "last_look": 0}
     ai.watch_tick({})
     assert "X" not in ai.state["watch"]
 
@@ -1190,3 +1192,20 @@ def test_no_gamble_buy_without_a_named_setup(desk, monkeypatch):
     ai._chart = lambda tok, **kw: None
     ai._entry(dict(TOK), {"coin": {}})
     assert not ai.state["open"] and ai.why_not.get("low_conviction") == 1
+
+
+def test_a_pass_goes_on_the_watchlist_and_comes_back_on_momentum(desk, monkeypatch):
+    # Jack Dec 10 9:14 AM CT: "why aren't you constantly monitoring every call ... monitor the momentum and catch this"
+    ai = _ai(desk, monkeypatch, [{"action": "SKIP", "size_pct": 8, "watch_for": "", "rules_used": [], "value": 42,
+                                  "exit_plan": "", "reason": "no floor yet"}])
+    ai.cfg["watch_pass_min"] = 30
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    ai._entry(dict(TOK, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    w = ai.state["watch"].get("AIm1nt")
+    assert w and w["pass"] == "skip" and w["value0"] == 42
+    assert ai.consider(dict(TOK)) is False and ai.why_not.get("watching")     # the call bot's re-sends wait on the watch
+    # a junk pass (value under the bar) is not watched
+    ai.state["watch"].clear()
+    ai._watch_pass(dict(TOK), {"value": 20}, "skip")
+    assert not ai.state["watch"]
