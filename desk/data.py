@@ -261,6 +261,7 @@ def build_token(mint, pairs, now_ms=None):
     return {
         "mint": mint, "symbol": (best["baseToken"].get("symbol") or "?")[:12], "name": (best["baseToken"].get("name") or "?")[:30],
         "stage": stage, "dex": best.get("dexId"), "pair": best.get("pairAddress"),
+        "quote_mint": (best.get("quoteToken") or {}).get("address"), "quote_sym": (best.get("quoteToken") or {}).get("symbol"),
         "url": best.get("url") or f"https://dexscreener.com/solana/{best.get('pairAddress')}",
         "origin": ev, "price_usd": _f(best.get("priceUsd")), "mcap": _f(best.get("marketCap")) or _f(best.get("fdv")),
         "liq_usd": _f((best.get("liquidity") or {}).get("usd")),
@@ -377,7 +378,8 @@ def _gecko_pair(mint, pool, tok_attr=None):
             "volume": {k: _f((a.get("volume_usd") or {}).get(g), 0.0) for k, g in (("m5", "m5"), ("h1", "h1"), ("h24", "h24"))},
             "priceChange": {k: _f((a.get("price_change_percentage") or {}).get(k)) for k in ("m5", "h1", "h24")},
             "txns": {k: {"buys": (tx.get(k) or {}).get("buys", 0), "sells": (tx.get(k) or {}).get("sells", 0)} for k in ("m5", "h1")},
-            "pairCreatedAt": created_ms, "source": "gecko"}
+            "pairCreatedAt": created_ms, "source": "gecko",
+            "quoteToken": {"address": (((rel.get("quote_token") or {}).get("data") or {}).get("id") or "").replace("solana_", "") or None}}
 
 
 def gecko_pairs(mints):
