@@ -1016,6 +1016,19 @@ def test_fresh_only_mode_shadows_old_paths(desk, monkeypatch):
     assert "AIm1nt" in ai.state["open"]                        # Jack's manual buys still go through
 
 
+def test_watch_looks_reach_the_ai_without_a_call_score(desk, monkeypatch):
+    # Jack Dec 10 10:07 AM CT: durio +221% while every watch look was shadowed (no call_score on watch re-offers)
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 8, "watch_for": "", "rules_used": [], "value": 60,
+                                  "setup": "higher low", "exit_plan": "x", "reason": "x"}])
+    ai.cfg["fresh_lane"] = dict(ai.cfg["fresh_lane"], only=True)
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    ai._entry(dict(TOK, _src={"signal": "scan"}), {"coin": {}})
+    assert not ai.client.calls                                  # unscored scan call: still shadowed
+    ai._entry(dict(TOK, _src={"signal": "watch_entry"}), {"coin": {}})
+    assert ai.client.calls and "AIm1nt" in ai.state["open"]     # watch look: the AI judges it
+
+
 def test_big_old_coins_are_not_quick_flipped(desk, monkeypatch):
     # Jack Dec 10 7:48 AM CT: Quantum Pepe / Pois are holds for hours or days, not quick flips
     ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 8, "watch_for": "", "rules_used": [], "value": 60,
