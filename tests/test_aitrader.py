@@ -829,3 +829,15 @@ def test_buy_fills_at_fresh_live_price_when_quote_lags(desk, monkeypatch):
     p = ai.state["open"]["AIm1nt"]
     assert abs(p["entry_px"] - 1.20) < 1e-9
     assert ai.green_watch() == [] and not p.get("first_take")
+
+
+def test_buyer_burst_goes_in_at_half_size(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "watch_for": "", "rules_used": [], "reason": "x"}])
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    import desk.aitrader as A
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: {"live": True, "30s": {"buyers": 31, "sellers": 31},
+                                                               "5m": {"buyers": 38, "sellers": 34, "sol_bought": 27.6, "sol_sold": 22.9}})
+    ai._entry(dict(TOK), {"coin": {}})
+    p = ai.state["open"]["AIm1nt"]
+    assert abs(p["size_usd"] - 10.0) < 0.01 and "burst" in p["half"][0]
