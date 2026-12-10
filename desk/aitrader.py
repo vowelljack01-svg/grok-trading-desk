@@ -364,6 +364,14 @@ class AITrader:
         day = s.get("day_usd", 0.0) if s.get("day") == time.strftime("%Y-%m-%d", time.gmtime()) else 0.0
         return float(s.get("usd", 0.0)) >= self.cfg["monthly_usd"] or float(day) >= self.cfg["daily_usd"]
 
+    def pace_ahead(self):
+        """True when today's AI spend is ahead of an even pace through the UTC day (+10% slack): extra 'awake' calls wait,
+        so the daily cap is never hit and the core calls keep flowing all day."""
+        s = self.spend if self.spend.get("day") == time.strftime("%Y-%m-%d", time.gmtime()) else {}
+        g = time.gmtime()
+        frac = (g.tm_hour * 60 + g.tm_min + 60) / 1440.0
+        return float(s.get("day_usd", 0.0)) > self.cfg["daily_usd"] * min(1.0, frac + 0.1)
+
     def _book_spend(self, usage):
         usd = (usage.input_tokens * self.cfg["in_usd_per_m"] + usage.output_tokens * self.cfg["out_usd_per_m"]) / 1e6
         m, d = time.strftime("%Y-%m", time.gmtime()), time.strftime("%Y-%m-%d", time.gmtime())

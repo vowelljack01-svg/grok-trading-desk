@@ -124,3 +124,37 @@ def test_cooldown_two_minutes_closed_only(ldesk):
     assert ldesk.scan_cycle()["candidates"] == 0        # 2-min cooldown after exit
     advance(1.5)
     assert ldesk.scan_cycle()["candidates"] == 1
+
+
+def test_wide_call_for_awake_coin_without_momentum(ldesk):
+    add_coins(ldesk, 1)
+    m = next(iter(ldesk.md.toks))
+    ldesk.md.toks[m].update(chg_1h=-8.0, chg_5m=-3.0, vol_5m=4000.0, buys_5m=30, sells_5m=20, liq_usd=20000.0)
+    cands, rows = ldesk.scout.scan(ldesk.md.toks.values(), set(), set())
+    assert [c.signal["source"] for c in cands] == ["awake"]
+    ldesk.md.toks[m].update(buys_5m=10, sells_5m=30)   # sellers in front: not called
+    cands, _ = ldesk.scout.scan(ldesk.md.toks.values(), set(), set())
+    assert cands == []
+
+
+def test_universe_puts_trending_first(monkeypatch):
+    from desk import data
+    monkeypatch.setattr(data, "get_json", lambda url, ttl=None: {"pairs": [{"chainId": "solana", "dexId": "pumpswap",
+                        "baseToken": {"address": f"S{i}pump"}} for i in range(5)]} if "search" in url else
+                        ({"data": [{"relationships": {"base_token": {"data": {"id": "solana_Tpump"}}}}]} if "trending" in url else []))
+    data._GECKO_CACHE.clear()
+    ucfg = {"search_queries": ["x"], "gecko_sources": ["trending_pools?page=1"], "max_universe": 3, "pump_only": False}
+    mints, _, _ = data.discover(ucfg)
+    assert mints[0] == "Tpump" and len(mints) == 3
+
+
+def test_ai_pace_guard():
+    import time
+    from desk.aitrader import AITrader
+    a = AITrader.__new__(AITrader)
+    a.cfg = {"daily_usd": 1.2}
+    a.spend = {"day": time.strftime("%Y-%m-%d", time.gmtime()), "day_usd": 1.19}
+    g = time.gmtime()
+    assert a.pace_ahead() == ((g.tm_hour * 60 + g.tm_min + 60) / 1440.0 + 0.1 < 1.19 / 1.2)
+    a.spend = {"day": "2000-01-01", "day_usd": 5}
+    assert a.pace_ahead() is False

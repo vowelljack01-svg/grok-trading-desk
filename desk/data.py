@@ -497,7 +497,10 @@ def discover(ucfg, extra_mints=()):
     if len(LAST_SRC) > 20000:
         LAST_SRC.clear()
     LAST_SRC.update(mints)
-    return list(mints)[: ucfg.get("max_universe", 90)], src, errs
+    # MOVERS FIRST (Jack Dec 9 6:45 PM CT "missing tons of opportunities"): the universe cap used to cut the gecko
+    # trending/gainer lists, which were added last. Migrations and trending pools now go first, then the rest.
+    order = sorted(mints, key=lambda m: 0 if mints[m] == "pumpportal:migration" else 1 if "trending" in mints[m] else 2)
+    return order[: ucfg.get("max_universe", 90)], src, errs
 
 
 CANDLE_TTL_S = 50          # one 1m-candle fetch per pool serves the entry brain, waitlist and open-position wick checks

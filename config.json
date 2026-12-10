@@ -12,7 +12,7 @@
     "snapshot_retention_days": 3
   },
   "universe": {
-    "max_universe": 250,
+    "max_universe": 400,
     "search_queries": [
       "pumpfun",
       "pumpswap",
@@ -63,7 +63,14 @@
     "max_candidates_per_cycle": 30,
     "cooldown_minutes": 2,
     "cooldown_basis": "closed_trades",
-    "max_new_entries_per_cycle": 4
+    "max_new_entries_per_cycle": 4,
+    "wide_calls": {
+      "on": true,
+      "min_vol_5m": 1500,
+      "min_txns_5m": 20,
+      "min_buy_ratio": 0.9,
+      "min_liq": 8000
+    }
   },
   "filters": {
     "graduated": {
