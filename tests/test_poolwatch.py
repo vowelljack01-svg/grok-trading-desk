@@ -37,3 +37,27 @@ def test_want_needs_a_pair_and_is_capped(monkeypatch):
     monkeypatch.setattr(pw, "start", lambda: None)
     assert pw.want("MINT", None) is False
     assert pw.want("MINT", "PAIR") is True
+
+
+def test_rpc_error_body_raises_instead_of_null(monkeypatch):
+    import io, json as _j
+    from desk import poolwatch as pw
+    w = pw.PoolWatch(None, {"rpc_http_fallbacks": []})
+    monkeypatch.setattr(pw.urllib.request, "urlopen",
+                        lambda req, timeout=10: io.BytesIO(_j.dumps({"error": {"code": -32005, "message": "rate limited"}}).encode()))
+    try:
+        w._rpc("getSignaturesForAddress", ["x"])
+        assert False, "should raise"
+    except RuntimeError as e:
+        assert "rate limited" in str(e)
+
+
+def test_find_vaults_usdc_pool():
+    from desk import poolwatch as pw
+    usdc = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+    tx = {"transaction": {"message": {"accountKeys": ["payer", "a1", "a2", "v1", "v2"]}},
+          "meta": {"postTokenBalances": [
+              {"accountIndex": 1, "mint": "COIN", "owner": "payer"},
+              {"accountIndex": 3, "mint": "COIN", "owner": "pool"},
+              {"accountIndex": 4, "mint": usdc, "owner": "pool"}]}}
+    assert pw.find_vaults(tx, "COIN") == ("v1", "v2")

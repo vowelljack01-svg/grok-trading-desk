@@ -18,6 +18,7 @@ log = logging.getLogger("desk.poolwatch")
 
 WSOL = "So11111111111111111111111111111111111111112"
 DEFAULTS = {"enabled": True, "mode": "shadow", "rpc_http": "https://api.mainnet-beta.solana.com",
+            "rpc_http_fallbacks": ["https://solana-rpc.publicnode.com"],
             "rpc_ws": "wss://api.mainnet-beta.solana.com", "max_pools": 10, "ttl_min": 30, "log_every_s": 60}
 
 
@@ -33,11 +34,15 @@ def find_vaults(tx, mint):
             own, mt, ix = b.get("owner"), b.get("mint"), b.get("accountIndex")
             if not own or own == payer or ix is None or ix >= len(pk):
                 continue
-            if mt in (mint, WSOL):
-                by_owner.setdefault(own, {})[mt] = pk[ix]
+            by_owner.setdefault(own, {})[mt] = pk[ix]
+        # prefer a SOL pool; else any second mint the same owner holds (USDC/USD1 pools)
         for own, d in by_owner.items():
             if mint in d and WSOL in d:
                 return d[mint], d[WSOL]
+        for own, d in by_owner.items():
+            if mint in d and len(d) == 2:
+                q = [k for k in d if k != mint][0]
+                return d[mint], d[q]
     except Exception:
         return None
     return None
@@ -93,20 +98,42 @@ class PoolWatch:
 
     # ------------------------------------------------------------ RPC
     def _rpc(self, method, params):
+        """JSON-RPC call; tries the main endpoint then the fallbacks. Raises with the last error (an RPC error body
+        used to come back as result None, which logged as 'vaults: null' with no reason)."""
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
-        req = urllib.request.Request(self.cfg["rpc_http"], data=body, headers={"content-type": "application/json"})
-        with urllib.request.urlopen(req, timeout=10) as r:
-            return json.loads(r.read().decode()).get("result")
+        last = None
+        for url in [self.cfg["rpc_http"]] + list(self.cfg.get("rpc_http_fallbacks") or []):
+            try:
+                req = urllib.request.Request(url, data=body, headers={"content-type": "application/json"})
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    out = json.loads(r.read().decode())
+                if out.get("error"):
+                    last = f"{url.split('/')[2]}: {str(out['error'])[:80]}"
+                    continue
+                return out.get("result")
+            except Exception as e:
+                last = f"{url.split('/')[2]}: {str(e)[:80]}"
+        raise RuntimeError(last or "no rpc")
 
-    def resolve(self, mint, pair):
-        sigs = self._rpc("getSignaturesForAddress", [pair, {"limit": 5}]) or []
+    def resolve(self, mint, pair, diag=None):
+        diag = diag if diag is not None else {}
+        sigs = self._rpc("getSignaturesForAddress", [pair, {"limit": 10}]) or []
+        diag["sigs"] = len(sigs)
+        diag["txs"] = 0
         for s in sigs:
             if s.get("err"):
                 continue
             tx = self._rpc("getTransaction", [s["signature"], {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 0}])
-            v = find_vaults(tx or {}, mint)
+            if not tx:
+                continue
+            diag["txs"] += 1
+            v = find_vaults(tx, mint)
             if v:
                 return v
+            if "mints" not in diag:   # what the first tx held, to see why no vault pair matched
+                diag["mints"] = sorted({(b.get("mint") or "")[:6] for b in (tx.get("meta") or {}).get("postTokenBalances") or []})
+            if diag["txs"] >= 5:
+                break
         return None
 
     # ------------------------------------------------------------ stream
@@ -188,13 +215,14 @@ class PoolWatch:
             with self.lock:
                 if mint in self.pools or len(self.pools) >= int(self.cfg["max_pools"]):
                     continue
+            diag = {}
             try:
-                v = self.resolve(mint, pair)
+                v = self.resolve(mint, pair, diag)
             except Exception as e:
-                log.info("POOL_WATCH %s", json.dumps({"mint": mint, "pair": pair, "vaults": None, "error": str(e)[:80]}))
+                log.info("POOL_WATCH %s", json.dumps({"mint": mint, "pair": pair, "vaults": None, "error": str(e)[:120], **diag}))
                 continue
             if not v:
-                log.info("POOL_WATCH %s", json.dumps({"mint": mint, "pair": pair, "vaults": None}))
+                log.info("POOL_WATCH %s", json.dumps({"mint": mint, "pair": pair, "vaults": None, **diag}))
                 continue
             with self.lock:
                 self.pools[mint] = {"pair": pair, "t0": time.time(), "coin_v": v[0], "sol_v": v[1], "sol": None,
