@@ -285,9 +285,25 @@ def board_card(desk, title=None, open_rows=None):
             out.append(f"📣 <b>CALL BOT</b>: {C.get('offered', 0)} calls to the AI today · AI bought {C.get('bought', 0)}")
             continue
         wr = f" · {side['today_win_rate']}% won" if side["today_win_rate"] is not None else ""
-        out.append(f"{icon} <b>{side['name'].upper()}</b>: <b>{_m(side['today_pnl_usd'])}</b> today · {side['today_trades']} trades{wr}"
-                   + (f" · total {_m(side['total_pnl_usd'])}" if side.get("total_pnl_usd") is not None else ""))
+        lh, l10, p10 = side.get("last_hour"), side.get("last10"), side.get("prev10")
+        out.append(f"{icon} <b>{side['name'].upper()}</b>: <b>{_m(side['today_pnl_usd'])}</b> today · {side['today_trades']} trades{wr}")
+        if lh is not None or l10:
+            bits = []
+            if lh is not None:
+                bits.append(f"last hour <b>{_m(lh['pnl_usd'])}</b> ({lh['trades']} trades)" if lh.get("trades") else "last hour: no trades")
+            if l10:
+                bits.append(f"last 10 <b>{_m(l10['pnl_usd'])}</b> ({l10['wins']} won)")
+            out.append("   " + " · ".join(bits))
+            if l10 and p10 and l10["trades"] >= 10 and p10["trades"] >= 10:
+                d = l10["pnl_usd"] - p10["pnl_usd"]
+                out.append("   " + ("📈 getting better" if d > 0.5 else "📉 slipping" if d < -0.5 else "➡️ steady")
+                           + f" vs the 10 before ({_m(p10['pnl_usd'])})")
+        elif side.get("total_pnl_usd") is not None:
+            out.append(f"   total {_m(side['total_pnl_usd'])}")
         if side["open"]:
             out.append("   open: " + ", ".join(f"{o['symbol']} {o['pnl_pct']:+.0f}%" for o in side["open"][:6]
                                                 if o.get("pnl_pct") is not None))
+    ai = b.get("ai") or {}
+    if ai.get("total_pnl_usd") is not None:
+        out.append(f"<i>all-time AI wallet {_m(ai['total_pnl_usd'])}</i>")
     return "\n".join(out)
