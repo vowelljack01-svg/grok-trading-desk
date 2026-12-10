@@ -1012,6 +1012,26 @@ class AITrader:
                 ag = tok.get("pair_age_min")
                 ym = c.get("young_watch_min")
                 trig = None if (ym and ag is not None and float(ag) < float(ym)) else self.watch_trigger(tok, w, tv)
+                # STEADY CLIMB vs POP (Grok #8 23:04Z, $3-10k curve coins <=10 min old, n576, both halves): price 1.2x+
+                # since the call with buys_5m up <150 reached +100% 34-42% vs 13-16%, pop rate 4-11%; buys_5m up 150+
+                # popped and died 21-24% vs 1-4%. bob/Caesar/FREEMAP were the steady kind, read as "asleep" at 30.
+                # A note and a re-look on young curve coins, never a gate. Logged src.climb = steady|pop.
+                climb = None
+                try:
+                    if (tok.get("stage") == "bonding_curve" and ag is not None and float(ag) < 45 and w.get("px0")):
+                        b5 = float(tok.get("buys_5m") or 0)
+                        if w.get("b5_0") is None:
+                            w["b5_0"] = b5
+                        db = b5 - float(w["b5_0"])
+                        climb = "pop" if db >= 150 else "steady" if px / w["px0"] >= 1.2 else None
+                        w["climb"], w["climb_db"] = climb, int(db)
+                except (TypeError, ValueError, ZeroDivisionError):
+                    climb = None
+                if (not trig and climb == "steady" and not w.get("steady_asked")
+                        and not (ym and ag is not None and float(ag) < float(ym))):
+                    w["steady_asked"] = True
+                    trig = (f"steady climb: price {(px / w['px0'] - 1) * 100:+.0f}% since the call with buys_5m up only "
+                            f"{w['climb_db']} (no spike)")
                 if trig:
                     w["looks"] += 1
                     w["last_look"] = now
@@ -1081,8 +1101,20 @@ class AITrader:
                 if tell.get("tell"):
                     note += (" ENTRY TELL IS ON: buyers lead, the money is accelerating from 3+ wallets and price is at a new "
                              "watch high. That is an entry even when the 5m SOL lead is under 1.5x: the level lags the turn.")
+            if w.get("climb") == "steady":
+                note += (" STEADY CLIMB (young curve coin): price is up 1.2x+ since the call while buys_5m rose under 150, so "
+                         "this is a steady climb, not a spike. In our data this kind reached +100% about 3x as often as the "
+                         "rest (34-42% vs 13-16%) and rarely popped and died. 'Asleep' or quiet X is NOT a negative here: "
+                         "bob, Caesar and FREEMAP looked asleep and ran 13-33x. Unless you see a real problem (sellers "
+                         "dumping, rug signs), this is a small BUY at 50 with the setup 'steady young climb'.")
+            elif w.get("climb") == "pop":
+                note += (f" SPIKE WARNING (young curve coin): buys_5m jumped {w.get('climb_db')} since the call. In our data "
+                         "this kind popped and then fell -60% or worse 21-24% of the time. If you buy, smallest size and "
+                         "sell all into the first green; no hold.")
             src = dict(w.get("src") or {})
             src["signal"] = "watch_entry"
+            if w.get("climb"):
+                src["climb"] = w["climb"]
             if tell:
                 src["tell"] = bool(tell.get("tell"))
             try:   # watch_hi_pct (Grok #8 22:44Z): price now vs the watch's high, in % points since the watch began
