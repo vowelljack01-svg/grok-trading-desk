@@ -82,14 +82,23 @@ def test_honeypot_and_tax_skip_and_copy_setup():
     assert len(w.calls) == 3 and w.calls[0][1:] == (10.0, 5.0)
 
 
-def test_arb_unchecked_still_trades():
+def test_arb_is_rug_checked_by_goplus_and_unknown_chains_never_trade(monkeypatch):
+    # NO RUGS (Jack Dec 9 8:14 PM CT): Arbitrum used to trade "unchecked"
     from desk import copycat
     copycat.reset()
-    assert mc.honeypot("arb", "0x1") == (True, {"unchecked": True})
+    assert mc.honeypot("zzz", "0x1") == (False, {"unchecked": True})
+    ok_d = {"result": {"0xarb": {"is_honeypot": "0", "sell_tax": "0.02", "buy_tax": "0"}}}
+    bad_d = {"result": {"0xarb": {"is_honeypot": "0", "cannot_sell_all": "1", "sell_tax": "0"}}}
+    assert mc.goplus_verdict(ok_d, "0xARB")[0] is True
+    assert mc.goplus_verdict(bad_d, "0xarb") == (False, {"goplus": "ok", "flags": ["cannot_sell_all"], "buy_tax": 0.0, "sell_tax": 0.0})
+    assert mc.goplus_verdict({"result": {}}, "0xarb")[0] is False
+    assert mc.goplus_verdict({"result": {"0xarb": {"sell_tax": "0.25"}}}, "0xarb")[0] is False
+    monkeypatch.setattr(mc, "goplus", lambda chain, token, timeout=10: mc.goplus_verdict(ok_d, token))
     m = mc.MultiChain(desk=None)
     api = FakeAPI()
     assert m.paper_trade([good(chain="arbitrum", addr="0xarb")], api=api) == ["0xarb"]
-    assert api.orders[0]["tag"] == "mc_runner;tax=0;hp=unchecked"
+    assert api.orders[0]["tag"] == "mc_runner;tax=2;hp=goplus"
+    assert mc.CHAIN_MAP["polygon"] == "polygon" and mc.CHAIN_MAP["avalanche"] == "avax"
 
 
 def test_gecko_feed_meme_filter_and_micro_buy_guard():

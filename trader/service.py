@@ -15,7 +15,7 @@ log = logging.getLogger("trader.service")
 
 def build_engine(store=None, notify=None):
     venues = {"sol": Jupiter()}
-    for c in os.environ.get("TRADER_EVM_CHAINS", "base,bsc,eth,arb").split(","):
+    for c in os.environ.get("TRADER_EVM_CHAINS", "base,bsc,eth,arb,polygon,avax,op,sonic").split(","):
         c = c.strip()
         if c in CHAINS:
             venues[c] = Kyber(c)
