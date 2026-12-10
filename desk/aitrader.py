@@ -1428,6 +1428,16 @@ class AITrader:
             notes_.append(f"buyer burst: {b30_} of {b5_} 5m buyers came in the last 30 s (Dec 9: bursts held both rugs)")
         if tok.get("stage") == "bonding_curve" and not fresh_call:
             notes_.append("not bonded yet and not a fresh launch: curve coins mid-life lost the most Dec 9-10")
+        s30_ = lt0.get("30s") or {}
+        sellers_ahead = (tok.get("stage") == "bonding_curve"
+                         and float(s30_.get("sol_sold") or 0) > float(s30_.get("sol_bought") or 0))
+        tok["_sellers_ahead"] = bool(sellers_ahead)
+        if sellers_ahead:
+            # SELLERS AHEAD ON A CURVE COIN (Grok #8 17:41Z, scanner snapshots, held out-of-sample: +15% first 25-30% vs
+            # 50-58% when buyers lead; never green ~50% vs ~23%). Not a skip: the AI sees it and times or sizes the entry.
+            notes_.append(f"sellers ahead on the last 30 s ({float(s30_.get('sol_sold') or 0):.1f} SOL sold vs "
+                          f"{float(s30_.get('sol_bought') or 0):.1f} bought): on curve coins this entry hit +15% first about "
+                          "half as often as a buyers-ahead entry; WATCH for the first look where buyers lead, or size small")
         if notes_:
             snap["size_notes"] = notes_
         self._pipe("ai_asked")
@@ -1877,7 +1887,7 @@ class AITrader:
                  "src": tok.get("_src") or {}, "x": x, "size_pct": size_pct, "dev_seller": bool(dev_seller), "half": list(half_why or []),
                  "rules_used": tok.get("_rules_used") or [], "tape_at_buy": tape or {}, "reoffer": tok.get("_reoffer", 0),
                  "value": tok.get("_value"), "exit_plan": tok.get("_exit_plan"), "story": tok.get("_story"), "setup": tok.get("_setup"),
-                 "age0": tok.get("pair_age_min"), "stage0": tok.get("stage"), "act0": activity(tok), "chg5_0": tok.get("chg_5m"), "chg1h_0": tok.get("chg_1h"), "mcap0": tok.get("mcap"),
+                 "sellers_ahead": tok.get("_sellers_ahead"), "age0": tok.get("pair_age_min"), "stage0": tok.get("stage"), "act0": activity(tok), "chg5_0": tok.get("chg_5m"), "chg1h_0": tok.get("chg_1h"), "mcap0": tok.get("mcap"),
                  "dev_net_sol": _dev_net(tape), "dev_sold0": ((tape or {}).get("dev") or {}).get("sold_sol")
                  if isinstance((tape or {}).get("dev"), dict) else None,
                  "tape0": {k: (tape or {}).get(k) for k in ("30s", "5m", "new_buyers_10m", "dev") if (tape or {}).get(k) is not None}}
@@ -2489,7 +2499,7 @@ class AITrader:
                    "x_heat": (p.get("x") or {}).get("heat"), "size_pct": p.get("size_pct"), "half": p.get("half") or [],
                    "dev_net_sol": p.get("dev_net_sol"), "dev_seller": p.get("dev_seller"),
                    "rules_used": p.get("rules_used") or [], "pair_age_min": p.get("age0"), "stage": p.get("stage0"), "activity": p.get("act0"),
-                   "reoffer": p.get("reoffer", 0), "chg1h_0": p.get("chg1h_0"), "mcap0": p.get("mcap0"), "tape0": p.get("tape0") or {}, "chg5_0": p.get("chg5_0"),
+                   "reoffer": p.get("reoffer", 0), "sellers_ahead": p.get("sellers_ahead"), "chg1h_0": p.get("chg1h_0"), "mcap0": p.get("mcap0"), "tape0": p.get("tape0") or {}, "chg5_0": p.get("chg5_0"),
                    "entry_px": p.get("entry_px"), "exit_px": px, "url": p.get("url"), "pair": p.get("pair"),
                    "x": p.get("x"), "hold_shadow": p.get("hold_shadow"), "liq0": p.get("liq0"), "value": p.get("value"), "exit_plan": p.get("exit_plan"), "story": p.get("story"), "setup": p.get("setup"), "mfe_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1)}
             # grading (Grok #8): rugs count at -99% on the part still held, same as the rules bot's scorecard
