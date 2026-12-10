@@ -866,5 +866,30 @@ def test_half_size_on_curve_and_late_runs(desk, monkeypatch):
     p = ai.state["open"]["AIm1nt"]
     assert p["size_usd"] < full * 0.6 and "bonding-curve coin" in p["half"]
     ai.state["open"].clear()
-    ai._entry(dict(TOK, stage="graduated", chg_1h=420), {"coin": {}})
+    ai._entry(dict(TOK, stage="graduated", chg_1h=420, _src={"signal": "watch_entry"}), {"coin": {}})
     assert any("1h" in h for h in ai.state["open"]["AIm1nt"]["half"])
+
+
+def test_pumped_coin_goes_to_watch_not_bought(desk, monkeypatch):
+    # Jack Dec 10 6:04 AM CT "Why would you buy coins that have already pumped"
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 8, "watch_for": "", "rules_used": [], "reason": "x"}])
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    ai._entry(dict(TOK, chg_1h=180, chg_5m=4), {"coin": {}})
+    assert "AIm1nt" not in ai.state["open"]
+    w = ai.state["watch"]["AIm1nt"]
+    assert w["pumped"]
+    tok = dict(TOK, chg_5m=8, buys_5m=400, sells_5m=150)
+    w["lo"] = -10.0
+    assert AITrader.watch_trigger(tok, w) is None          # only -10% from the pump: no re-offer
+    w["lo"] = -30.0
+    tok["price_usd"] = w["px0"] * 0.80
+    assert AITrader.watch_trigger(tok, w)                   # pulled back 30% and bouncing: offered again
+
+
+def test_pumped_5m_candle_also_waits(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 8, "watch_for": "", "rules_used": [], "reason": "x"}])
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    ai._entry(dict(TOK, chg_1h=20, chg_5m=40), {"coin": {}})
+    assert "AIm1nt" not in ai.state["open"] and ai.state["watch"]["AIm1nt"]["pumped"]

@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"chg_1h": 100.0, "chg_5m": 25.0, "pullback_pct": -25.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -605,6 +605,8 @@ class AITrader:
     def watch_trigger(tok, w, tv=None):
         """Cheap code check between AI looks (no AI spend): is the entry the AI is waiting for showing up?
         momentum starting = coin awake, 5m green but not vertical (+3..+20%), buyers 55%+; or a bounce off the watch low."""
+        if w.get("pumped") and float(w.get("lo", 0)) > float(w.get("pullback_pct", -25.0)):
+            return None   # already-pumped coin: no re-offer until it has pulled back (Jack Dec 10 6:04 AM CT)
         # BUY ACCELERATION (Grok #8 23:24Z): the flow comes before the candle. Last 30 s of buying >= 2x the 5-min pace,
         # 1+ SOL, buyers at least matching sellers, and the pool no smaller than when the watch started.
         if isinstance(tv, dict) and tv.get("live") and isinstance(tv.get("30s"), dict) and isinstance(tv.get("5m"), dict):
@@ -846,6 +848,33 @@ class AITrader:
             log.info("AI_RUG_BLOCK %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "why": why_rug}))
             if why_rug.startswith("no live tape"):
                 self._pool_watch(tok)   # shadow: watch the pool so blind coins can get a tape (desk/poolwatch.py)
+            return
+        # NO CHASING PUMPS (Jack Dec 10 6:04 AM CT "Why would you buy coins that have already pumped"). Dec 10 overnight:
+        # coins already +300% in 1h at entry were -$2.76/trade, and watch re-offers of coins first called on a +25% 5m
+        # candle were 38 trades -$91.69. A coin already up 100%+ in 1h or 25%+ in 5m is never bought on the call: it goes
+        # on the watchlist, and comes back only after a real pullback (pullback_pct from the call price) and a bounce.
+        pw = self.cfg.get("pump_watch") or {}
+        sig = (tok.get("_src") or {}).get("signal")
+        try:
+            c1h, c5m = float(tok.get("chg_1h") or 0), float(tok.get("chg_5m") or 0)
+        except (TypeError, ValueError):
+            c1h = c5m = 0.0
+        if (pw and sig not in ("manual", "desk_call", "watch_entry")
+                and (c1h >= float(pw.get("chg_1h", 1e9)) or c5m >= float(pw.get("chg_5m", 1e9)))):
+            m_ = tok["mint"]
+            with self.lock:
+                w = self.state["watch"].get(m_)
+                if w is None and len(self.state["watch"]) < int(self.cfg["watch_max"]):
+                    w = self.state["watch"][m_] = {
+                        "symbol": tok.get("symbol"), "t0": time.time(), "px0": tok["price_usd"], "liq0": tok.get("liq_usd"),
+                        "looks": 0, "last_look": 0.0, "hi": 0.0, "lo": 0.0,
+                        "watch_for": f"already pumped (1h {c1h:+.0f}%, 5m {c5m:+.0f}%): wait for a {abs(float(pw.get('pullback_pct', -25))):.0f}%+ pullback and a floor",
+                        "src": {k: v for k, v in (tok.get("_src") or {}).items() if k != "score_parts"}}
+                if w is not None:
+                    w["pumped"] = True
+                    w["pullback_pct"] = float(pw.get("pullback_pct", -25.0))
+            log.info("AI_PUMP_WATCH %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "chg_1h": c1h, "chg_5m": c5m}))
+            self._nope("pump_watch")
             return
         # YOUNG LAUNCHES WAIT (Jack Dec 9 5:46 PM CT "dial in these trades"): since 5 PM, 6 buys under 5 min old = 0 wins,
         # -$38.10 (Every, Neuralese, SpiderMan, SATOSHI, Huandog, Vyro); 9-22 min old 4/4 green. Earlier today <5 min:
