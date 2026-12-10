@@ -948,6 +948,18 @@ class AITrader:
             # with tape0 that was 6 trades, -$35.89, with both rugs (DEADFRESH 31 of 38 buyers in 30 s, Cupsey); the
             # other 19 were -$4.18 with 0 rugs. In-sample, n=6: half size, not a skip.
             half.append(f"buyer burst ({b30} of {b5} 5m buyers in the last 30 s)")
+        if tok.get("stage") == "bonding_curve":
+            # CURVE COINS (Dec 9: 31 scan buys -$71; Dec 10 overnight: 49 trades -$113.26 = -$2.31/trade vs graduated
+            # -$0.94, over half the night's loss on a third of the trades). Not a skip: half size.
+            half.append("bonding-curve coin")
+        try:
+            c1h = float(tok.get("chg_1h") or 0)
+        except (TypeError, ValueError):
+            c1h = 0.0
+        if c1h >= 300:
+            # LATE TO THE RUN (Dec 10 overnight: coins already +300% in 1h at entry = 17 trades -$2.76/trade, the worst
+            # 1h bucket; coins red on the hour were the best at -$0.50). Not a skip: half size.
+            half.append(f"already +{c1h:.0f}% in 1h")
         with self.lock:
             lost_before = any(r.get("mint") == tok.get("mint") and float(r.get("pnl_usd") or 0) < 0
                               for r in self.state.get("closed", [])[-300:])
@@ -1047,7 +1059,7 @@ class AITrader:
                  "last_seen": time.time(), "high": tok["price_usd"], "asks": [], "dipped": False,
                  "src": tok.get("_src") or {}, "x": x, "size_pct": size_pct, "dev_seller": bool(dev_seller), "half": list(half_why or []),
                  "rules_used": tok.get("_rules_used") or [], "tape_at_buy": tape or {}, "reoffer": tok.get("_reoffer", 0),
-                 "age0": tok.get("pair_age_min"), "stage0": tok.get("stage"), "act0": activity(tok), "chg5_0": tok.get("chg_5m"),
+                 "age0": tok.get("pair_age_min"), "stage0": tok.get("stage"), "act0": activity(tok), "chg5_0": tok.get("chg_5m"), "chg1h_0": tok.get("chg_1h"),
                  "dev_net_sol": _dev_net(tape), "dev_sold0": ((tape or {}).get("dev") or {}).get("sold_sol")
                  if isinstance((tape or {}).get("dev"), dict) else None,
                  "tape0": {k: (tape or {}).get(k) for k in ("30s", "5m", "new_buyers_10m", "dev") if (tape or {}).get(k) is not None}}
@@ -1446,7 +1458,7 @@ class AITrader:
                    "x_heat": (p.get("x") or {}).get("heat"), "size_pct": p.get("size_pct"), "half": p.get("half") or [],
                    "dev_net_sol": p.get("dev_net_sol"), "dev_seller": p.get("dev_seller"),
                    "rules_used": p.get("rules_used") or [], "pair_age_min": p.get("age0"), "stage": p.get("stage0"), "activity": p.get("act0"),
-                   "reoffer": p.get("reoffer", 0), "tape0": p.get("tape0") or {}, "chg5_0": p.get("chg5_0"),
+                   "reoffer": p.get("reoffer", 0), "chg1h_0": p.get("chg1h_0"), "tape0": p.get("tape0") or {}, "chg5_0": p.get("chg5_0"),
                    "x": p.get("x"), "liq0": p.get("liq0"), "mfe_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1)}
             # grading (Grok #8): rugs count at -99% on the part still held, same as the rules bot's scorecard
             if reason.startswith("safety: rug") or reason.startswith("safety: pool drained"):

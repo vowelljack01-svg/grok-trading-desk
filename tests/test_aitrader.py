@@ -853,3 +853,18 @@ def test_green_watch_protects_a_trade_that_was_plus_8(desk, monkeypatch):
     assert _tick(ai, led, 1.03) == []                  # pulling back, still green: hold
     assert _tick(ai, led, 0.995) == ["AIm1nt"] and "AIm1nt" not in ai.state["open"]
     assert ai.state["closed"][-1]["exit_reason"].startswith("protect: was +9%")
+
+
+def test_half_size_on_curve_and_late_runs(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 8, "watch_for": "", "rules_used": [], "reason": "x"}] * 3)
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    ai._entry(dict(TOK, stage="graduated", chg_1h=50), {"coin": {}})
+    full = ai.state["open"]["AIm1nt"]["size_usd"]
+    ai.state["open"].clear()
+    ai._entry(dict(TOK, stage="bonding_curve", chg_1h=50), {"coin": {}})
+    p = ai.state["open"]["AIm1nt"]
+    assert p["size_usd"] < full * 0.6 and "bonding-curve coin" in p["half"]
+    ai.state["open"].clear()
+    ai._entry(dict(TOK, stage="graduated", chg_1h=420), {"coin": {}})
+    assert any("1h" in h for h in ai.state["open"]["AIm1nt"]["half"])
