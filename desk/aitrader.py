@@ -1430,14 +1430,24 @@ class AITrader:
             notes_.append("not bonded yet and not a fresh launch: curve coins mid-life lost the most Dec 9-10")
         s30_ = lt0.get("30s") or {}
         curve_ = tok.get("stage") == "bonding_curve"
+        # fresh ~180 s flow at the ask (Grok #8 17:46Z: flow fields were only set at scan time, stale on watch looks);
+        # no fresh flow = unknown (None), so the grade keeps three groups: sellers / buyers / unknown
+        fb_ = fs_ = None
         try:
-            fb_, fs_ = tok.get("flow_buy_sol"), tok.get("flow_sell_sol")
-            sa_flow = curve_ and fb_ is not None and fs_ is not None and float(fs_) > float(fb_)
+            sm_ = getattr(self.desk, "smart", None)
+            fr_ = sm_.features(tok) if sm_ is not None and hasattr(sm_, "features") else {}
+            if fr_.get("flow_buy_sol") is not None:
+                fb_, fs_ = fr_.get("flow_buy_sol"), fr_.get("flow_sell_sol")
+                tok.update({k: fr_[k] for k in ("flow_buy_sol", "flow_sell_sol", "flow_n", "flow_buyers") if k in fr_})
+        except Exception:
+            pass
+        try:
+            sa_flow = (float(fs_) > float(fb_)) if (curve_ and fb_ is not None and fs_ is not None) else (None if curve_ else False)
         except (TypeError, ValueError):
-            sa_flow = False
+            sa_flow = None
         sa_30s = curve_ and float(s30_.get("sol_sold") or 0) > float(s30_.get("sol_bought") or 0)
         # both windows logged for the grade (Grok #8 17:44Z: the tested split was the scanner's ~180 s flow, not 30 s)
-        tok["_sellers_ahead"] = {"flow": bool(sa_flow), "30s": bool(sa_30s)}
+        tok["_sellers_ahead"] = {"flow": sa_flow, "30s": bool(sa_30s)}
         if sa_flow:
             # SELLERS AHEAD ON A CURVE COIN (Grok #8 17:41Z, scanner flow window, held out-of-sample: +15% first 25-30% vs
             # 50-58% when buyers lead; never green ~50% vs ~23%). Not a skip: the AI sees it and times or sizes the entry.

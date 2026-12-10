@@ -179,10 +179,21 @@ def test_sellers_ahead_on_curve_coin_is_a_note_and_logged(desk, monkeypatch):
     ai = _live_ai(desk, monkeypatch, [buy])
     tape = dict(TAPE, **{"30s": {"buyers": 6, "sellers": 4, "sol_bought": 2.0, "sol_sold": 5.0}})
     monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(tape))
-    ai._entry(dict(COIN, stage="bonding_curve", flow_buy_sol=3.0, flow_sell_sol=7.0,
+    desk.smart = type("S", (), {"features": lambda self, tok: {"flow_buy_sol": 3.0, "flow_sell_sol": 7.0}})()
+    ai._entry(dict(COIN, stage="bonding_curve", flow_buy_sol=9.0, flow_sell_sol=1.0,   # stale scan values: ignored
                    _src={"signal": "scan", "call_score": 60}), {"coin": {}})
     assert "sellers ahead on the recent flow" in json.dumps(ai.client.calls[0]["messages"])
     p = ai.state["open"][COIN["mint"]]
     assert p["sellers_ahead"] == {"flow": True, "30s": True}
     ai.close(COIN["mint"], "test")
     assert ai.state["closed"][-1]["sellers_ahead"]["flow"] is True
+
+
+
+def test_sellers_ahead_unknown_without_fresh_flow(desk, monkeypatch):
+    buy = {"action": "BUY", "value": 60, "setup": "base", "story_score": 30, "mode": "flip", "size_pct": 4,
+           "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x"}
+    ai = _live_ai(desk, monkeypatch, [buy])
+    desk.smart = type("S", (), {"features": lambda self, tok: {"sm_n": 0}})()
+    ai._entry(dict(COIN, stage="bonding_curve", _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    assert ai.state["open"][COIN["mint"]]["sellers_ahead"]["flow"] is None
