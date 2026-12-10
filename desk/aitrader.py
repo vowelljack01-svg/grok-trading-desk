@@ -258,9 +258,12 @@ def tape_view(desk, mint, now=None):
             dev = st.get("dev")
             dp = dict(led.pos.get((dev, mint)) or {}) if dev else {}
             last = st.get("last") or 0
+            pool_sol = st.get("liq_sol")
     except Exception:
         return {}
     out = {"live": True, "last_trade_s_ago": round(now - last, 1), "trades_seen": len(flow)}
+    if pool_sol is not None:
+        out["pool_sol"] = round(float(pool_sol), 2)   # curve: real SOL in the bonding curve (bonds at ~85 SOL)
     for lab, win in (("30s", 30), ("5m", 300)):
         b = s_ = 0.0
         bw, sw = set(), set()
@@ -1556,17 +1559,37 @@ class AITrader:
         # for the AI (wait for the burst to get sold into and hold), never a gate. Logged on src.thin_burst.
         try:
             t30_ = ((snap.get("live_tape") or {}).get("30s") or {})
-            thin_ = (int(t30_.get("sellers") or 0) == 0 and 0 < int(t30_.get("buyers") or 0) <= 9
-                     and float(t30_.get("sol_bought") or 0) >= 2)
+            # Grok #8 22:00Z (182 trades with tape0): one-sided = sold <= 0.2x bought; two-sided 0.2-0.6x was the cleanest
+            # mix (n39, hit +15% 44%, never green 8%)
+            thin_ = (float(t30_.get("sol_sold") or 0) <= 0.2 * float(t30_.get("sol_bought") or 0)
+                     and 0 < int(t30_.get("buyers") or 0) <= 9 and float(t30_.get("sol_bought") or 0) >= 2)
         except (TypeError, ValueError):
             thin_ = False
         if thin_:
             if isinstance(tok.get("_src"), dict):
                 tok["_src"]["thin_burst"] = True
             notes_.append(f"ONE-SIDED THIN BURST: {t30_.get('buyers')} wallets bought {t30_.get('sol_bought')} SOL in the "
-                          "last 30 s and nobody sold. Today every entry into a burst like this (4 of 4) dropped 10-30% within "
-                          "3 minutes once those wallets sold. Better entries came in two-sided flow: wait for the first "
-                          "sellers to hit it and the price to hold, unless the story is strong.")
+                          f"last 30 s and only {t30_.get('sol_sold')} SOL sold. Today every entry into a burst like this (4 of 4) "
+                          "dropped 10-30% within 3 minutes once those wallets sold. The cleanest entries come in two-sided "
+                          "flow (sold 0.2-0.6x of bought, buyers still leading 5m, price holding above the burst base): "
+                          "prefer WATCH for that look, unless the story is strong.")
+        # CURVE UNDER 1 H (Grok #8 22:00Z, 287 trades): -$223.92 of -$290.44, -$2.57/trade, 30% fast dumps, and sized
+        # BIGGER than graduated ($18.8 vs $15.6). Size note, not a gate; X talk or a holder spread adds size back.
+        try:
+            age_ = float(tok.get("pair_age_min") or 0)
+        except (TypeError, ValueError):
+            age_ = 0.0
+        if tok.get("stage") == "bonding_curve":
+            ps_ = (snap.get("live_tape") or {}).get("pool_sol") if isinstance(snap.get("live_tape"), dict) else None
+            if ps_ is not None and isinstance(tok.get("_src"), dict):
+                tok["_src"]["bonded_pct"] = round(min(100.0, float(ps_) / 85.0 * 100), 1)
+            if age_ < 60:
+                if isinstance(tok.get("_src"), dict):
+                    tok["_src"]["young_curve"] = True
+                notes_.append("YOUNG CURVE COIN (under 1 h on the bonding curve): over our last 287 trades this group lost "
+                              "most of the money (-$2.57 per trade, 30% dumped -20% within 3 min). Size it at about 0.6x "
+                              "of a graduated coin's size; real X talk or a wide holder spread can earn the size back. "
+                              "Missing X is not a reason to skip.")
         try:
             t5_ = ((snap.get("live_tape") or {}).get("5m") or {})
             nb_, sb_ = int(t5_.get("buyers") or 0), float(t5_.get("sol_bought") or 0)

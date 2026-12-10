@@ -235,6 +235,23 @@ def test_one_sided_thin_burst_is_a_note_not_a_gate(desk, monkeypatch):
     assert ai.client.calls and "ONE-SIDED THIN BURST" in str(ai.client.calls[0])
 
 
+def test_young_curve_coin_gets_a_size_note_and_bonded_pct(desk, monkeypatch):
+    # Grok #8 22:00Z: curve under 1 h = -$223.92 of -$290.44; size ~0.6x (note, not a gate); log bonded_pct at entry
+    import collections
+    now = time.time()
+    led = type("L", (), {})()
+    led.mints = {"AIm1nt": {"flow": collections.deque([(now - 5, True, 0.5, "w1"), (now - 8, False, 0.2, "w2")]),
+                            "dev": None, "last": now, "create": now - 900, "liq_sol": 42.5}}
+    led.pos = {}
+    desk.smart = type("S", (), {"led": led})()
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "plan": "flip", "reason": "curve"}])
+    ai._x_heat = lambda tok: None
+    tok = dict(TOK, pair_age_min=15, stage="bonding_curve", _src={"signal": "scan"})
+    ai._entry(tok, {"coin": {}})
+    assert ai.client.calls and "YOUNG CURVE COIN" in str(ai.client.calls[0])
+    assert tok["_src"]["bonded_pct"] == 50.0 and tok["_src"]["young_curve"]
+
+
 def test_ai_writes_lessons_and_its_own_playbook(desk, monkeypatch):
     ai = _ai(desk, monkeypatch, [
         {"action": "BUY", "size_pct": 4, "plan": "scalp", "rules_used": [], "reason": "crowd"},
