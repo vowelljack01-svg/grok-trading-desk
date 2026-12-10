@@ -64,3 +64,18 @@ def test_x_table_buckets_young_curve_reads():
     tab = prerun.x_table(rows, split_t=3)
     assert set(tab) == {"0", "1-2", "3-5", "6+", "na"}
     assert tab["6+"]["H2"]["x4"] == 2 and tab["0"]["H1"]["rug"] == 2
+
+
+def test_exit_plans_on_same_entries():
+    from desk.prerun import R, sim, exit_table
+    def path(ps):
+        return [R((i * 120.0, p, None, None, None, None, None, None, None, None, None, None, "")) for i, p in enumerate(ps)]
+    pth = path([1.0, 1.2, 3.0, 2.4, 4.0, 3.5])
+    assert abs(sim(pth, 0, cost=0.0, take=15.0, take_frac=1.0) - 15.0) < 1e-9          # scalp all at +15
+    assert abs(sim(pth, 0, cost=0.0, cut=-99.0, take=1e9) - 250.0) < 1e-9             # plain 2 h hold: last read
+    assert abs(sim(path([1.0, 0.88, 1.5]), 0, cost=0.0, cut=-10.0) + 12.0) < 1e-9      # faster cut
+    rows = [{"t": 1, "f": {"age_min": 5, "stage": "bonding_curve"}, "o": {"evx": {"base": -10.0, "hold_2h": 50.0}}},
+            {"t": 2, "f": {"age_min": 500, "stage": "graduated"}, "o": {"evx": {"base": 5.0, "hold_2h": -20.0}}}]
+    t = exit_table(rows, 2, groups=("all", "young<15 curve"))
+    assert t["all"]["base"]["H1"]["n"] == 1 and t["all"]["base"]["H2"]["n"] == 1
+    assert t["young<15 curve"]["hold_2h"]["H1"]["ev_median"] == 50.0 and t["young<15 curve"]["hold_2h"]["H2"]["n"] == 0
