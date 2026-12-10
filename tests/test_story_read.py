@@ -37,3 +37,12 @@ def test_launch_block_checks_the_pool_not_just_the_mint():
     from desk.aitrader import launch_block
     assert launch_block({"mint": "Xpump", "stage": "graduated", "liq_usd": 50000, "dex": "meteora"})
     assert launch_block({"mint": "Xpump", "stage": "graduated", "liq_usd": 50000, "dex": "pumpswap"}) is None
+
+
+def test_launch_block_passes_pump_graduate_with_bigger_meteora_pool():
+    from desk.aitrader import launch_block
+    ok = {"mint": "Xpump", "stage": "graduated", "liq_usd": 50000, "dex": "meteora",
+          "origin": ["mint suffix 'pump'", "dexId=pumpswap (pump.fun AMM)"]}
+    assert launch_block(ok) is None
+    vanity = dict(ok, origin=["mint suffix 'pump'"])
+    assert launch_block(vanity)

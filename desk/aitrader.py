@@ -327,9 +327,17 @@ def launch_block(tok, rb=None):
         return "not a pump.fun launch (LP can be pulled on other pads/pools)"
     # Grok #8 14:06Z: a '...pump' mint is a vanity grind anyone can make, so check the pool too: pump.fun curve or
     # PumpSwap (where pump.fun graduates with the LP burned). Unknown dex passes (the mint check already ran).
-    dex = str(tok.get("dex") or "").lower()
-    if chain == "solana" and dex and dex not in set(rb.get("pump_dex", ("pumpfun", "pumpswap"))):
-        return f"pool is on {dex}, not pump.fun/PumpSwap (LP can be pulled)"
+    # Grok #8 14:09Z: test ORIGIN, not the best pool: a real pump.fun graduate often has a bigger Meteora/Raydium pool added
+    # later. Block only when none of the mint's pairs is on the pump.fun curve or PumpSwap (origin_evidence). Tokens built
+    # without an origin list (tests, other sources) fall back to the best pool's dex.
+    org = tok.get("origin")
+    if chain == "solana" and isinstance(org, list):
+        if not any(str(e).startswith(("dexId=pumpfun", "dexId=pumpswap")) for e in org):
+            return "no pump.fun curve or PumpSwap pool (vanity mint on another pool: LP can be pulled)"
+    else:
+        dex = str(tok.get("dex") or "").lower()
+        if chain == "solana" and dex and dex not in set(rb.get("pump_dex", ("pumpfun", "pumpswap"))):
+            return f"pool is on {dex}, not pump.fun/PumpSwap (LP can be pulled)"
     found = str((tok.get("_src") or {}).get("found_by") or "")
     if "migration" in found and tok.get("stage") == "bonding_curve":
         return "migrated coin priced off its finished bonding curve (dead price)"
