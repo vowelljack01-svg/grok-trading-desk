@@ -425,6 +425,9 @@ class AITrader:
         self.call_log = []        # calls waiting for their 30-min grade (Grok #8 19:23Z)
         self.why_not = {}         # AI_STATUS: why consider() returned without asking the AI (Dec 9 2:13 PM CT freeze)
         self._status_t = 0.0
+        self.pipe = {}            # PIPE_CHECK: coins in/out at each stage call -> watch -> AI -> buy -> exit (Jack 10:19 AM CT)
+        self._pipe_t = time.time()
+        self._pipe_alert_t = {}
         self.exit_log = []        # AI sells waiting for their 30-min after-exit price (did the sell help?)
         self.x_reads = {"day": None, "n": 0}
         self.skipped_vertical = {}   # mint -> (time, price) when skipped as too vertical (re-offer on a pullback)
@@ -605,8 +608,20 @@ class AITrader:
             except Exception as e:   # never let the AI trader hurt the desk
                 log.warning("aitrader call failed: %s", str(e)[:160])
 
+    def _pipe(self, k, n=1):
+        self.pipe[k] = self.pipe.get(k, 0) + n
+
+    def _mark(self, k):
+        """Every _entry exit names its outcome; an exit with none is a silent drop (PIPE_CHECK alerts on it)."""
+        self._tl.outcome = k
+        self._pipe("out:" + k)
+        if getattr(self._tl, "sig", None) == "watch_entry":
+            self._pipe("watch_out:" + k)
+
     def _nope(self, k):
         self.why_not[k] = self.why_not.get(k, 0) + 1
+        if getattr(self._tl, "in_entry", False):
+            self._mark(k)
         try:
             self.follow.fate(getattr(self._tl, "mint", None), k)
         except Exception:
@@ -627,6 +642,51 @@ class AITrader:
                                              "watch_x": self.watch_x.get("n"), "watching": len(self.state["watch"]),
                                              "why_not_2m": self.why_not}))
         self.why_not = {}
+        self.pipe_check(now)
+
+    def pipe_check(self, now=None):
+        """PIPE_CHECK every 10 min (Jack Dec 10 10:19 AM CT "No more bugs please"): counts at every stage of the path
+        call -> watch -> AI -> buy -> exit, and PIPE_ALERT when a stage takes coins in and lets none out, a coin leaves
+        the entry path with no named reason, or an open position stops getting prices or judge answers."""
+        now = time.time() if now is None else now
+        every = float(self.cfg.get("pipe_check_s", 600))
+        if now - self._pipe_t < every:
+            return []
+        pc, self.pipe, self._pipe_t = self.pipe, {}, now
+        g = pc.get
+        alerts = []
+        if g("watch_looks", 0) >= 3 and not g("watch_queued", 0):
+            alerts.append(("watch_not_offered", f"{g('watch_looks')} watch looks fired, none queued to the AI"))
+        wo = {k[10:]: v for k, v in pc.items() if k.startswith("watch_out:")}
+        if g("watch_entry", 0) >= 3 and not any(wo.get(k) for k in ("ai_watch", "ai_skip", "ai_skip_kept", "bought",
+                                                                     "low_conviction", "big_old_flip", "open_failed")):
+            top = sorted(wo.items(), key=lambda kv: -kv[1])[:3]
+            alerts.append(("watch_never_asked", f"{g('watch_entry')} watch looks reached the entry path, 0 answered by the AI; "
+                                                f"dropped at {top}"))
+        if g("queued", 0) >= 5 and not g("entry", 0):
+            alerts.append(("worker_stalled", f"{g('queued')} calls queued, 0 entered the entry path"))
+        if g("ai_asked", 0) >= 4 and g("out:ai_failed", 0) >= 0.5 * g("ai_asked"):
+            alerts.append(("ai_failing", f"{g('out:ai_failed')} of {g('ai_asked')} AI entry calls failed"))
+        if g("out:open_failed", 0):
+            alerts.append(("open_failed", f"AI said BUY (value + setup passed) but the buy did not open {g('out:open_failed')}x"))
+        if g("out:SILENT", 0):
+            alerts.append(("silent_drop", f"{g('out:SILENT')} coins left the entry path with no reason"))
+        stale_s = float(self.cfg.get("pipe_stale_s", 180))
+        with self.lock:
+            for m, p in self.state["open"].items():
+                if now - float(p.get("last_seen") or p.get("opened_ts") or now) > stale_s:
+                    alerts.append(("stale_marks", f"{p.get('symbol')} has had no price for "
+                                                  f"{(now - float(p.get('last_seen') or 0)) / 60:.0f} min"))
+                if p.get("pending") and now - float(p.get("judge_ts") or now) > stale_s:
+                    alerts.append(("judge_stuck", f"{p.get('symbol')} exit judge ask pending for "
+                                                  f"{(now - float(p.get('judge_ts') or 0)) / 60:.0f} min"))
+        log.info("PIPE_CHECK %s", json.dumps({"min": round(every / 60), "stages": pc, "alerts": [a[0] for a in alerts]}))
+        for k, text in alerts:
+            log.warning("PIPE_ALERT %s", json.dumps({"kind": k, "text": text}))
+            if now - self._pipe_alert_t.get(k, 0) >= 3600 and self.cfg.get("pipe_alert_telegram", True):
+                self._pipe_alert_t[k] = now   # at most one phone alert per kind per hour
+                self._notify(f"🛠 PIPE ALERT {k}: {text[:160]} (Claude is on it)")
+        return alerts
 
     def _put(self, job):
         try:
@@ -729,6 +789,9 @@ class AITrader:
         self._nope("queued" if ok else "queue_full")
         if ok:
             trig = "watch_entry" if watch_note else "follow_up" if snap_note else ((src or {}).get("signal") or "scan")
+            self._pipe("queued")
+            if watch_note:
+                self._pipe("watch_queued")
             self._count_call("offered", trig)
             with self.lock:
                 self.call_log.append({"mint": m, "symbol": tok.get("symbol"), "t": now, "px": tok["price_usd"], "trigger": trig,
@@ -930,6 +993,7 @@ class AITrader:
             src = dict(w.get("src") or {})
             src["signal"] = "watch_entry"
             log.info("WATCH_LOOK %s", json.dumps({"symbol": w.get("symbol"), "mint": tok["mint"], "look": w["looks"], "trigger": trig}))
+            self._pipe("watch_looks")
             if self.consider(tok, src=src, watch_note=note):
                 out.append(tok["mint"])
         return out
@@ -1070,11 +1134,31 @@ class AITrader:
             self.state["calls"] = c
 
     def _entry(self, tok, snap):
+        """Runs the entry path and checks that it ended with a named outcome (no coin dropped without a reason)."""
+        self._tl.outcome, self._tl.in_entry = None, True
+        self._tl.sig = (tok.get("_src") or {}).get("signal")
+        self._pipe("entry")
+        if self._tl.sig == "watch_entry":
+            self._pipe("watch_entry")
+        try:
+            self._entry_body(tok, snap)
+        finally:
+            self._tl.in_entry = False
+            if self._tl.outcome is None:
+                self._mark("SILENT")
+                log.warning("AI_SILENT_DROP %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"),
+                                                             "signal": self._tl.sig}))
+                if os.environ.get("PIPE_STRICT"):   # tests: a coin dropped with no named reason is a bug
+                    raise AssertionError(f"silent drop in the entry path: {tok.get('symbol')} {self._tl.sig}")
+
+    def _entry_body(self, tok, snap):
         self._tl.mint = tok.get("mint")
         if self.over_cap():
+            self._nope("over_cap")
             return
         reoffer = str(snap.get("note") or "").startswith("re-offer")
         if reoffer and activity(tok) == "asleep":
+            self._nope("reoffer_asleep")
             return   # asleep follow-up: free check first, no chart fetch, no AI call, stays queued (Grok #8 19:29Z)
         try:
             tv = trust_tape(tape_view(self.desk, tok.get("mint")), snap.get("coin"))
@@ -1244,6 +1328,7 @@ class AITrader:
         orig_sv = None
         if reoffer:
             if not cw or "floor is forming" not in cw:
+                self._nope("reoffer_no_floor")
                 return   # no floor yet: stays queued, no AI call spent
             with self.lock:
                 orig_sv = self.skipped_vertical.pop(tok["mint"], None)
@@ -1298,8 +1383,10 @@ class AITrader:
             notes_.append("not bonded yet and not a fresh launch: curve coins mid-life lost the most Dec 9-10")
         if notes_:
             snap["size_notes"] = notes_
+        self._pipe("ai_asked")
         out = self._call(nudge + "Candidate coin (JSON). BUY or SKIP?\n" + json.dumps(snap, default=str), ENTRY_SCHEMA)
         if not out:
+            self._nope("ai_failed")
             if orig_sv:   # failed call (timeout/API/bad JSON) keeps the re-offer queued (Grok #8 17:48Z)
                 with self.lock:
                     self.skipped_vertical[tok["mint"]] = orig_sv
@@ -1320,6 +1407,7 @@ class AITrader:
             log.info("AI_WATCH %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "look": (w or {}).get("looks", 0),
                                                 "value": out.get("value"), "story_score": out.get("story_score"),
                                                 "watch_for": out.get("watch_for", "")[:160], "reason": out.get("reason", "")[:200]}))
+            self._mark("ai_watch")
             return
         if watching and out.get("action") != "BUY":
             try:
@@ -1335,6 +1423,7 @@ class AITrader:
                 log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "watched": 1, "kept": 1,
                                                    "value": out.get("value"), "story_score": out.get("story_score"),
                                                    "reason": out.get("reason", "")[:240]}))
+                self._mark("ai_skip_kept")
                 return
         if watching:
             with self.lock:
@@ -1346,6 +1435,7 @@ class AITrader:
                 log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "watched": 1,
                                                    "value": out.get("value"), "story_score": out.get("story_score"),
                                                    "reason": out.get("reason", "")[:240]}))
+                self._mark("ai_skip")
                 return
         if out.get("action") != "BUY":
             kind = "vertical" if any(w in (out.get("reason") or "").lower()
@@ -1371,6 +1461,7 @@ class AITrader:
                                 self.junk.clear()
                 except (TypeError, ValueError):
                     pass
+            self._mark("ai_skip")
             return
         try:
             val_ = int(out.get("value") if out.get("value") is not None else 100)
@@ -1472,8 +1563,15 @@ class AITrader:
                          "first_post_min_ago": (xs_ or {}).get("first_post_min_ago"), "mcap0": tok.get("mcap")}
         tok["_exit_plan"] = str(out.get("exit_plan") or "")[:200]
         tok["_reoffer"] = int(reoffer)
-        if self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"), dev_seller=dev_seller,
-                     size_mult=0.5 if half else 1.0, half_why=half):
+        self._pipe("ai_buy")
+        if not self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"), dev_seller=dev_seller,
+                         size_mult=0.5 if half else 1.0, half_why=half):
+            self._nope("open_failed")
+            log.warning("AI_OPEN_FAIL %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "size_pct": size_pct,
+                                                       "cash": round(self.state.get("cash") or 0, 2),
+                                                       "open": len(self.state["open"]), "liq": tok.get("liq_usd")}))
+        else:
+            self._mark("bought")
             self._count_call("bought", (tok.get("_src") or {}).get("signal") or "scan")
             if fresh_call:
                 with self.lock:   # X re-read 30 min later, persisted (Grok #8 13:02Z), swept in mark()
