@@ -58,3 +58,10 @@ def test_event_tap_reads_ai_log_lines():
     finally:
         lg.removeHandler(tap)
     assert f.recs["M1pump"]["ai"]["action"] == "skip" and f.recs["M1pump"]["fate"] == "AI_SKIP"
+
+
+def test_never_priced_call_is_unseen_not_dodged():
+    f = cf.CallFollow(follow_s=100)
+    f.called(_tok(1.0), now=0)
+    g = f.finish([], now=101)[0]
+    assert g["verdict"] == "unseen" and g["n_px"] == 0

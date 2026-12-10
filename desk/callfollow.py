@@ -9,6 +9,7 @@ trade if we bought. At 2 h it logs one CALL_FOLLOW line with a verdict:
   sold_early bought, and after our last sell the coin went 2x the sell price or more
   bad_buy    bought and closed -15% or worse (rugs count)
   dodged     not bought and fell 50%+ (a good pass)
+  unseen     never priced in the 2 h (coverage gap, not a grade)
   pass_ok / buy_ok otherwise
 CALL_FOLLOW_DAY every 30 min tallies the CT day. The improvement loop reads these to pick the next fix.
 """
@@ -136,6 +137,7 @@ class CallFollow:
                     r["hi_mcap"] = (toks.get(m) or {}).get("mcap")
                 r["lo"] = round(min(r["lo"], pct), 1)
                 r["last"], r["last_t"] = round(pct, 1), now
+                r["n_px"] = r.get("n_px", 0) + 1
                 if r.get("exit_px"):
                     r["after_exit_hi"] = round(max(r.get("after_exit_hi", -100.0), (px / float(r["exit_px"]) - 1) * 100), 1)
         self._log_day(now)
@@ -150,11 +152,13 @@ class CallFollow:
             if r.get("after_exit_hi") is not None and r["after_exit_hi"] >= 100:
                 return "sold_early"
             return "buy_ok"
+        if not r.get("n_px"):
+            return "unseen"      # never priced in 2 h: not a pass we can grade (Grok #8 15:10Z)
         if r["hi"] >= 100:
             return "big_miss"
         if r["hi"] >= 50:
             return "miss"
-        if r["lo"] <= -50 or (r.get("last_t") is None) or (r.get("last") is not None and r["last"] <= -50):
+        if r["lo"] <= -50 or (r.get("last") is not None and r["last"] <= -50):
             return "dodged"
         return "pass_ok"
 
@@ -180,7 +184,7 @@ class CallFollow:
                 g = {"symbol": r["symbol"], "mint": m, "verdict": v, "signal": r.get("signal"), "score": r.get("score"),
                      "stage": r.get("stage"), "age0": r.get("age0"), "mcap0": r.get("mcap0"), "peak_pct": r["hi"],
                      "peak_min": r["hi_min"], "peak_mcap": r.get("hi_mcap"), "low_pct": r["lo"],
-                     "end_pct": r["last"] if r.get("last_t") else None, "calls": r.get("calls"), "fate": r.get("fate"),
+                     "end_pct": r["last"] if r.get("last_t") else None, "calls": r.get("calls"), "n_px": r.get("n_px", 0), "fate": r.get("fate"),
                      "fates": r.get("fates"), "ai": r.get("ai"), "bought": r.get("bought"), "pnl_pct": r.get("pnl_pct"),
                      "after_exit_hi": r.get("after_exit_hi"), "exit_why": r.get("exit_why")}
                 if self.day.get("day") != _ct_day(now):
