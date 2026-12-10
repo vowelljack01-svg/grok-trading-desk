@@ -440,6 +440,10 @@ class AITrader:
         self.state.setdefault("closed", [])
         self.state.setdefault("watch", {})   # WATCHLIST: mint -> what the AI is waiting for (Jack Dec 9 5:09 PM CT)
         self.spend = self._load("aitrader_spend") or {}
+        xc = self.state.get("x_counts") or {}
+        for k_, attr in (("x", "x_reads"), ("fresh", "fresh_x"), ("watch", "watch_x")):
+            if isinstance(xc.get(k_), dict) and xc[k_].get("day"):
+                setattr(self, attr, dict(xc[k_]))
         # call/exit grade queues survive deploys (Jack Dec 9 2:02 PM CT "we need proof now": each deploy used to wipe them)
         _q = self._load("aitrader_gradeq")
         self.call_log = list(_q.get("calls") or [])[-3000:]
@@ -464,6 +468,8 @@ class AITrader:
 
     def _save(self):
         try:
+            # X read counters survive deploys (Grok #8 15:26Z: 9 merges in 21 min made the daily caps per-deploy caps)
+            self.state["x_counts"] = {"x": dict(self.x_reads), "fresh": dict(self.fresh_x), "watch": dict(self.watch_x)}
             if self.db is not None:
                 self.db.set_meta("aitrader_state", self.state)
         except Exception:
@@ -611,6 +617,7 @@ class AITrader:
         if now - self._status_t < 120:
             return
         self._status_t = now
+        self._save()   # keeps the X read counters current across deploys
         s = self.spend or {}
         log.info("AI_STATUS %s", json.dumps({"ready": self.ready(), "over_cap": self.over_cap(), "day_usd": s.get("day_usd"),
                                              "month_usd": s.get("usd"), "caps": [self.cfg["daily_usd"], self.cfg["monthly_usd"]],

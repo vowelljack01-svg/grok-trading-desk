@@ -1247,3 +1247,14 @@ def test_watch_x_reads_have_their_own_cap_and_a_missing_baseline_is_set_first(de
     ai._x_heat = lambda t: {"authors": 9, "news_domains": []}
     ai.watch_tick(hot)
     assert not seen                                                   # day's X reads past 75%: entries keep the rest
+
+
+def test_x_read_counters_survive_a_restart(desk, monkeypatch):
+    # Grok #8 15:26Z: the daily X caps reset on every deploy
+    ai = _ai(desk, monkeypatch, [])
+    day = time.strftime("%Y-%m-%d", time.gmtime())
+    ai.x_reads = {"day": day, "n": 390}
+    ai.watch_x = {"day": day, "n": 7}
+    ai._save()
+    ai2 = _ai(desk, monkeypatch, [])
+    assert ai2.x_reads == {"day": day, "n": 390} and ai2.watch_x["n"] == 7
