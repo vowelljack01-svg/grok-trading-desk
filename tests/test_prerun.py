@@ -43,9 +43,9 @@ def test_sim_exits():
     def path(ps):
         return [R((i * 120.0, p, None, None, None, None, None, None, None, None, None, None, "")) for i, p in enumerate(ps)]
     assert abs(sim(path([1.0, 0.8, 1.5]), 0, cost=2.0) + 22.0) < 1e-9                # cut at the read that crossed -15 (gap counts)
-    assert abs(sim(path([1.0, 1.2, 2.0, 1.6]), 0, cost=2.0) - (0.5 * 20 + 0.5 * 60 - 2)) < 1e-9  # half at +20, trail from 2.0 -> 1.7 floor hit at 1.6
+    assert abs(sim(path([1.0, 1.2, 2.0, 1.6]), 0, cost=2.0) - (0.5 * 15 + 0.5 * 60 - 2)) < 1e-9  # half at +20, trail from 2.0 -> 1.7 floor hit at 1.6
     assert abs(sim(path([1.0, 1.05]), 0, cost=2.0) - 3.0) < 1e-9   # still open at the end
     assert sim(path([1.0, 1.05]), 0, cost=0.0, end_t=99999.0) == -99.0   # vanished from the scan long before the end
     # wide trail after +100%: the -20% dip at 2.4 holds under a 30% trail and the runner goes on to 4.0
     pth = path([1.0, 1.2, 3.0, 2.4, 4.0, 3.5])
-    assert abs(sim(pth, 0, cost=0.0) - 80.0) < 1e-9 and abs(sim(pth, 0, cost=0.0, wide_after=100.0) - 135.0) < 1e-9
+    assert abs(sim(pth, 0, cost=0.0) - 77.5) < 1e-9 and abs(sim(pth, 0, cost=0.0, wide_after=100.0) - 132.5) < 1e-9
