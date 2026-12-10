@@ -119,3 +119,17 @@ def test_real_move_fills_and_marks_on_live_price(desk, monkeypatch):
     p = ai.state["open"][COIN["mint"]]
     assert abs(p["last_px"] - 1.59) < 1e-9                                 # marked on live: no fake -37%
     assert p["high"] <= 1.59
+
+
+def test_outlier_buy_plus_sell_into_it_is_still_a_mismatch(desk, monkeypatch):
+    # Grok #8 16:39Z: one big buy + a sell into it = 2 swaps but 1 buyer wallet: the Amy shape, still skipped
+    import collections
+    import time as _t
+    buy = {"action": "BUY", "value": 60, "setup": "higher low", "story_score": 30, "mode": "flip", "size_pct": 4,
+           "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x"}
+    ai = _live_ai(desk, monkeypatch, [buy])
+    now = _t.time()
+    st = {"px": 1.59, "last": now, "flow": collections.deque([(now - 3, True, 2.0, "w1"), (now - 1, False, 1.5, "w2")])}
+    desk.smart = type("S", (), {"led": type("L", (), {"mints": {COIN["mint"]: st}})(), "sol_usd": 1.0})()
+    ai._entry(dict(COIN, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    assert not ai.state["open"] and ai.pipe.get("out:price_mismatch") == 1
