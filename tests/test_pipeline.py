@@ -133,3 +133,25 @@ def test_outlier_buy_plus_sell_into_it_is_still_a_mismatch(desk, monkeypatch):
     desk.smart = type("S", (), {"led": type("L", (), {"mints": {COIN["mint"]: st}})(), "sol_usd": 1.0})()
     ai._entry(dict(COIN, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
     assert not ai.state["open"] and ai.pipe.get("out:price_mismatch") == 1
+
+
+def test_watch_look_shows_the_money_catching_up_tell(desk, monkeypatch):
+    # Grok #8 17:35Z: count lead + SOL accelerating from 3+ wallets + new watch high = entry tell, shown to the AI
+    import collections
+    import time as _t
+    ai = _live_ai(desk, monkeypatch, [{"action": "WATCH", "value": 40, "story_score": 30, "watch_for": "money",
+                                       "rules_used": [], "reason": "wait"}])
+    jobs = []
+    ai._put = lambda job: jobs.append(job) or True
+    ai.consider(dict(COIN), src={"signal": "scan", "call_score": 60})
+    ai._entry(*jobs.pop()[1:])
+    w = ai.state["watch"][COIN["mint"]]
+    w["last_look"] = 0
+    now = _t.time()
+    flow = collections.deque([(now - 40, True, 0.5, "a"), (now - 10, True, 1.0, "b"), (now - 8, True, 0.8, "c"),
+                              (now - 3, True, 0.7, "d"), (now - 2, False, 0.4, "e")])
+    desk.smart = type("S", (), {"led": type("L", (), {"mints": {COIN["mint"]: {"flow": flow, "px": 1.2, "last": now}}})(),
+                                "sol_usd": 1.0})()
+    assert ai.watch_tick({COIN["mint"]: dict(COIN, price_usd=1.2, chg_5m=8)}, now=now) == [COIN["mint"]]
+    tok, snap = jobs[-1][1:]
+    assert "ENTRY TELL IS ON" in snap["note"] and tok["_src"]["tell"] is True
