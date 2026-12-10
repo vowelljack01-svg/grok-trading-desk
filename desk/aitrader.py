@@ -1315,6 +1315,8 @@ class AITrader:
         # call_score. 48 watch looks shadowed 14:15-16:07Z incl. durio, QTC +52%, Calypso). A watch look is the momentum
         # moment we watched for: the AI judges it; rug screen, big/old and the value>=50 + setup gate still apply.
         watch_ok = fl_.get("watch_asks", True) and (tok.get("_src") or {}).get("signal") == "watch_entry"
+        # CALL ROOM (Jack's Telegram room, desk/callroom.py): a room call is always asked; the AI judges it with the caller
+        watch_ok = watch_ok or bool((tok.get("_src") or {}).get("room"))
         if (fl_.get("only") and not fresh_call and not watch_ok and not (sc_ is not None and sc_ >= best)
                 and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
             log.info("AI_SHADOW_PATH %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"),
@@ -1528,6 +1530,13 @@ class AITrader:
         # DUST BUYERS (PQC Dec 10 20:25Z: "53 distinct buyers, 1.87 SOL in" = 0.035 SOL each, 1,476 buys vs 75 sells in 5m:
         # a volume bot, not demand; bought on flip_path, -19% in 2.5 min). 20+ buyers averaging under 0.1 SOL is not
         # "buyers leading": no flip path, and the AI is told what it is.
+        rm_ = (tok.get("_src") or {}).get("room")
+        if isinstance(rm_, dict):
+            notes_.append(f"CALL ROOM: called by {rm_.get('caller') or 'someone'}"
+                          f"{' (one of Jack trusted callers)' if rm_.get('trusted') else ''} in Jack's Telegram call room "
+                          f"{rm_.get('min_ago')} min ago (called {rm_.get('times_called')}x). Room calls bought blind lost "
+                          "about 10% a trade in Oct; the call is a lead, not a reason. Judge the entry like any coin; a "
+                          "trusted caller is a real plus, and a coin already pumped since the call is late.")
         if snap.get("dev_sold"):
             notes_.append(f"DEV SOLD: the {snap['dev_sold']}. Weigh it, it is not a veto: on our Dec 10 calls 4 of 30 "
                           "dev-sold coins hit +15% first and 23 hit -15% first, so without a reason the crowd carries it "

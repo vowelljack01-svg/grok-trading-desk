@@ -150,6 +150,36 @@ class Desk:
             except Exception:
                 log.exception("manual buy notify failed")
 
+    def _room_candidates(self, held, cands):
+        """CALL ROOM (Jack Dec 10 4:30 PM CT): contract addresses posted in his Telegram call room become call-bot
+        candidates on the next scan. They run the normal path (rug screen, AI decides); a call is never a buy by itself."""
+        room = getattr(self, "room", None)
+        q = room.take() if room is not None else []
+        out = []
+        if not q:
+            return out
+        try:
+            toks = self.md.lookup(q)
+        except Exception as e:
+            toks = {}
+            log.warning("room call lookup failed: %s", e)
+        for m in q:
+            tok = toks.get(m)
+            info = room.info(m) or {}
+            if not tok or not tok.get("price_usd"):
+                log.info("ROOM_CALL_SKIP %s", json.dumps({"mint": m, "why": "no price / not a pump.fun coin on DexScreener",
+                                                          "caller": info.get("caller")}))
+                continue
+            if m in held:
+                continue
+            cands[:] = [c for c in cands if c.mint != m]
+            who = info.get("caller") or "someone"
+            sig = {"strength": 0.5, "source": "room_call",
+                   "text": f"call room: {who}{' (trusted caller)' if info.get('trusted') else ''} in {info.get('chat') or 'the room'}"}
+            self.scout.log(m, tok["symbol"], "PROPOSE", [sig["text"]], {"signal": sig})
+            out.append(Candidate(m, tok["symbol"], tok["stage"], tok, sig, clock.iso()))
+        return out
+
     def _manual_candidates(self, held, cands):
         q, self.manual_q = list(getattr(self, "manual_q", None) or []), []
         out = []
@@ -315,7 +345,8 @@ class Desk:
         except Exception:
             log.exception("pop watch failed")
         manual = self._manual_candidates(held, cands)   # Telegram 'paste a contract to buy' (Jack, Dec 8)
-        cands = manual + cands
+        room = self._room_candidates(held, cands)        # Jack's Telegram call room (desk/callroom.py, Dec 10)
+        cands = manual + room + cands
         opened = []
         drops = collections.Counter()   # WHY candidates didn't open this cycle (REJECT_SUMMARY log; Jack: "trade more")
         locked, why = self.book.lock_state()
@@ -470,8 +501,16 @@ class Desk:
             except Exception:
                 tv_ = None
             sc, parts = cs_.score(tok, hold if isinstance(hold, dict) else {}, tape=tv_)
+            room_ = getattr(self, "room", None)
+            rinfo = room_.info(tok.get("mint")) if room_ is not None else None
+            if rinfo:
+                # CALL ROOM (Jack's Telegram room): the caller goes in front of the AI; a trusted caller adds +10 to the
+                # call score. Room calls skip the score floor and swarm check (Jack's own source), never the rug screen.
+                src["room"] = rinfo
+                if rinfo.get("trusted"):
+                    sc, parts = sc + 10, dict(parts, room_trusted=10)
             src["call_score"], src["score_parts"] = sc, parts
-            exempt = src["signal"] in ("manual", "desk_call")
+            exempt = src["signal"] in ("manual", "desk_call") or bool(rinfo)
             if src["signal"] == "awake" and (tok.get("chg_1h") or 0) <= float(cb.get("awake_min_chg_1h", -10)):
                 # DUMPING 'AWAKE' COINS (Jack Dec 10 9:53 AM CT "Come on"; 15:19-15:53Z call grades: awake calls 1 hit +15
                 # first, 3 hit -15, 9 neither; the AI skipped UEI -28%, HOLD -75%, Engrave -31%, SHRINCS -26% every few

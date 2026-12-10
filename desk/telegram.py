@@ -915,6 +915,25 @@ class TelegramFeed:
         text = (msg.get("text") or "").strip()
         if chat != self.chat_id:
             return
+        rd = getattr(self, "room_reader", None)
+        if rd is not None and not text.startswith("/") and rd.waiting:
+            from .callroom import parse_code
+            code = parse_code(text)
+            if code:
+                self.send("Got it, logging the call room reader in..." if rd.submit_code(code)
+                          else "No login is waiting right now.", priority=True)
+                return
+        if cmd_ := (text.split()[0].split("@")[0].lower() if text.startswith("/") else None):
+            if cmd_ in ("/callroom", "/callgroup"):
+                arg_ = text.split(None, 1)[1].strip() if len(text.split(None, 1)) > 1 else ""
+                if rd is None:
+                    self.send("Call room reader is not set up.", priority=True)
+                elif cmd_ == "/callgroup" and arg_:
+                    rd.set_names([arg_])
+                    self.send(f"Call room: now reading groups named like '{esc(arg_)}'.", priority=True)
+                else:
+                    self.send(esc(rd.status()), priority=True)
+                return
         if not text.startswith("/"):
             m = CA_RE.fullmatch(text)
             if m:   # a pasted contract address = paper buy (Jack, Dec 8: our own BasedBot-style bot)
@@ -1156,7 +1175,33 @@ def start_telegram(desk):
             desk.telegram = feed   # AI trader BUY/SELL lines go out through the same feed
         except Exception:
             pass
+        _start_call_room(desk, feed)
         return feed
     except Exception:
         log.exception("telegram feed failed to start (trading continues)")
+        return None
+
+
+def _start_call_room(desk, feed):
+    """Jack's Telegram call room reader (desk/callroom.py), leader only, never raises. Off unless TG_API_ID/TG_API_HASH/
+    TG_PHONE are set in Railway."""
+    try:
+        from .callroom import Reader, RoomCalls
+        if getattr(desk, "room", None) is None:
+            desk.room = RoomCalls()
+        rd = Reader(desk.db, lambda t: feed.send(esc(t), priority=True), desk.room)
+        feed.room_reader = rd
+        if not rd.ready():
+            log.info("CALL_ROOM off: TG_API_ID / TG_API_HASH / TG_PHONE not set")
+            return None
+
+        def wait_leader():
+            while not desk.stop_event.is_set() and not getattr(desk, "is_leader", False):
+                desk.stop_event.wait(3)
+            if not desk.stop_event.is_set():
+                rd.start()
+        threading.Thread(target=wait_leader, daemon=True, name="callroom-leader").start()
+        return rd
+    except Exception:
+        log.exception("call room reader failed to start (trading continues)")
         return None
