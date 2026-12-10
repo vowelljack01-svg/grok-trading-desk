@@ -1107,8 +1107,27 @@ class AITrader:
                       x={k: xr.get(k) for k in ("heat", "posts", "authors")}, tape=snap.get("live_tape"), size_mult=1.0, half_why=[])
         if p:
             self._count_call("bought", "fresh_lane")
-            self._fresh_reread_later(m_, tok.get("symbol"), float(age), time.time(), float(fl.get("reread_s", 1800)))
+            with self.lock:   # persisted (Grok #8 13:02Z): an in-memory timer dies on every redeploy; mark() sweeps it
+                self.state.setdefault("fresh_reread", []).append(
+                    {"mint": m_, "symbol": tok.get("symbol"), "age": float(age), "buy_ts": time.time(),
+                     "due": time.time() + float(fl.get("reread_s", 1800))})
+                self._save()
         return True
+
+    def fresh_reread_sweep(self, now=None, inline=False):
+        """Run every due fresh-lane X re-read (overdue ones right after a restart; the window is fixed, so late = same)."""
+        now = now or time.time()
+        with self.lock:
+            q = self.state.get("fresh_reread") or []
+            due = [r for r in q if r.get("due", 0) <= now]
+            if not due:
+                return 0
+            self.state["fresh_reread"] = [r for r in q if r.get("due", 0) > now]
+            self._save()
+        for r in due:
+            self._fresh_reread_later(r["mint"], r.get("symbol"), float(r.get("age") or 0), float(r["buy_ts"]),
+                                     0 if inline else 0.01)
+        return len(due)
 
     def _fresh_reread_later(self, mint, symbol, age, buy_ts, delay_s, fetch=None):
         """Grok #8 12:59Z: a live X read can say 0 while posts are already up (indexing lag, STRKFUN Dec 9). Re-read the
@@ -1249,6 +1268,10 @@ class AITrader:
             self.grade_calls(lookup)
         except Exception:
             log.exception("call grade failed")
+        try:
+            self.fresh_reread_sweep()
+        except Exception:
+            log.exception("fresh reread sweep failed")
         if not mints:
             return
         try:
