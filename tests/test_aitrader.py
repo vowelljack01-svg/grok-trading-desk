@@ -937,13 +937,17 @@ def test_watch_entry_of_pumped_coin_needs_pullback(desk, monkeypatch):
 def test_fresh_lane_buys_young_curve_coin_with_no_x_talk(desk, monkeypatch):
     # PRERUN_X Dec 10: young curve coin at first sighting with 0 X authors = + EV both halves; 1-2 authors = - both halves
     from desk import xread
-    ai = _ai(desk, monkeypatch, [])   # no AI call is made on the fresh lane
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 8, "watch_for": "", "rules_used": [], "value": 72,
+                                  "exit_plan": "sell into the first push; out if buyers flip", "reason": "early, basing"}])
     monkeypatch.setattr(xread, "enabled", lambda: True)
     monkeypatch.setattr(xread, "early_authors", lambda m, since, cfg=None, **kw: {"authors": 0, "posts": 0, "heat": "cold"})
     young = dict(TOK, stage="bonding_curve", pair_age_min=6, chg_1h=400, chg_5m=60, liq_usd=0)
     ai._entry(dict(young), {"coin": {}})
     p = ai.state["open"]["AIm1nt"]
-    assert p["src"].get("lane") == "fresh" and p["half"] == [] and not ai.client.calls
+    # Jack 7:19 AM CT: the fresh read is a call, the AI picks the entry (no pump/young wait, no curve half size)
+    assert p["src"].get("lane") == "fresh" and p["half"] == [] and len(ai.client.calls) == 1
+    assert "FRESH CALL" in ai.client.calls[0]["messages"][-1]["content"] if isinstance(ai.client.calls[0]["messages"][-1]["content"], str) else True
+    assert p["value"] == 72 and "first push" in p["exit_plan"]
     # Grok 12:59Z: re-read the same X window later, logged next to the live 0
     import logging
     seen = []

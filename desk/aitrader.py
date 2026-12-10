@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0}, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0}, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 75}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -118,8 +118,12 @@ ENTRY_SCHEMA = {"type": "object", "properties": {
     "size_pct": {"type": "integer", "description": "percent of wallet to spend: 4 = small/risky young coin, 8 = normal, 12-15 = high conviction"},
     "watch_for": {"type": "string", "description": "WATCH only: the entry you are waiting for, one short line; empty otherwise"},
     "rules_used": {"type": "array", "items": {"type": "string"}, "description": "ids of your playbook rules behind this call"},
+    "value": {"type": "integer", "description": "0-100: your value on the WHOLE picture at once (chart, live flow, holders, X talk, "
+              "story/meme, how early we are). 80+ = rare A+ entry"},
+    "exit_plan": {"type": "string", "description": "BUY only: decided now, at the buy: what makes you sell (target, what would "
+                  "break the reason you bought), one short line; empty otherwise"},
     "reason": {"type": "string"}},
-    "required": ["action", "size_pct", "watch_for", "rules_used", "reason"], "additionalProperties": False}
+    "required": ["action", "size_pct", "watch_for", "rules_used", "value", "exit_plan", "reason"], "additionalProperties": False}
 
 HOLD_SCHEMA = {"type": "object", "properties": {
     "verdict": {"type": "string", "enum": ["HOLD", "SELL", "TRIM"]},
@@ -875,12 +879,22 @@ class AITrader:
             if why_rug.startswith("no live tape"):
                 self._pool_watch(tok)   # shadow: watch the pool so blind coins can get a tape (desk/poolwatch.py)
             return
-        if self._fresh_lane(tok, snap):
-            return
-        # FRESH COINS ONLY (Jack Dec 10 7:17 AM CT, decision card): the old paths (watchlist, awake, scan) stop buying and
-        # only log what they would have looked at (AI_SHADOW_PATH), so they can be compared with the fresh lane.
-        # Jack's own manual / desk buys still go through.
-        if (self.cfg.get("fresh_lane") or {}).get("only") and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call"):
+        self._fresh_lane(tok, snap)
+        fresh_call = (tok.get("_src") or {}).get("lane") == "fresh"
+        if fresh_call and "fresh_call" not in snap:
+            snap["fresh_call"] = ("FRESH CALL (re-offered from your watchlist): young curve coin that nobody on X was posting "
+                                  "when we first saw it. Your job is only the entry: BUY if it is basing with real buyers now.")
+        # BEST CALLS ONLY (Jack Dec 10 7:17 AM CT card "fresh coins only"; 7:19 AM "the call bot presents the best of the
+        # best ... the AI finds the entry"): the AI only works fresh calls (young curve coin, X silent) and top-scored calls
+        # (call_score >= best_min). Everything else logs AI_SHADOW_PATH, no AI call, no buy. Manual/desk buys still go through.
+        fl_ = self.cfg.get("fresh_lane") or {}
+        best = float(fl_.get("best_min", 75))
+        try:
+            sc_ = float((tok.get("_src") or {}).get("call_score"))
+        except (TypeError, ValueError):
+            sc_ = None
+        if (fl_.get("only") and not fresh_call and not (sc_ is not None and sc_ >= best)
+                and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
             log.info("AI_SHADOW_PATH %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"),
                                                       "signal": (tok.get("_src") or {}).get("signal"), "price": tok.get("price_usd"),
                                                       "stage": tok.get("stage"), "age_min": tok.get("pair_age_min"),
@@ -899,7 +913,7 @@ class AITrader:
         except (TypeError, ValueError):
             c1h = c5m = 0.0
         pumped_now = c1h >= float(pw.get("chg_1h", 1e9)) or c5m >= float(pw.get("chg_5m", 1e9))
-        if pw and pumped_now and sig == "watch_entry":
+        if pw and pumped_now and sig == "watch_entry" and not fresh_call:
             # WATCH PATH HOLE (Jack 6:14 AM CT "YALL are buying TOPS!!!": LOSS bought 06:11 CT at 1h +422% as a
             # watch re-offer; coins put on watch before #218 had no 'pumped' mark). A pumped coin from the watchlist is
             # bought only after the 25% pullback, and never on a +25% 5m candle.
@@ -914,7 +928,7 @@ class AITrader:
                                                          "chg_5m": c5m, "path": "watch_entry", "off_high": round(oh, 1)}))
                 self._nope("pump_watch")
                 return
-        if (pw and sig not in ("manual", "desk_call", "watch_entry") and pumped_now):
+        if (pw and sig not in ("manual", "desk_call", "watch_entry") and pumped_now and not fresh_call):
             m_ = tok["mint"]
             with self.lock:
                 w = self.state["watch"].get(m_)
@@ -936,7 +950,8 @@ class AITrader:
         # young_watch_min old and the watch trigger fires (momentum / bounce / buying speeding up).
         ym = self.cfg.get("young_watch_min")
         age = tok.get("pair_age_min")
-        if ym and age is not None and float(age) < float(ym) and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call"):
+        if (ym and age is not None and float(age) < float(ym) and not fresh_call
+                and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
             m_ = tok["mint"]
             with self.lock:
                 if m_ not in self.state["watch"] and len(self.state["watch"]) < int(self.cfg["watch_max"]):
@@ -1033,7 +1048,7 @@ class AITrader:
             # with tape0 that was 6 trades, -$35.89, with both rugs (DEADFRESH 31 of 38 buyers in 30 s, Cupsey); the
             # other 19 were -$4.18 with 0 rugs. In-sample, n=6: half size, not a skip.
             half.append(f"buyer burst ({b30} of {b5} 5m buyers in the last 30 s)")
-        if tok.get("stage") == "bonding_curve":
+        if tok.get("stage") == "bonding_curve" and not fresh_call:
             # CURVE COINS (Dec 9: 31 scan buys -$71; Dec 10 overnight: 49 trades -$113.26 = -$2.31/trade vs graduated
             # -$0.94, over half the night's loss on a third of the trades). Not a skip: half size.
             half.append("bonding-curve coin")
@@ -1041,7 +1056,7 @@ class AITrader:
             c1h = float(tok.get("chg_1h") or 0)
         except (TypeError, ValueError):
             c1h = 0.0
-        if c1h >= 300:
+        if c1h >= 300 and not fresh_call:
             # LATE TO THE RUN (Dec 10 overnight: coins already +300% in 1h at entry = 17 trades -$2.76/trade, the worst
             # 1h bucket; coins red on the hour were the best at -$0.50). Not a skip: half size.
             half.append(f"already +{c1h:.0f}% in 1h")
@@ -1059,10 +1074,20 @@ class AITrader:
         if dev_seller:
             size_pct = 4
         tok["_rules_used"] = [str(r)[:12] for r in (out.get("rules_used") or [])][:6]
+        # VALUE + EXIT PLAN AT THE BUY (Jack Dec 10 7:20 AM CT: the bot sees X, chart, holders and flow at once, puts a
+        # value on the coin, calls the entry and already knows how it gets out). Logged for grading by value bucket.
+        tok["_value"] = out.get("value")
+        tok["_exit_plan"] = str(out.get("exit_plan") or "")[:200]
         tok["_reoffer"] = int(reoffer)
         if self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"), dev_seller=dev_seller,
                      size_mult=0.5 if half else 1.0, half_why=half):
             self._count_call("bought", (tok.get("_src") or {}).get("signal") or "scan")
+            if fresh_call:
+                with self.lock:   # X re-read 30 min later, persisted (Grok #8 13:02Z), swept in mark()
+                    self.state.setdefault("fresh_reread", []).append(
+                        {"mint": m_, "symbol": tok.get("symbol"), "age": float(tok.get("pair_age_min") or 0),
+                         "buy_ts": time.time(), "due": time.time() + float(fl_.get("reread_s", 1800))})
+                    self._save()
 
     def _fresh_lane(self, tok, snap):
         """FRESH LANE (Jack Dec 10 6:05 AM CT "catch these coins before the 300% pumps", 7:53 AM "the entries are the problem").
@@ -1107,22 +1132,24 @@ class AITrader:
         n_auth = None if not xr else int(xr.get("authors") or 0)
         log.info("AI_FRESH %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "age_min": round(float(age), 1),
                                             "x_authors": n_auth, "chg_5m": tok.get("chg_5m"), "mcap": tok.get("mcap"),
-                                            "buy": n_auth == 0}))
-        if n_auth != 0:
+                                            "fresh_call": n_auth == 0}))
+        if n_auth is None:
             return False
-        tok["_src"] = dict(src, lane="fresh")
-        tok["_reoffer"] = 0
-        p = self.open(tok, int(fl.get("size_pct", 6)), "flip",
-                      f"fresh lane: curve coin {float(age):.0f} min old, first sighting, no X talk yet (PRERUN_X 0-author EV + both halves)",
-                      x={k: xr.get(k) for k in ("heat", "posts", "authors")}, tape=snap.get("live_tape"), size_mult=1.0, half_why=[])
-        if p:
-            self._count_call("bought", "fresh_lane")
-            with self.lock:   # persisted (Grok #8 13:02Z): an in-memory timer dies on every redeploy; mark() sweeps it
-                self.state.setdefault("fresh_reread", []).append(
-                    {"mint": m_, "symbol": tok.get("symbol"), "age": float(age), "buy_ts": time.time(),
-                     "due": time.time() + float(fl.get("reread_s", 1800))})
-                self._save()
-        return True
+        if n_auth == 0:
+            tok["_src"] = dict(src, lane="fresh")
+            snap["fresh_call"] = (
+                f"FRESH CALL: bonding-curve coin {float(age):.0f} min old, first time we see it, NOBODY on X is posting the CA "
+                "yet. Over Dec 8-10 this exact spot (250 coins, both halves) made money: about +3 to +8% a trade, half "
+                "of them winners, because we are in before the crowd and the X talk. Your job is ONLY the entry: read the "
+                "chart and the live flow. BUY if it is basing, early, or the first leg with real buyers. WATCH (say exactly "
+                "what entry you want) if it is mid-spike or sellers are dumping. SKIP only for a real problem (rug signs, "
+                "dev dumping, one wallet doing all the buying).")
+        else:
+            snap["fresh_call"] = (
+                f"CAUTION: young curve coin, but {n_auth} X account(s) already posting the CA this early. On Dec 8-10 that "
+                "spot lost 8-12% a trade (early posts are mostly caller rings pumping to exit). Needs a clearly better entry.")
+        snap["x_early"] = {k: xr.get(k) for k in ("heat", "posts", "authors")}
+        return False
 
     def fresh_reread_sweep(self, now=None, inline=False):
         """Run every due fresh-lane X re-read (overdue ones right after a restart; the window is fixed, so late = same)."""
@@ -1248,6 +1275,7 @@ class AITrader:
                  "last_seen": time.time(), "high": tok["price_usd"], "asks": [], "dipped": False,
                  "src": tok.get("_src") or {}, "x": x, "size_pct": size_pct, "dev_seller": bool(dev_seller), "half": list(half_why or []),
                  "rules_used": tok.get("_rules_used") or [], "tape_at_buy": tape or {}, "reoffer": tok.get("_reoffer", 0),
+                 "value": tok.get("_value"), "exit_plan": tok.get("_exit_plan"),
                  "age0": tok.get("pair_age_min"), "stage0": tok.get("stage"), "act0": activity(tok), "chg5_0": tok.get("chg_5m"), "chg1h_0": tok.get("chg_1h"), "mcap0": tok.get("mcap"),
                  "dev_net_sol": _dev_net(tape), "dev_sold0": ((tape or {}).get("dev") or {}).get("sold_sol")
                  if isinstance((tape or {}).get("dev"), dict) else None,
@@ -1259,7 +1287,8 @@ class AITrader:
         log.info("AI_OPEN %s", json.dumps({"id": p["id"], "symbol": p["symbol"], "mint": m, "size_usd": size, "size_pct": size_pct,
                                            "plan": plan, "why": p["why"], "price": tok["price_usd"], "src": p["src"],
                                            "x": x, "tape0": p["tape0"], "dev_net_sol": p["dev_net_sol"],
-                                           "dev_seller": p["dev_seller"], "reoffer": p.get("reoffer", 0), "half": p["half"]}))
+                                           "dev_seller": p["dev_seller"], "reoffer": p.get("reoffer", 0), "half": p["half"],
+                                           "value": p.get("value"), "exit_plan": p.get("exit_plan")}))
         self._notify(f"🤖 AI 🟢 BUY {p['symbol']} ${size:.2f} · {p['why'][:120]}")
         return p
 
@@ -1362,7 +1391,8 @@ class AITrader:
             if moment and not p.get("pending"):
                 p["asks"].append(round(mins, 1))
                 p["pending"] = True
-                snap = {"position": {"symbol": p["symbol"], "plan": p["plan"], "why_bought": p["why"], "minutes_held": round(mins, 1),
+                snap = {"position": {"symbol": p["symbol"], "plan": p["plan"], "why_bought": p["why"],
+                                     "exit_plan_at_buy": p.get("exit_plan"), "value_at_buy": p.get("value"), "minutes_held": round(mins, 1),
                                      "pnl_pct": round(pct, 1), "high_since_buy_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1),
                                      "pool_now_vs_entry": _r((p.get("last_liq") or 0) / p["liq0"], 2) if p.get("liq0") else None,
                                      "moment": moment, "trimmed": p["realized_usd"] > 0},
@@ -1690,7 +1720,7 @@ class AITrader:
                    "dev_net_sol": p.get("dev_net_sol"), "dev_seller": p.get("dev_seller"),
                    "rules_used": p.get("rules_used") or [], "pair_age_min": p.get("age0"), "stage": p.get("stage0"), "activity": p.get("act0"),
                    "reoffer": p.get("reoffer", 0), "chg1h_0": p.get("chg1h_0"), "mcap0": p.get("mcap0"), "tape0": p.get("tape0") or {}, "chg5_0": p.get("chg5_0"),
-                   "x": p.get("x"), "hold_shadow": p.get("hold_shadow"), "liq0": p.get("liq0"), "mfe_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1)}
+                   "x": p.get("x"), "hold_shadow": p.get("hold_shadow"), "liq0": p.get("liq0"), "value": p.get("value"), "exit_plan": p.get("exit_plan"), "mfe_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1)}
             # grading (Grok #8): rugs count at -99% on the part still held, same as the rules bot's scorecard
             if reason.startswith("safety: rug") or reason.startswith("safety: pool drained"):
                 row["rug"] = True
