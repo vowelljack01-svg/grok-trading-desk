@@ -1550,6 +1550,23 @@ class AITrader:
                           f"({af_.get('buyers')} buyers, {af_.get('sol_bought')} SOL in vs {af_.get('sol_sold')} out). "
                           "There is no dev bag left to dump. Most dev-sold coins still die, so judge whether real demand "
                           "is carrying it on its own, and size small unless the story is strong.")
+        # ONE-SIDED THIN BURST (Dec 10 deep dive, 27 closes): entries where a handful of wallets just bought 2+ SOL in 30 s
+        # and nobody sold: Carlow, QuantOS, qSOL, trust re-buy = 4 trades, 0 wins, -$18.81, each down 10-30% within
+        # 1-3 min. Winners (NYX 13 buyers/10 sellers, ABTC 32/35, ALPHABET 6/4) were bought into two-sided flow. A note
+        # for the AI (wait for the burst to get sold into and hold), never a gate. Logged on src.thin_burst.
+        try:
+            t30_ = ((snap.get("live_tape") or {}).get("30s") or {})
+            thin_ = (int(t30_.get("sellers") or 0) == 0 and 0 < int(t30_.get("buyers") or 0) <= 9
+                     and float(t30_.get("sol_bought") or 0) >= 2)
+        except (TypeError, ValueError):
+            thin_ = False
+        if thin_:
+            if isinstance(tok.get("_src"), dict):
+                tok["_src"]["thin_burst"] = True
+            notes_.append(f"ONE-SIDED THIN BURST: {t30_.get('buyers')} wallets bought {t30_.get('sol_bought')} SOL in the "
+                          "last 30 s and nobody sold. Today every entry into a burst like this (4 of 4) dropped 10-30% within "
+                          "3 minutes once those wallets sold. Better entries came in two-sided flow: wait for the first "
+                          "sellers to hit it and the price to hold, unless the story is strong.")
         try:
             t5_ = ((snap.get("live_tape") or {}).get("5m") or {})
             nb_, sb_ = int(t5_.get("buyers") or 0), float(t5_.get("sol_bought") or 0)
