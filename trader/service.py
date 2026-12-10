@@ -41,7 +41,12 @@ CHECK = {"sol": ["EPjFWdd5AufqSSqWnUbPDYAPiAn9LuGPJx1Gc2gVrtgk", "JUPyiwrYJFskUP
          "bsc": ["0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d"],
          "eth": ["0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"],
          "arb": ["0xaf88d065e77c8cC2239aaf3e2f6EA5e7DD7Bc531", "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9",
-                 "0x912CE59144191C1204E64559FE8253a0e49E6548"]}
+                 "0x912CE59144191C1204E64559FE8253a0e49E6548"],
+         # USDC per chain added in #211 (BasedBot thread: otherwise they log a bare FAIL at boot)
+         "polygon": ["0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359"],
+         "avax": ["0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E"],
+         "op": ["0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85"],
+         "sonic": ["0x29219dd400f2Bf60E5a23d13Be72B486D4038894"]}
 
 
 def self_check(eng):
