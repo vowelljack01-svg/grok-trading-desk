@@ -176,6 +176,12 @@ h2{margin:0;font-size:16px}.big{font-size:30px;font-weight:700;margin:4px 0 0}.k
 .k b{font-size:17px;display:block}h4{margin:12px 0 4px;font-size:12px;color:var(--mut);font-weight:600;text-transform:uppercase}
 .it{display:flex;justify-content:space-between;gap:6px;padding:5px 0;border-top:1px solid #262a33;font-size:13px}.it:first-of-type{border-top:0}
 .why{color:var(--mut);font-size:11px;display:block}a{color:var(--txt);text-decoration:none;font-weight:600}
+@media(max-width:680px){.two{grid-template-columns:1fr}.big{font-size:34px}}
+.tr{padding:9px 0;border-top:1px solid #262a33}.tr:first-of-type{border-top:0}.tr .top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.tr .sym{font-size:16px}.tr .amt{font-weight:700;font-size:16px;white-space:nowrap}.tr .sub{color:var(--mut);font-size:12px;margin-top:2px}
+.tr .mc{color:var(--txt);font-size:13px;margin-top:3px}.btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.btn{display:inline-block;padding:5px 11px;border-radius:99px;background:#262b36;color:#cfd6e4;font-size:12px;font-weight:600}
+.btn.main{background:#1e3a5f;color:#dbeafe}.chip{font-size:11px;color:var(--mut);border:1px solid #333a47;border-radius:99px;padding:1px 7px;margin-left:6px;font-weight:500}
 </style></head><body><div class="w">
 <div class="mut" style="display:flex;justify-content:space-between;margin:2px 2px 10px"><span>PAPER MONEY · today <span id="day"></span></span><span id="upd"></span></div>
 <div class="two"><div class="card" id="ai"></div><div class="card" id="rules"></div></div>
@@ -185,14 +191,24 @@ h2{margin:0;font-size:16px}.big{font-size:30px;font-weight:700;margin:4px 0 0}.k
 const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const sg=x=>x>0?"g":x<0?"r":"",pc=x=>x==null?"–":(x>0?"+":"")+Number(x).toFixed(1)+"%",m=x=>x==null?"–":(x<0?"-":"+")+"$"+Math.abs(x).toFixed(2);
 const nm=(o)=>o.url?`<a href="${esc(o.url)}" target="_blank">${esc(o.symbol)}</a>`:`<b>${esc(o.symbol)}</b>`;
+const mc=x=>x==null?"?":x>=1e6?"$"+(x/1e6).toFixed(2)+"M":x>=1e3?"$"+(x/1e3).toFixed(1)+"K":"$"+Math.round(x);
+const mins=x=>x==null?"":x<90?Math.round(x)+"m":(x/60).toFixed(1)+"h";
+const PL={flip:"Quick flip",scalp:"Scalp",day:"Day hold",long:"Long hold",fade:"Fade"};
+const btns=L=>(L&&L.length)?`<div class="btns">${L.map((l,i)=>`<a class="btn${i?"":" main"}" href="${esc(l.url)}" target="_blank" rel="noopener">${i?"":"📈 "}${esc(l.name)}</a>`).join("")}</div>`:"";
+const mcl=(a,b,lab)=>(a==null&&b==null)?"":`<div class="mc">Market cap ${mc(a)} → <b>${mc(b)}</b> <span class="mut">${lab}</span></div>`;
+function trow(t,open){const amt=t.pnl_usd!=null?m(t.pnl_usd):pc(t.pnl_pct);
+const tags=(open&&t.plan?`<span class="chip">${esc(PL[t.plan]||t.plan)}</span>`:"")+(t.half_sold?`<span class="chip">half sold</span>`:"")+(open&&t.value!=null?`<span class="chip">score ${Math.round(t.value)}</span>`:"");
+const sub=[open?(t.minutes!=null?mins(t.minutes)+" open":""):(t.held_min!=null?"held "+mins(t.held_min):""),!open&&t.closed_local?"sold "+esc(t.closed_local):"",t.size_usd?"$"+Number(t.size_usd).toFixed(0)+" in":"",esc(t.why||"")].filter(Boolean).join(" · ");
+return `<div class="tr"><div class="top"><span class="sym">${nm(t)}${tags}</span><span class="amt ${sg(t.pnl_usd??t.pnl_pct)}">${amt} <span style="font-weight:500;font-size:13px">${t.pnl_usd!=null?pc(t.pnl_pct):""}</span></span></div>
+${open?mcl(t.mcap_buy,t.mcap_now,"bought → now"):mcl(t.mcap_buy,t.mcap_sell,"bought → sold")}${sub?`<div class="sub">${sub}</div>`:""}${open&&t.exit_plan?`<div class="sub">Exit plan: ${esc(t.exit_plan)}</div>`:""}${btns(t.links)}</div>`}
 function side(icon,S){if(!S)return `<h2>${icon}</h2><div class="mut">Not running</div>`;
 return `<h2>${icon} ${esc(S.name)}</h2><div class="big ${sg(S.today_pnl_usd)}">${m(S.today_pnl_usd)}</div><div class="mut">today, closed trades</div>${S.curve?line(S.curve):""}
 <div class="k"><span><b>${S.today_trades}</b>trades</span><span><b>${S.today_win_rate==null?"–":S.today_win_rate+"%"}</b>won</span><span><b>${S.open.length}</b>open</span></div>
 <div class="mut">Total since start, open trades included: <span class="${sg(S.total_pnl_usd)}">${m(S.total_pnl_usd)}</span>${S.note?" · "+esc(S.note):""}</div>
 ${hourly(S.hourly)}
-<h4>Open now</h4>${S.open.length?S.open.map(o=>`<div class="it"><span>${nm(o)}${o.half_sold?` <span class="mut">half sold</span>`:""}</span><span class="${sg(o.pnl_pct)}">${pc(o.pnl_pct)}</span></div>`).join(""):'<div class="mut">None</div>'}
+<h4>Open now</h4>${S.open.length?S.open.map(o=>trow(o,true)).join(""):'<div class="mut">None</div>'}
 ${(S.watch||[]).length?`<h4>Watching for an entry</h4>`+S.watch.map(w=>`<div class="it"><span><b>${esc(w.symbol)}</b><span class="why">${esc(w.watch_for||"")} · ${w.min}m · ${w.looks} looks</span></span></div>`).join(""):""}
-<h4>Last trades</h4>${S.recent.length?S.recent.map(t=>`<div class="it"><span>${nm(t)}<span class="why">${esc(t.why)}</span></span><span class="${sg(t.pnl_usd)}">${pc(t.pnl_pct)}<span class="why" style="text-align:right">${m(t.pnl_usd)}</span></span></div>`).join(""):'<div class="mut">None yet today</div>'}`}
+<h4>Last trades</h4>${S.recent.length?S.recent.map(t=>trow(t,false)).join(""):'<div class="mut">None yet today</div>'}`}
 function hourly(H){if(!H||!H.length)return "";const mx=Math.max(...H.map(h=>Math.abs(h.pnl_usd)),1);
 const hl=h=>{const a=h%12||12;return a+(h<12?"a":"p")};
 return `<h4>Hour by hour today (CT)</h4>`+H.map(h=>`<div class="it"><span style="width:44px">${hl(h.hour)}</span><span style="flex:1;margin:0 8px;display:flex;align-items:center"><span style="display:inline-block;height:10px;border-radius:3px;width:${Math.max(3,Math.round(100*Math.abs(h.pnl_usd)/mx))}%;background:${h.pnl_usd>=0?"var(--g)":"var(--r)"}"></span></span><span class="mut" style="width:86px;text-align:right">${h.trades} tr · ${h.wins} won</span><span class="${sg(h.pnl_usd)}" style="width:64px;text-align:right">${m(h.pnl_usd)}</span></div>`).join("")}
