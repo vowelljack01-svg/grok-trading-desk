@@ -323,3 +323,22 @@ def test_dust_buyers_are_not_a_flip_path(desk, monkeypatch):
     ai._entry(dict(COIN, _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
     sent = str(ai.client.calls[-1])
     assert "DUST BUYERS" in sent and "QUICK FLIP PATH" not in sent
+
+
+def test_rug_screened_coin_is_rechecked_next_scan_not_locked_as_asked(desk, monkeypatch):
+    # Dec 10 miss trace: 31 of 69 missed runners ended on asked_recently after a rug_screen nope that never called the AI
+    # (Nestle +295%: rug_screen 5x, asked_recently 11x). The free screen re-runs every scan; the AI lockout is only for asks.
+    ai = _live_ai(desk, monkeypatch, [
+        {"action": "BUY", "value": 60, "setup": "floor with buyers", "story_score": 40, "mode": "flip", "size_pct": 5,
+         "exit_plan": "sell all into the first push", "watch_for": "", "rules_used": [], "reason": "tape cleared"}])
+    jobs = []
+    ai._put = lambda job: jobs.append(job) or True
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(TAPE, dev={"bought_sol": 12.0, "sold_sol": 0.0}))
+    assert ai.consider(dict(COIN), src={"signal": "scan", "call_score": 60}) is True
+    ai._entry(*jobs.pop()[1:])
+    assert ai.pipe.get("out:rug_screen") == 1 and not ai.client.calls
+    # next scan, the tape is clean: the coin is queued again (not asked_recently) and the AI is asked
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(TAPE))
+    assert ai.consider(dict(COIN), src={"signal": "scan", "call_score": 60}) is True
+    ai._entry(*jobs.pop()[1:])
+    assert len(ai.client.calls) == 1 and COIN["mint"] in ai.state["open"]

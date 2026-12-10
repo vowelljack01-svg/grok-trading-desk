@@ -1273,6 +1273,11 @@ class AITrader:
             self._nope("rug_screen")
             with self.lock:
                 self.state["watch"].pop(tok.get("mint"), None)
+                # NOT ASKED (Dec 10 miss trace, 17:35-22:28Z: 69 runners missed, 31 ended on asked_recently): consider()
+                # stamps "asked" before this screen, so a coin blocked here (no AI call) was locked out for reask_min (10 min)
+                # even when the tape changed on the next scan (Nestle +295%: rug_screen 5x, asked_recently 11x). The screen
+                # is free; re-check it every scan.
+                self.asked.pop(tok.get("mint"), None)
             log.info("AI_RUG_BLOCK %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "why": why_rug,
                                                     "dev": (snap.get("live_tape") or {}).get("dev")
                                                     if isinstance(snap.get("live_tape"), dict) else None}))
@@ -1849,6 +1854,7 @@ class AITrader:
             if m_ in self.fresh_seen and m_ not in quiet:
                 return False
             if m_ in quiet and time.time() - quiet[m_] < float(fl.get("quiet_recheck_s", 240)):
+                self.asked.pop(m_, None)   # no AI call: the fresh lane's own 4-min re-read clock rules, not reask_min
                 self._nope("fresh_quiet")
                 return True
             if len(self.fresh_seen) > 20000:
@@ -1887,6 +1893,7 @@ class AITrader:
             # was the +EV bucket and 1-2 authors (mostly caller rings) -EV, so the AI must tell organic talk from rings.
             with self.lock:
                 self.fresh_quiet[m_] = time.time()
+                self.asked.pop(m_, None)
             log.info("AI_FRESH_WAIT %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "age_min": round(float(age), 1),
                                                      "mcap": tok.get("mcap")}))
             self._nope("fresh_quiet")
