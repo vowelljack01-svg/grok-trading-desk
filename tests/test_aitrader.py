@@ -736,3 +736,13 @@ def test_green_watch_sells_half_into_fading_push(desk, monkeypatch):
     ai.state["open"]["AIm1nt"]["first_take"] = False
     ai.state["open"]["AIm1nt"]["high"] = ai.state["open"]["AIm1nt"]["entry_px"] * 1.06
     assert ai.green_watch() == []
+
+
+def test_green_watch_cuts_never_green_loser_when_sellers_lead(desk, monkeypatch):
+    ai = _bought(desk, monkeypatch)
+    now = time.time()
+    led = _live(desk, 0.88, [(now - 4, True, 3.0, "a"), (now - 2, False, 1.0, "b")])
+    assert ai.green_watch() == []                      # -12% but buyers ahead: a dip, leave it to the AI
+    led.mints["AIm1nt"]["flow"].extend([(now - 1, False, 4.0, "c"), (now - 1, False, 2.0, "d")])
+    assert ai.green_watch() == ["AIm1nt"] and "AIm1nt" not in ai.state["open"]
+    assert "never went green" in ai.state["closed"][-1]["exit_reason"]
