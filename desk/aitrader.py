@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 120.0, "watch_looks": 6, "watch_gap_s": 180, "watch_max": 150, "watch_pass_min": 30, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45, "min_value": 50, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 120.0, "watch_looks": 6, "watch_gap_s": 180, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45, "min_value": 50, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 400, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -520,6 +520,8 @@ class AITrader:
             self.state["watch"][m_] = {"symbol": tok.get("symbol"), "t0": time.time(), "px0": tok["price_usd"],
                                        "liq0": tok.get("liq_usd"), "looks": 0, "last_look": time.time(), "hi": 0.0, "lo": 0.0,
                                        "age0": float(tok.get("pair_age_min") or 0), "pass": how, "value0": v,
+                                       "x_authors0": int(((tok.get("_x0") or {}).get("authors")) or 0),
+                                       "news0": list(((tok.get("_x0") or {}).get("news_domains")) or []), "x_ck": time.time(),
                                        "watch_for": str(out.get("watch_for") or out.get("setup") or
                                                         "momentum turning: a floor holding with buyers and 5m money coming in")[:160],
                                        "why": str(out.get("reason") or "")[:200],
@@ -821,7 +823,7 @@ class AITrader:
                 toks.update(lookup(miss) or {})
             except Exception:
                 pass
-        fire, ended = [], []
+        fire, ended, xq = [], [], []
         with self.lock:
             for m, w in W.items():
                 tok = toks.get(m)
@@ -852,6 +854,34 @@ class AITrader:
                     w["looks"] += 1
                     w["last_look"] = now
                     fire.append((tok, w, trig, age))
+                elif (w.get("pass") and now - float(w.get("x_ck") or 0) >= float(c.get("watch_x_s", 900))
+                      and len(xq) < int(c.get("watch_x_per_tick", 2))):
+                    # STORY BUILDING (Grok #8 15:21Z): most passes were story calls (quiet X, caller templates), so a
+                    # tape move alone re-asks the same quiet story. Re-read X every 15 min on passed coins with 5m
+                    # money net in; a re-look fires when 2+ new authors or a first news link appear.
+                    if isinstance(tv, dict) and tv.get("live") and isinstance(tv.get("5m"), dict):
+                        net_in = float(tv["5m"].get("sol_bought") or 0) > float(tv["5m"].get("sol_sold") or 0)
+                    else:
+                        net_in = float(tok.get("buys_5m") or 0) > float(tok.get("sells_5m") or 0)
+                    if net_in:
+                        w["x_ck"] = now
+                        xq.append((tok, w, age))
+        for tok, w, age in xq:   # X reads outside the lock
+            xr = self._x_heat(tok) or {}
+            a1, a0 = int(xr.get("authors") or 0), int(w.get("x_authors0") or 0)
+            new_news = [d for d in (xr.get("news_domains") or []) if d not in (w.get("news0") or [])
+                        and d != str(tok.get("website") or "").lower().split("//", 1)[-1].split("/", 1)[0].removeprefix("www.")]
+            trig = None
+            if a1 >= a0 + 2:
+                trig = f"story building on X: {a1} authors now vs {a0} when you passed"
+            elif new_news:
+                trig = f"story building: first news link on X ({', '.join(new_news[:2])})"
+            if trig:
+                with self.lock:
+                    w["looks"] += 1
+                    w["last_look"] = time.time()
+                    w["x_authors0"], w["news0"] = max(a0, a1), list(w.get("news0") or []) + new_news
+                fire.append((tok, w, trig, age))
         for m, w, why_end in ended:
             log.info("WATCH_END %s", json.dumps({"symbol": w.get("symbol"), "mint": m, "how": why_end, "looks": w.get("looks"),
                                                  "best_pct": w.get("hi"), "worst_pct": w.get("lo")}))
@@ -1198,6 +1228,7 @@ class AITrader:
             # the coin's own website is not news (Grok #8 14:35Z)
             wd_ = tok["website"].lower().split("//", 1)[-1].split("/", 1)[0].removeprefix("www.")
             xs_ = dict(xs_, news_domains=[d for d in xs_["news_domains"] if d != wd_])
+        tok["_x0"] = xs_   # the X read at this look: a pass's watch fires again if the story builds from here (#268)
         snap["story"] = {"name": tok.get("name"), "symbol": tok.get("symbol"), "socials": tok.get("socials"),
                          "website": tok.get("website"), "dex_paid": bool(tok.get("dex_paid")), "boosts": tok.get("boosts"),
                          "x": ({k: xs_.get(k) for k in ("heat", "authors", "posts", "texts", "news_domains", "first_post_min_ago")}
