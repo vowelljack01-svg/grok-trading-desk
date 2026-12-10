@@ -1098,14 +1098,22 @@ def test_exit_judge_turns_code_signals_into_ai_asks(desk, monkeypatch):
     ai.cfg["exit_judge"] = {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600}
     p = ai.state["open"]["AIm1nt"]
     led = _live(desk, 1.20)
-    assert _tick(ai, led, 1.20) == [] and "AIm1nt" in ai.state["open"] and p["realized_usd"] == 0   # +20%: no code sale
+    # QGUY Dec 10: a green take into the push fills at once (the judge round trip lost the +19% half)
+    assert _tick(ai, led, 1.20) == ["AIm1nt"] and "AIm1nt" in ai.state["open"] and p["realized_usd"] > 0
+    assert ai.q.empty()
+    r0 = p["realized_usd"]
+    # the rest's trail back to entry is a question to the AI, worded as not done yet
+    p["opened_ts"] = time.time() - 70
+    led = _live(desk, 0.99)
+    assert _tick(ai, led, 0.99) == [] and "AIm1nt" in ai.state["open"]
     job = ai.q.get_nowait()
-    assert job[0] == "hold" and "code signal: first green" in job[2]["position"]["moment"]
+    mo = job[2]["position"]["moment"]
+    assert job[0] == "hold" and "nothing sold yet" in mo and "runner trail" in mo
     assert "exit_plan_at_buy" in job[2]["position"]
     # the AI's answer decides
-    ai.client.bodies.append({"verdict": "TRIM", "reason": "push still bought, lock half"})
+    ai.client.bodies.append({"verdict": "SELL", "reason": "push over"})
     ai._hold(*job[1:])
-    assert p["realized_usd"] > 0 and "AIm1nt" in ai.state["open"]
+    assert "AIm1nt" not in ai.state["open"] and ai.state["closed"][-1]["pnl_usd"] is not None and r0 > 0
     # rug safety stays automatic
     p["last_px"] = p["entry_px"] * 0.4
     assert ai._safety(p, {"liq_usd": None}, time.time()).startswith("safety: rug floor")
