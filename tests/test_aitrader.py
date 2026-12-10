@@ -949,6 +949,12 @@ def test_fresh_lane_buys_young_curve_coin_with_no_x_talk(desk, monkeypatch):
     monkeypatch.setattr(xread, "early_authors", lambda m, since, cfg=None, **kw: {"authors": 2, "posts": 2})
     ai._fresh_reread_later("AIm1nt", "AIC", 6.0, time.time(), 0)
     assert any("AI_FRESH_REREAD" in x and '"x_reread": 2' in x for x in seen)
+    # the buy queued a persisted re-read; the sweep runs it once due (also right after a restart)
+    assert [r["mint"] for r in ai.state["fresh_reread"]] == ["AIm1nt"]
+    assert ai.fresh_reread_sweep() == 0
+    seen.clear()
+    assert ai.fresh_reread_sweep(now=time.time() + 4000, inline=True) == 1 and not ai.state["fresh_reread"]
+    assert any("AI_FRESH_REREAD" in x for x in seen)
     monkeypatch.setattr(xread, "early_authors", lambda m, since, cfg=None, **kw: {"authors": 0, "posts": 0, "heat": "cold"})
     # second sighting never re-enters the lane
     ai.state["open"].clear()
