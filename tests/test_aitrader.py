@@ -45,7 +45,7 @@ def _ai(desk, monkeypatch, bodies):
                                        # legacy code-exit tests; the exit judge has its own tests
                                        "exit_judge": {"on": False},
                                        # entry-path tests use generic coins; the big/old skip has its own test
-                                       "big_old_skip": False,
+                                       "big_old_skip": False, "need_setup": False,
                                        # legacy % gates keep their own tests; live default hands them to the AI as notes
                                        "size_code_soft": True,
                                        "pump_watch": {"on": True, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0,
@@ -332,7 +332,7 @@ def test_activity_word_and_prompt():
     assert activity({"vol_5m": 8000, "vol_1h": 60000}) == "normal"
     assert activity({"vol_5m": 25000, "vol_1h": 90000}) == "busy"
     assert coin_view({"vol_5m": 88, "vol_1h": 2900})["activity"] == "asleep"
-    assert "ASLEEP" in SYSTEM and "YOU MUST TRADE" in SYSTEM
+    assert "ASLEEP" in SYSTEM and "NEVER GAMBLE" in SYSTEM
 
 
 def test_old_playbook_is_rewritten_once_after_a_prompt_change(desk, monkeypatch):
@@ -1148,3 +1148,15 @@ def test_strong_unrun_story_is_a_conviction_hold(desk, monkeypatch):
     ai._entry(dict(TOK), {"coin": {}})
     p = ai.state["open"]["AIm1nt"]
     assert p["story"]["mode"] == "conviction_hold" and p["story"]["score"] == 85 and p["size_pct"] <= 10
+
+
+
+def test_no_gamble_buy_without_a_named_setup(desk, monkeypatch):
+    # Jack Dec 10 8:29 AM CT: "you don't have a deep basis on it. It's just a gamble, and you got to stop that"
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "watch_for": "", "rules_used": [], "value": 60,
+                                  "exit_plan": "x", "setup": "", "reason": "buyers arriving, no rug signs"}])
+    ai.cfg["need_setup"] = True
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    ai._entry(dict(TOK), {"coin": {}})
+    assert not ai.state["open"] and ai.why_not.get("low_conviction") == 1
