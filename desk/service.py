@@ -190,6 +190,12 @@ class Desk:
         extra = self.feed.recent_migrations() if self.feed else []
         if self.smart is not None:   # coins tracked smart wallets just bought (and still hold) join the scan universe
             extra = list(extra) + [m for m in self.smart.recent_mints() if m not in extra]
+            try:   # the busiest pump.fun coins on our own stream (Jack 2:39 PM CT "Look at the volume")
+                hc = (self.cfg.get("universe") or {}).get("stream_hot_top", 15)
+                if hc:
+                    extra = list(extra) + [m for m in self.smart.hot_mints(top=int(hc)) if m not in extra]
+            except Exception:
+                log.exception("stream hot mints failed")
         mints, src, errs = self.md.discover(self.cfg["universe"], extra)
         toks = {}
         try:

@@ -539,6 +539,28 @@ class SmartMoney:
                 if len(d) > 20000:
                     d.clear()
 
+    def hot_mints(self, now=None, window_s=300.0, top=15, min_sol=10.0, min_wallets=8, min_avg_sol=0.1):
+        """THE VOLUME (Jack Dec 10 2:39 PM CT "There's tons of opportunity out there. Look at the volume."): the pump.fun
+        stream sees every curve/PumpSwap trade, but the scan universe only came from DexScreener/Gecko lists. Busiest SOL
+        coins of the last window_s by SOL traded, from distinct real-size wallets (no dust volume bots), join the scan."""
+        now = now or time.time()
+        rows = []
+        with self.lock:
+            items = list(self.led.mints.items())
+        for m, st in items:
+            if m in self.non_sol or now - float(st.get("last") or 0) > window_s:
+                continue
+            sol, ws, n = 0.0, set(), 0
+            for ts, buy, s_, w in list(st.get("flow") or ()):
+                if ts >= now - window_s:
+                    sol += float(s_ or 0)
+                    ws.add(w)
+                    n += 1
+            if sol >= min_sol and len(ws) >= min_wallets and n and sol / n >= min_avg_sol:
+                rows.append((sol, m))
+        rows.sort(reverse=True)
+        return [m for _, m in rows[:top]]
+
     def recent_mints(self, now=None):
         """Coins tracked wallets bought in the last in_window_min and still hold, best first; liquid enough for a $100
         position (pool liquidity >= scout_min_liq_usd, or unknown -> SCOUT's liquidity filters decide)."""

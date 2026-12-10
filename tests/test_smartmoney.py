@@ -148,3 +148,17 @@ def test_non_sol_quoted_pool_gets_no_stream_price_or_flow(tmp_path):
     sm.handle([{"ev": "trade", "venue": "curve", "mint": "CALL", "user": "u2", "buy": True, "sol": 300.0, "tok": 100.0, "px": 3.0}], now)
     sm.handle([{"ev": "trade", "venue": "amm", "pool": "POOLc", "user": "u3", "buy": True, "sol": 300.0, "tok": 100.0, "px": 3.0}], now)
     assert "CALL" not in sm.led.mints
+
+
+def test_hot_mints_ranks_busiest_real_size_coins(tmp_path):
+    # Jack Dec 10 2:39 PM CT "Look at the volume": busiest stream coins join the scan; dust bots and non-SOL pairs don't
+    from desk.db import DB
+    d = types.SimpleNamespace(db=DB(url="", sqlite_path=str(tmp_path / "s.sqlite3")))
+    sm = SmartMoney(d, {})
+    now = time.time()
+    ev = lambda m, w, sol: {"ev": "trade", "venue": "curve", "mint": m, "user": w, "buy": True, "sol": sol, "tok": 100.0, "px": 0.01}
+    sm.handle([ev("BIG", f"w{i}", 2.0) for i in range(10)], now)            # 20 SOL, 10 wallets
+    sm.handle([ev("MID", f"w{i}", 1.2) for i in range(10)], now)            # 12 SOL
+    sm.handle([ev("DUST", f"d{i}", 0.05) for i in range(300)], now)         # 15 SOL of dust
+    sm.handle([ev("FEW", "x", 20.0)], now)                                  # one wallet
+    assert sm.hot_mints(now + 1) == ["BIG", "MID"]
