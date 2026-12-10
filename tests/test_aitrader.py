@@ -46,6 +46,8 @@ def _ai(desk, monkeypatch, bodies):
                                        "exit_judge": {"on": False},
                                        # entry-path tests use generic coins; the big/old skip has its own test
                                        "big_old_skip": False, "need_setup": False,
+                                       # runner/trail tests sell half at the first take; sell-all has its own test
+                                       "first_take_frac": 0.5,
                                        # skip follow-up tests; passes-onto-watchlist has its own test
                                        "watch_pass_min": 101,
                                        # legacy % gates keep their own tests; live default hands them to the AI as notes
@@ -1295,3 +1297,23 @@ def test_junk_skip_is_not_re_asked_for_an_hour(desk, monkeypatch):
     ai.asked.clear()
     ai.skipped_vertical.clear()
     assert ai.consider(dict(TOK)) is False and ai.why_not.get("junk_recent")
+
+
+def test_quick_flip_sells_all_at_first_take_conviction_hold_keeps_a_runner(desk, monkeypatch):
+    # Jack Dec 10 12:18 PM CT: 134 half-sells replayed, sell-all +$226.58 vs actual +$32.58 -> flips sell everything
+    from desk.aitrader import conf
+    assert conf({})["first_take_frac"] == 1.0          # live default
+    ai = _bought(desk, monkeypatch)
+    ai.cfg["first_take_frac"] = conf({})["first_take_frac"]
+    ai.cfg["exit_judge"] = {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600}
+    led = _live(desk, 1.20)
+    assert _tick(ai, led, 1.20) == ["AIm1nt"] and "AIm1nt" not in ai.state["open"] and ai.q.empty()
+    assert ai.state["closed"][-1]["exit_reason"].startswith("first green: sold 100%")
+    # a conviction_hold story buy sells half and rides the rest
+    desk.smart = None
+    ai2 = _bought(desk, monkeypatch)
+    ai2.cfg["first_take_frac"] = 1.0
+    ai2.state["open"]["AIm1nt"]["story"] = {"mode": "conviction_hold", "score": 80}
+    led = _live(desk, 1.20)
+    assert _tick(ai2, led, 1.20) == ["AIm1nt"] and "AIm1nt" in ai2.state["open"]
+    assert ai2.state["open"]["AIm1nt"]["realized_usd"] > 0
