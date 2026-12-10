@@ -1270,24 +1270,25 @@ class AITrader:
         bo_ = self.cfg.get("big_old_skip", True)
         if (bo_ and not fresh_call and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
             ec_ = self.cfg.get("exit_clock") or {}
+            mc_, _ = self._mcap_of(tok)
             try:
-                mc_ = float(tok.get("mcap") or 0)
                 ag_ = float(tok.get("pair_age_min") or 0)
             except (TypeError, ValueError):
-                mc_ = ag_ = 0.0
+                ag_ = 0.0
             # SMALL OLD COINS ARE NOT BIG/OLD (Dec 10 noon loop: SUKI, $16.8k curve coin 7.7 h old, refused at value 50 as
             # big_old_flip). Jack's big/old line was about slow $300k+ holds (Quantum Pepe, Pois); a small coin that wakes
-            # up after hours is a normal flip read ("look everywhere, old and new charts", Dec 9). Age alone counts only
-            # at mcap >= exit_clock.old_mcap_min.
-            if ag_ >= float(ec_.get("old_min", 360)) and mc_ < float(ec_.get("old_mcap_min", 50000)):
-                ag_ = 0.0
-            if (mc_ >= float(ec_.get("big_mcap", 300000)) or ag_ >= float(ec_.get("old_min", 360))) and bo_ == "story" \
-                    and self.pace_ahead():
+            # up after hours is a thin-pool flip ("look everywhere, old and new charts", Dec 9). Grok #8 18:06Z: old coins
+            # rug less (0 of 98 closes <= -50% vs 13 of 173 young); their risk is stop gaps and fading wakes.
+            bo_hit_ = self._is_big_old(mc_, ag_)
+            if not bo_hit_ and ag_ >= float(ec_.get("old_min", 360)):
+                snap["old_small"] = ("THIN OLD POOL (6 h+ old, under $50k): a wake-up flip, not a hold. Size small to the pool, "
+                                     "take the first push, exit fast if the wake fades; stops can gap on a thin pool.")
+            if bo_hit_ and bo_ == "story" and self.pace_ahead():
                 # BUDGET (Grok #8 15:07Z): big/old asks wait while spend runs ahead of an even daily pace, so fresh-coin
                 # asks and the exit judge never lose the cap to them
                 self._nope("big_old_pace")
                 return
-            if (mc_ >= float(ec_.get("big_mcap", 300000)) or ag_ >= float(ec_.get("old_min", 360))) and bo_ == "story":
+            if bo_hit_ and bo_ == "story":
                 # STORY HOLDS ONLY (Jack Dec 10 7:48 AM CT: big coins "you got to hold for hours or days, sometimes weeks";
                 # 9:02 AM CT "Why are so few trades happening now?"): big/old coins reach the AI again, but only a
                 # conviction_hold buy on a live, un-run story is allowed (checked after the answer). No quick flips here.
@@ -1295,7 +1296,7 @@ class AITrader:
                 snap["big_old"] = ("BIG/OLD COIN (mcap $300k+ or 6 h+ old): no quick flips on these, they move slowly. BUY only "
                                    "as mode conviction_hold (story_score 70+, story alive and growing, holders/flow steady, "
                                    "not already run) to hold for hours; otherwise WATCH or SKIP.")
-            elif mc_ >= float(ec_.get("big_mcap", 300000)) or ag_ >= float(ec_.get("old_min", 360)):
+            elif bo_hit_:
                 log.info("AI_SHADOW_PATH %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "why": "big_old",
                                                           "signal": (tok.get("_src") or {}).get("signal"), "price": tok.get("price_usd"),
                                                           "mcap": mc_, "age_min": ag_, "chg_5m": tok.get("chg_5m"), "chg_1h": tok.get("chg_1h")}))
@@ -1912,7 +1913,7 @@ class AITrader:
                  "src": tok.get("_src") or {}, "x": x, "size_pct": size_pct, "dev_seller": bool(dev_seller), "half": list(half_why or []),
                  "rules_used": tok.get("_rules_used") or [], "tape_at_buy": tape or {}, "reoffer": tok.get("_reoffer", 0),
                  "value": tok.get("_value"), "exit_plan": tok.get("_exit_plan"), "story": tok.get("_story"), "setup": tok.get("_setup"),
-                 "sellers_ahead": tok.get("_sellers_ahead"), "age0": tok.get("pair_age_min"), "stage0": tok.get("stage"), "act0": activity(tok), "chg5_0": tok.get("chg_5m"), "chg1h_0": tok.get("chg_1h"), "mcap0": tok.get("mcap"),
+                 "sellers_ahead": tok.get("_sellers_ahead"), "age0": tok.get("pair_age_min"), "stage0": tok.get("stage"), "act0": activity(tok), "chg5_0": tok.get("chg_5m"), "chg1h_0": tok.get("chg_1h"), "mcap0": self._mcap_of(tok)[0] or None, "mcap_src": self._mcap_of(tok)[1],
                  "dev_net_sol": _dev_net(tape), "dev_sold0": ((tape or {}).get("dev") or {}).get("sold_sol")
                  if isinstance((tape or {}).get("dev"), dict) else None,
                  "tape0": {k: (tape or {}).get(k) for k in ("30s", "5m", "new_buyers_10m", "dev") if (tape or {}).get(k) is not None}}
@@ -2368,6 +2369,27 @@ class AITrader:
         log.info("AI_JUDGE_ASK %s", json.dumps({"mint": m, "symbol": p["symbol"], "moment": moment[:120]}))
         return True
 
+    @staticmethod
+    def _mcap_of(tok):
+        """(mcap, source): mcap, else fdv, else 2x pool liquidity (Grok #8 18:06Z: mcap0 was None on 91 of 92 old small
+        closes, so a missing mcap read as 0 and every unknown coin looked small)."""
+        for k_, mul_ in (("mcap", 1.0), ("fdv", 1.0), ("liq_usd", 2.0)):
+            try:
+                v_ = float(tok.get(k_) or 0)
+            except (TypeError, ValueError):
+                v_ = 0.0
+            if v_ > 0:
+                return v_ * mul_, k_
+        return 0.0, None
+
+    def _is_big_old(self, mc, age):
+        """Big/old = mcap >= big_mcap, or age >= old_min with mcap >= old_mcap_min (a small coin waking up after hours
+        is a thin-pool flip, not a slow big coin). One rule for the entry gate and the exit clock."""
+        ec = self.cfg.get("exit_clock") or {}
+        if mc >= float(ec.get("big_mcap", 300000)):
+            return True
+        return age >= float(ec.get("old_min", 360)) and mc >= float(ec.get("old_mcap_min", 50000))
+
     def _exit_clock(self, p):
         """Seconds between down-move exit checks for this position: big/old coins move slowly (Jack Dec 10 7:34 AM CT)."""
         ec = self.cfg.get("exit_clock") or {}
@@ -2376,7 +2398,7 @@ class AITrader:
             age = float(p.get("age0") or 0)
         except (TypeError, ValueError):
             mc = age = 0.0
-        if mc >= float(ec.get("big_mcap", 300000)) or age >= float(ec.get("old_min", 360)):
+        if self._is_big_old(mc, age):
             return float(ec.get("slow_s", 300))
         return float(ec.get("normal_s", 60))
 
