@@ -177,7 +177,8 @@ h2{margin:0;font-size:16px}.big{font-size:30px;font-weight:700;margin:4px 0 0}.k
 .it{display:flex;justify-content:space-between;gap:6px;padding:5px 0;border-top:1px solid #262a33;font-size:13px}.it:first-of-type{border-top:0}
 .why{color:var(--mut);font-size:11px;display:block}a{color:var(--txt);text-decoration:none;font-weight:600}
 @media(max-width:680px){.two{grid-template-columns:1fr}.big{font-size:34px}}
-.tr{padding:9px 0;border-top:1px solid #262a33}.tr:first-of-type{border-top:0}.tr .top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}.tile{background:#11141a;border-radius:10px;padding:8px 10px}.tile b{display:block;font-size:22px}.tile span{display:block}
+.trend{font-size:14px;margin:4px 0 6px}.tr{padding:9px 0;border-top:1px solid #262a33}.tr:first-of-type{border-top:0}.tr .top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
 .tr .sym{font-size:16px}.tr .amt{font-weight:700;font-size:16px;white-space:nowrap}.tr .sub{color:var(--mut);font-size:12px;margin-top:2px}
 .tr .mc{color:var(--txt);font-size:13px;margin-top:3px}.btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .btn{display:inline-block;padding:5px 11px;border-radius:99px;background:#262b36;color:#cfd6e4;font-size:12px;font-weight:600}
@@ -186,6 +187,7 @@ h2{margin:0;font-size:16px}.big{font-size:30px;font-weight:700;margin:4px 0 0}.k
 <div class="mut" style="display:flex;justify-content:space-between;margin:2px 2px 10px"><span>PAPER MONEY · today <span id="day"></span></span><span id="upd"></span></div>
 <div class="two"><div class="card" id="ai"></div><div class="card" id="rules"></div></div>
 <div class="card" id="book" style="margin-top:10px"></div>
+<div class="mut" id="alltime" style="text-align:center;padding:10px 14px 0"></div>
 <div class="mut" style="text-align:center;padding:14px"><a class="mut" href="/more">More charts</a> · <a class="mut" href="/full">Full details</a><br>Net after costs. Refreshes every 10 s.</div>
 </div><script>
 const $=id=>document.getElementById(id),esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -202,20 +204,26 @@ const sub=[open?(t.minutes!=null?mins(t.minutes)+" open":""):(t.held_min!=null?"
 return `<div class="tr"><div class="top"><span class="sym">${nm(t)}${tags}</span><span class="amt ${sg(t.pnl_usd??t.pnl_pct)}">${amt} <span style="font-weight:500;font-size:13px">${t.pnl_usd!=null?pc(t.pnl_pct):""}</span></span></div>
 ${open?mcl(t.mcap_buy,t.mcap_now,"bought → now"):mcl(t.mcap_buy,t.mcap_sell,"bought → sold")}${sub?`<div class="sub">${sub}</div>`:""}${open&&t.exit_plan?`<div class="sub">Exit plan: ${esc(t.exit_plan)}</div>`:""}${btns(t.links)}</div>`}
 function side(icon,S){if(!S)return `<h2>${icon}</h2><div class="mut">Not running</div>`;
-return `<h2>${icon} ${esc(S.name)}</h2><div class="big ${sg(S.today_pnl_usd)}">${m(S.today_pnl_usd)}</div><div class="mut">today, closed trades</div>${S.curve?line(S.curve):""}
-<div class="k"><span><b>${S.today_trades}</b>trades</span><span><b>${S.today_win_rate==null?"–":S.today_win_rate+"%"}</b>won</span><span><b>${S.open.length}</b>open</span></div>
-<div class="mut">Total since start, open trades included: <span class="${sg(S.total_pnl_usd)}">${m(S.total_pnl_usd)}</span>${S.note?" · "+esc(S.note):""}</div>
+return `<h2>${icon} ${esc(S.name)}</h2><div class="big ${sg(S.today_pnl_usd)}">${m(S.today_pnl_usd)}</div><div class="mut">today so far (starts at $0 every midnight CT)</div>${S.today_curve?line(S.today_curve,"Today's running total"):(S.curve?line(S.curve,"Running total"):"")}
+${mom(S)}
+<div class="k"><span><b>${S.today_trades}</b>trades today</span><span><b>${S.today_win_rate==null?"–":S.today_win_rate+"%"}</b>won</span><span><b>${S.open.length}</b>open</span></div>
+${S.note?`<div class="mut">${esc(S.note)}</div>`:""}
 ${hourly(S.hourly)}
 <h4>Open now</h4>${S.open.length?S.open.map(o=>trow(o,true)).join(""):'<div class="mut">None</div>'}
 ${(S.watch||[]).length?`<h4>Watching for an entry</h4>`+S.watch.map(w=>`<div class="it"><span><b>${esc(w.symbol)}</b><span class="why">${esc(w.watch_for||"")} · ${w.min}m · ${w.looks} looks</span></span></div>`).join(""):""}
 <h4>Last trades</h4>${S.recent.length?S.recent.map(t=>trow(t,false)).join(""):'<div class="mut">None yet today</div>'}`}
+function tile(lab,A,sub){if(!A)return `<div class="tile"><span class="mut">${lab}</span><b class="mut">–</b><span class="mut">no trades yet</span></div>`;
+return `<div class="tile"><span class="mut">${lab}</span><b class="${sg(A.pnl_usd)}">${m(A.pnl_usd)}</b><span class="mut">${A.trades} trades · ${A.wins} won${sub||""}</span></div>`}
+function mom(S){if(S.last_hour===undefined)return "";const a=S.last10,b=S.prev10;
+let tr="";if(a&&b&&a.trades>=10&&b.trades>=10){const d=a.pnl_usd-b.pnl_usd;tr=d>0.5?`<div class="trend g">📈 Getting better: last 10 trades ${m(a.pnl_usd)} vs ${m(b.pnl_usd)} the 10 before</div>`:d<-0.5?`<div class="trend r">📉 Slipping: last 10 trades ${m(a.pnl_usd)} vs ${m(b.pnl_usd)} the 10 before</div>`:`<div class="trend">➡️ Steady: last 10 trades ${m(a.pnl_usd)} vs ${m(b.pnl_usd)} the 10 before</div>`}
+return `<div class="tiles">${tile("Last hour",S.last_hour&&S.last_hour.trades?S.last_hour:null)}${tile("Last 10 trades",a)}</div>${tr}`}
 function hourly(H){if(!H||!H.length)return "";const mx=Math.max(...H.map(h=>Math.abs(h.pnl_usd)),1);
 const hl=h=>{const a=h%12||12;return a+(h<12?"a":"p")};
 return `<h4>Hour by hour today (CT)</h4>`+H.map(h=>`<div class="it"><span style="width:44px">${hl(h.hour)}</span><span style="flex:1;margin:0 8px;display:flex;align-items:center"><span style="display:inline-block;height:10px;border-radius:3px;width:${Math.max(3,Math.round(100*Math.abs(h.pnl_usd)/mx))}%;background:${h.pnl_usd>=0?"var(--g)":"var(--r)"}"></span></span><span class="mut" style="width:86px;text-align:right">${h.trades} tr · ${h.wins} won</span><span class="${sg(h.pnl_usd)}" style="width:64px;text-align:right">${m(h.pnl_usd)}</span></div>`).join("")}
-function line(C){if(!C||C.length<2)return '<div class="mut" style="margin:8px 0">Line chart starts after 2 closed trades</div>';
+function line(C,lab){if(!C||C.length<2)return '<div class="mut" style="margin:8px 0">Line chart starts after 2 closed trades today</div>';
 const W=320,H=90,v=C.map(p=>p[1]),lo=Math.min(0,...v),hi=Math.max(0,...v),sp=(hi-lo)||1,x=i=>(i/(C.length-1))*W,y=q=>H-4-((q-lo)/sp)*(H-8);
 const pts=v.map((q,i)=>x(i).toFixed(1)+","+y(q).toFixed(1)).join(" "),last=v[v.length-1],col=last>=0?"var(--g)":"var(--r)";
-return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:90px;margin:8px 0 2px;display:block"><line x1="0" x2="${W}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" stroke="#3a3f4b" stroke-dasharray="4 4"/><polyline fill="none" stroke="${col}" stroke-width="2" points="${pts}"/></svg><div class="mut">AI wallet, running total of closed trades (${C.length} trades) · dashed line = $0</div>`}
+return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:90px;margin:8px 0 2px;display:block"><line x1="0" x2="${W}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}" stroke="#3a3f4b" stroke-dasharray="4 4"/><polyline fill="none" stroke="${col}" stroke-width="2" points="${pts}"/></svg><div class="mut">${esc(lab||"Running total")} (${C.length} trades) · dashed line = $0</div>`}
 function calls(S){const C=S.calls||{};const by=C.by_src||[],rs=C.results||[];
 return `<h2>📣 ${esc(S.name)}</h2><div class="big">${C.offered||0}</div><div class="mut">calls sent to the AI today · it bought <b>${C.bought||0}</b></div>
 <h4>Calls by source</h4>${by.length?by.map(b=>`<div class="it"><span>${esc(String(b[0]).replace("_"," "))}</span><span class="mut">${b[1]} sent · ${b[2]} bought</span></div>`).join(""):'<div class="mut">None yet today</div>'}
@@ -228,7 +236,7 @@ return `<h2>🧠 What the AI has taught itself</h2><div class="mut">${R.length?`
 ${R.map(r=>{const k=r.record;return `<div class="it"><span><b>${esc(r.id)}</b> ${esc(r.rule)}<span class="why">${esc(r.evidence)}</span></span><span class="${k?sg(k.net):""}" style="white-space:nowrap">${k?m(k.net)+`<span class="why" style="text-align:right">${k.n} trades</span>`:'<span class="mut">new</span>'}</span></div>`}).join("")}
 ${(P.lessons||[]).length?`<h4>Latest lessons</h4>`+P.lessons.map(l=>`<div class="it"><span>${esc(l.lesson)}<span class="why">${esc(l.symbol)} ${pc(l.result_pct)}</span></span></div>`).join(""):""}`}
 async function load(){try{const b=await fetch("/api/board",{cache:"no-store"}).then(r=>r.json());$("day").textContent=b.label||"";
-$("ai").innerHTML=side("🤖",b.ai);$("book").innerHTML=book((b.ai||{}).playbook);$("rules").innerHTML=(b.rules&&b.rules.calls_only)?calls(b.rules):side("📐",b.rules);$("upd").textContent=new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}
+$("ai").innerHTML=side("🤖",b.ai);$("alltime").textContent=(b.ai&&b.ai.total_pnl_usd!=null)?`AI wallet all-time since first start: ${m(b.ai.total_pnl_usd)}`:"";$("book").innerHTML=book((b.ai||{}).playbook);$("rules").innerHTML=(b.rules&&b.rules.calls_only)?calls(b.rules):side("📐",b.rules);$("upd").textContent=new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}
 catch(e){$("upd").textContent="OFFLINE"}}load();setInterval(load,10000);
 </script></body></html>"""
 

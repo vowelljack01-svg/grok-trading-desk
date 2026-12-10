@@ -150,7 +150,7 @@ def board(desk, open_rows=None):
               "today_win_rate": round((AT.get("wins") or 0) / n * 100) if n else None, "total_pnl_usd": A.get("pnl_usd"),
               "open": [_ai_open_row(o, tz) for o in A.get("open") or []],
               "recent": [_ai_closed_row(r, tz) for r in (A.get("recent") or [])[:8]],
-              "playbook": A.get("playbook") or {}, "curve": A.get("curve") or [], "watch": A.get("watch") or [], "hourly": A.get("hourly") or [],
+              "playbook": A.get("playbook") or {}, "curve": A.get("curve") or [], **_ai_momentum(desk, tz), "watch": A.get("watch") or [], "hourly": A.get("hourly") or [],
               "note": ("AI budget used up for today" if A.get("capped") else ("waiting for the API key" if A.get("ready") is False else ""))}
     if calls_only:
         C = (A or {}).get("calls") or {}
@@ -167,6 +167,37 @@ def board(desk, open_rows=None):
                           "hits": sorted(([k, v.get("n", 0), v.get("win", 0), v.get("loss", 0)] for k, v in (C.get("hits") or {}).items()),
                                          key=lambda x: -x[1])}
     return {"label": T["label"], "ai": ai, "rules": rules}
+
+
+def _ai_momentum(desk, tz):
+    """Jack Dec 10 7:40 AM CT: the all-time total is a vibe killer and takes days to climb back. Show today's own line
+    (starts at $0 at midnight CT), the last hour and the last 10 trades vs the 10 before, so a good run shows as it builds."""
+    ai = getattr(desk, "aitrader", None)
+    rows = sorted(list(((getattr(ai, "state", None) or {}).get("closed")) or []), key=lambda r: r.get("closed_at") or "")
+    out = {"today_curve": [], "last_hour": None, "last10": None, "prev10": None}
+    if not rows:
+        return out
+    try:
+        z = ZoneInfo(tz)
+        now = clock.now()
+        today = now.astimezone(z).date()
+        run = 0.0
+        for r in rows:
+            if clock.parse(r["closed_at"]).astimezone(z).date() == today:
+                run += float(r.get("pnl_usd") or 0)
+                out["today_curve"].append([r["closed_at"], round(run, 2)])
+
+        def agg(rs):
+            n = len(rs)
+            return {"trades": n, "wins": sum(1 for r in rs if (r.get("pnl_usd") or 0) > 0),
+                    "pnl_usd": round(sum(float(r.get("pnl_usd") or 0) for r in rs), 2)} if n else None
+        hr = [r for r in rows if (now - clock.parse(r["closed_at"])).total_seconds() <= 3600]
+        out["last_hour"] = agg(hr) or {"trades": 0, "wins": 0, "pnl_usd": 0.0}
+        out["last10"] = agg(rows[-10:])
+        out["prev10"] = agg(rows[-20:-10])
+    except Exception:
+        pass
+    return out
 
 
 def _links(mint, url=None):
