@@ -466,6 +466,12 @@ class Desk:
             sc, parts = cs_.score(tok, hold if isinstance(hold, dict) else {}, tape=tv_)
             src["call_score"], src["score_parts"] = sc, parts
             exempt = src["signal"] in ("manual", "desk_call")
+            if src["signal"] == "awake" and (tok.get("chg_1h") or 0) <= float(cb.get("awake_min_chg_1h", -10)):
+                # DUMPING 'AWAKE' COINS (Jack Dec 10 9:53 AM CT "Come on"; 15:19-15:53Z call grades: awake calls 1 hit +15
+                # first, 3 hit -15, 9 neither; the AI skipped UEI -28%, HOLD -75%, Engrave -31%, SHRINCS -26% every few
+                # minutes): busy tape on a coin still falling hard on the hour is a dump being bought, not an entry.
+                self.stats_calls_awake_dump = getattr(self, "stats_calls_awake_dump", 0) + 1
+                return
             if src["signal"] == "awake" and ai.pace_ahead():
                 self.stats_calls_pace = getattr(self, "stats_calls_pace", 0) + 1
                 return
