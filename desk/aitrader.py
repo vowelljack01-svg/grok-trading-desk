@@ -439,6 +439,15 @@ class AITrader:
         self.call_log = list(_q.get("calls") or [])[-3000:]
         self.exit_log = list(_q.get("exits") or [])[-500:]
         self._gq_saved = 0.0
+        # CALL FOLLOW-UP (Jack Dec 10 9:04 AM CT "are we following these coins that the callbot's sending?"): every call is
+        # followed 2 h, bought or not, with the gate/AI answer that held it back -> CALL_FOLLOW verdicts (desk/callfollow.py)
+        from . import callfollow
+        self._tl = threading.local()
+        self.follow = callfollow.CallFollow(self.db)
+        lg = logging.getLogger("desk.aitrader")
+        for h in [h for h in lg.handlers if isinstance(h, callfollow.EventTap)]:
+            lg.removeHandler(h)
+        lg.addHandler(callfollow.EventTap(self.follow))
 
     # ---------------------------------------------------------------- persistence / spend
     def _load(self, k):
@@ -469,6 +478,11 @@ class AITrader:
         m_ = tok.get("mint")
         if not m_ or not tok.get("price_usd") or not self.ready():
             return False
+        try:
+            self.follow.called(tok, src)
+            self.follow.fate(m_, "spike_watch")
+        except Exception:
+            log.exception("call follow intake failed")
         with self.lock:
             if m_ in self.state["watch"] or m_ in self.state["open"] or len(self.state["watch"]) >= int(self.cfg["watch_max"]):
                 return False
@@ -550,6 +564,10 @@ class AITrader:
 
     def _nope(self, k):
         self.why_not[k] = self.why_not.get(k, 0) + 1
+        try:
+            self.follow.fate(getattr(self._tl, "mint", None), k)
+        except Exception:
+            pass
 
     def status_log(self, now=None):
         """AI_STATUS every 2 min: is the AI able to trade, and why calls did not reach it."""
@@ -575,6 +593,11 @@ class AITrader:
     # ---------------------------------------------------------------- entries
     def consider(self, tok, rules_read=None, soft=None, holders=None, src=None, watch_note=None):
         """Called from the scan pipeline for each candidate that passed the hard safety gates. Never blocks."""
+        self._tl.mint = (tok or {}).get("mint")
+        try:
+            self.follow.called(tok, src)
+        except Exception:
+            log.exception("call follow intake failed")
         if not self.ready() or not tok or not tok.get("mint") or not tok.get("price_usd"):
             self._nope("not_ready" if not self.ready() else "no_price")
             return False
@@ -679,6 +702,11 @@ class AITrader:
     def watch_calls(self, toks, lookup=None, now=None):
         """Every scan: move each open call's best/worst from the scan's quotes; up to 30 calls the scan missed get a lookup."""
         now = now or time.time()
+        try:
+            self.follow.tick(toks, lookup=lookup, now=now)
+            self.follow.finish(self.state.get("closed"), now=now)
+        except Exception:
+            log.exception("call follow tick failed")
         with self.lock:
             pend = [c for c in self.call_log if not c.get("hit")]
         if not pend:
@@ -947,6 +975,7 @@ class AITrader:
             self.state["calls"] = c
 
     def _entry(self, tok, snap):
+        self._tl.mint = tok.get("mint")
         if self.over_cap():
             return
         reoffer = str(snap.get("note") or "").startswith("re-offer")

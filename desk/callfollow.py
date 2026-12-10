@@ -1,0 +1,234 @@
+"""CALL FOLLOW-UP TRACKER (Jack Dec 10 9:04 AM CT: "are we following these coins that the callbot's sending? Are we
+monitoring if these coins are sending, if we're missing, making changes and fixes? ... I want this all autonomous").
+
+Every coin the call bot hands the AI trader (bought or not, asked or held back) is followed for 2 hours from its first
+call: peak, low, end price, what happened to it on our side (the last gate it hit or the AI's answer and reason) and our
+trade if we bought. At 2 h it logs one CALL_FOLLOW line with a verdict:
+  big_miss   not bought, ran +100% or more off the call price
+  miss       not bought, ran +50..100%
+  sold_early bought, and after our last sell the coin went 2x the sell price or more
+  bad_buy    bought and closed -15% or worse (rugs count)
+  dodged     not bought and fell 50%+ (a good pass)
+  pass_ok / buy_ok otherwise
+CALL_FOLLOW_DAY every 30 min tallies the CT day. The improvement loop reads these to pick the next fix.
+"""
+import json
+import logging
+import threading
+import time
+
+log = logging.getLogger("desk.callfollow")
+
+FOLLOW_S = 7200
+WATCH_EVENTS = ("AI_SHADOW_PATH", "AI_FRESH_WAIT", "AI_SKIP", "AI_WATCH", "AI_LOW_CONVICTION", "AI_OPEN", "AI_CLOSE",
+                "AI_FRESH")
+
+
+def _ct_day(ts=None):
+    try:
+        from zoneinfo import ZoneInfo
+        import datetime as dt
+        return dt.datetime.fromtimestamp(ts or time.time(), ZoneInfo("America/Chicago")).strftime("%Y-%m-%d")
+    except Exception:
+        return time.strftime("%Y-%m-%d", time.gmtime(ts or time.time()))
+
+
+class CallFollow:
+    def __init__(self, db=None, follow_s=FOLLOW_S, max_open=1500):
+        self.db = db
+        self.follow_s = follow_s
+        self.max_open = max_open
+        self.lock = threading.RLock()
+        self.recs = {}            # mint -> record
+        self.day = {"day": _ct_day(), "n": 0, "verdicts": {}}
+        self._saved = 0.0
+        self._day_log = 0.0
+        self._looked = {}         # mint -> last lookup time (rotate the lookups)
+        if db is not None:
+            try:
+                st = db.get_meta("call_follow") or {}
+                self.recs = dict(st.get("recs") or {})
+                if (st.get("day") or {}).get("day") == _ct_day():
+                    self.day = st["day"]
+            except Exception:
+                log.exception("call follow load failed")
+
+    # ------------------------------------------------------------------ intake
+    def called(self, tok, src=None, now=None):
+        """A call reached the AI trader. Opens a 2 h follow window on first sight; later calls only count."""
+        m = (tok or {}).get("mint")
+        px = (tok or {}).get("price_usd")
+        if not m or not px:
+            return
+        now = time.time() if now is None else now
+        with self.lock:
+            r = self.recs.get(m)
+            if r:
+                r["calls"] = r.get("calls", 1) + 1
+                return
+            if len(self.recs) >= self.max_open:
+                return
+            self.recs[m] = {"mint": m, "symbol": tok.get("symbol"), "t0": now, "px0": px, "mcap0": tok.get("mcap"),
+                            "stage": tok.get("stage"), "age0": tok.get("pair_age_min"),
+                            "signal": (src or {}).get("signal"), "score": (src or {}).get("call_score"),
+                            "calls": 1, "hi": 0.0, "hi_min": 0.0, "lo": 0.0, "last": 0.0, "fates": {}, "fate": None,
+                            "ai": None, "bought": False}
+
+    def fate(self, mint, why):
+        """The gate that held a call back (AITrader._nope while handling that coin)."""
+        if not mint or not why:
+            return
+        with self.lock:
+            r = self.recs.get(mint)
+            if r:
+                r["fate"] = why
+                r["fates"][why] = r["fates"].get(why, 0) + 1
+
+    def event(self, name, d):
+        """An AI_* decision line for a followed coin: keep the AI's last answer and our trade."""
+        m = (d or {}).get("mint")
+        with self.lock:
+            r = self.recs.get(m)
+            if not r:
+                return
+            r["fates"][name] = r["fates"].get(name, 0) + 1
+            r["fate"] = name
+            if name in ("AI_SKIP", "AI_WATCH", "AI_LOW_CONVICTION"):
+                r["ai"] = {"action": name[3:].lower(), "value": d.get("value"), "story": d.get("story_score"),
+                           "why": str(d.get("reason") or d.get("watch_for") or d.get("why") or "")[:200]}
+            elif name == "AI_OPEN":
+                r["bought"] = True
+                r["ai"] = {"action": "buy", "value": d.get("value"), "why": str(d.get("why") or "")[:200],
+                           "setup": str(d.get("setup") or "")[:120]}
+            elif name == "AI_CLOSE":
+                r["exit_px"] = d.get("exit_px") or r.get("exit_px")
+                if d.get("pnl_pct") is not None:
+                    r["pnl_pct"] = -99.0 if d.get("rug") else d.get("pnl_pct")
+                r["exit_why"] = str(d.get("exit_reason") or "")[:120]
+
+    # ------------------------------------------------------------------ prices
+    def tick(self, toks, lookup=None, now=None, max_lookup=60):
+        now = time.time() if now is None else now
+        toks = toks or {}
+        with self.lock:
+            live = [m for m, r in self.recs.items() if now - r["t0"] < self.follow_s]
+        miss = [m for m in live if m not in toks]
+        if miss and lookup is not None:
+            miss.sort(key=lambda m: self._looked.get(m, 0))
+            ask = [m for m in miss if now - self._looked.get(m, -1e12) >= 110][:max_lookup]
+            if ask:
+                for m in ask:
+                    self._looked[m] = now
+                try:
+                    toks = dict(toks)
+                    toks.update(lookup(ask) or {})
+                except Exception:
+                    pass
+        with self.lock:
+            for m in live:
+                r = self.recs.get(m)
+                px = (toks.get(m) or {}).get("price_usd")
+                if not r or not px:
+                    continue
+                pct = (px / r["px0"] - 1) * 100
+                if pct > r["hi"]:
+                    r["hi"], r["hi_min"] = round(pct, 1), round((now - r["t0"]) / 60, 1)
+                    r["hi_mcap"] = (toks.get(m) or {}).get("mcap")
+                r["lo"] = round(min(r["lo"], pct), 1)
+                r["last"], r["last_t"] = round(pct, 1), now
+                if r.get("exit_px"):
+                    r["after_exit_hi"] = round(max(r.get("after_exit_hi", -100.0), (px / float(r["exit_px"]) - 1) * 100), 1)
+        self._log_day(now)
+        self._persist(now)
+
+    # ------------------------------------------------------------------ verdicts
+    @staticmethod
+    def verdict(r):
+        if r.get("bought"):
+            if r.get("pnl_pct") is not None and float(r["pnl_pct"]) <= -15:
+                return "bad_buy"
+            if r.get("after_exit_hi") is not None and r["after_exit_hi"] >= 100:
+                return "sold_early"
+            return "buy_ok"
+        if r["hi"] >= 100:
+            return "big_miss"
+        if r["hi"] >= 50:
+            return "miss"
+        if r["lo"] <= -50 or (r.get("last_t") is None) or (r.get("last") is not None and r["last"] <= -50):
+            return "dodged"
+        return "pass_ok"
+
+    def finish(self, closed=None, now=None):
+        """Logs CALL_FOLLOW for every record past its 2 h window. closed = the AI trader's closed trades (for pnl)."""
+        now = time.time() if now is None else now
+        by_mint = {}
+        for c in (closed or [])[-400:]:
+            by_mint[c.get("mint")] = c
+        out = []
+        with self.lock:
+            due = [m for m, r in self.recs.items() if now - r["t0"] >= self.follow_s]
+            for m in due:
+                r = self.recs.pop(m)
+                self._looked.pop(m, None)
+                c = by_mint.get(m)
+                if c and r.get("bought"):
+                    if r.get("pnl_pct") is None:
+                        r["pnl_pct"] = c.get("pnl_pct")
+                    if c.get("rug"):
+                        r["pnl_pct"] = -99.0
+                v = self.verdict(r)
+                g = {"symbol": r["symbol"], "mint": m, "verdict": v, "signal": r.get("signal"), "score": r.get("score"),
+                     "stage": r.get("stage"), "age0": r.get("age0"), "mcap0": r.get("mcap0"), "peak_pct": r["hi"],
+                     "peak_min": r["hi_min"], "peak_mcap": r.get("hi_mcap"), "low_pct": r["lo"],
+                     "end_pct": r["last"] if r.get("last_t") else None, "calls": r.get("calls"), "fate": r.get("fate"),
+                     "fates": r.get("fates"), "ai": r.get("ai"), "bought": r.get("bought"), "pnl_pct": r.get("pnl_pct"),
+                     "after_exit_hi": r.get("after_exit_hi"), "exit_why": r.get("exit_why")}
+                if self.day.get("day") != _ct_day(now):
+                    self.day = {"day": _ct_day(now), "n": 0, "verdicts": {}}
+                self.day["n"] += 1
+                self.day["verdicts"][v] = self.day["verdicts"].get(v, 0) + 1
+                if v in ("big_miss", "sold_early", "bad_buy", "miss"):
+                    ex = self.day.setdefault("examples", {}).setdefault(v, [])
+                    ex.append({"symbol": r["symbol"], "peak": r["hi"], "fate": r.get("fate"), "pnl": r.get("pnl_pct")})
+                    del ex[:-8]
+                out.append(g)
+                log.info("CALL_FOLLOW %s", json.dumps(g, default=str))
+        return out
+
+    def _log_day(self, now):
+        if now - self._day_log < 1800:
+            return
+        self._day_log = now
+        with self.lock:
+            d = dict(self.day, following=len(self.recs))
+        log.info("CALL_FOLLOW_DAY %s", json.dumps(d, default=str))
+
+    def _persist(self, now):
+        if self.db is None or now - self._saved < 60:
+            return
+        self._saved = now
+        try:
+            with self.lock:
+                st = {"recs": dict(self.recs), "day": dict(self.day)}
+            self.db.set_meta("call_follow", st)
+        except Exception:
+            log.exception("call follow save failed")
+
+
+class EventTap(logging.Handler):
+    """Feeds AI_* decision lines (already logged by desk.aitrader) into the tracker, so every exit/skip path is seen
+    without threading the tracker through each one."""
+
+    def __init__(self, follow):
+        super().__init__(level=logging.INFO)
+        self.follow = follow
+
+    def emit(self, record):
+        try:
+            msg = record.getMessage()
+            head, _, body = msg.partition(" ")
+            if head not in WATCH_EVENTS or not body.startswith("{"):
+                return
+            self.follow.event(head, json.loads(body))
+        except Exception:
+            pass
