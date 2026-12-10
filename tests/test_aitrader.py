@@ -701,6 +701,18 @@ def _live(desk, px, flow=()):
     return led
 
 
+def _tick(ai, led, px, n=2):
+    """n separate trades at px (green_watch acts only on two prints that agree)."""
+    out = []
+    for _ in range(n):
+        led.mints["AIm1nt"]["px"] = px / 150
+        led.mints["AIm1nt"]["last"] = led.mints["AIm1nt"]["last"] + 0.001
+        out = ai.green_watch()
+        if out:
+            return out
+    return out
+
+
 def _bought(desk, monkeypatch):
     ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "watch_for": "", "rules_used": [], "reason": "x"}])
     ai._x_heat = lambda tok: None
@@ -712,37 +724,46 @@ def _bought(desk, monkeypatch):
 def test_green_watch_takes_first_green_on_live_tick(desk, monkeypatch):
     ai = _bought(desk, monkeypatch)
     led = _live(desk, 1.10)
-    assert ai.green_watch() == []                                   # +10% with no fade: hold, no fixed line under +15
-    led.mints["AIm1nt"]["px"] = 1.16 / 150
-    assert ai.green_watch() == ["AIm1nt"]
+    assert _tick(ai, led, 1.10) == []                               # +10% with no fade: hold, no fixed line under +15
+    assert _tick(ai, led, 1.16, n=1) == []                          # one print at +16%: not confirmed yet
+    assert _tick(ai, led, 1.16, n=1) == ["AIm1nt"]                  # second print agrees: first take
     p = ai.state["open"]["AIm1nt"]
     assert p["first_take"]
-    led.mints["AIm1nt"]["px"] = 1.30 / 150
-    assert ai.green_watch() == []                                   # new high, trail moves up
-    led.mints["AIm1nt"]["px"] = 0.99 / 150                          # back under entry: rest closes at the entry floor
-    assert ai.green_watch() == ["AIm1nt"] and "AIm1nt" not in ai.state["open"]
+    assert _tick(ai, led, 1.30) == []                               # new high, trail moves up
+    assert _tick(ai, led, 0.99) == ["AIm1nt"] and "AIm1nt" not in ai.state["open"]
     assert ai.state["closed"][-1]["pnl_usd"] > 0
+
+
+def test_green_watch_ignores_one_stray_print(desk, monkeypatch):
+    # TripleT Dec 9: one +38% print set a fake high and the trail sold the rest against it.
+    ai = _bought(desk, monkeypatch)
+    led = _live(desk, 1.02)
+    assert _tick(ai, led, 1.02) == []
+    assert _tick(ai, led, 1.40, n=1) == []                          # a lone spike print
+    assert _tick(ai, led, 1.03, n=1) == []
+    p = ai.state["open"]["AIm1nt"]
+    assert not p.get("first_take") and p["high"] / p["entry_px"] < 1.1
 
 
 def test_green_watch_sells_half_into_fading_push(desk, monkeypatch):
     ai = _bought(desk, monkeypatch)
     now = time.time()
-    _live(desk, 1.09, [(now - 5, True, 0.4, "a"), (now - 3, False, 2.0, "b"), (now - 2, False, 1.5, "c")])
-    assert ai.green_watch() == ["AIm1nt"]
+    led = _live(desk, 1.09, [(now - 5, True, 0.4, "a"), (now - 3, False, 2.0, "b"), (now - 2, False, 1.5, "c")])
+    assert _tick(ai, led, 1.09) == ["AIm1nt"]
     assert ai.state["open"]["AIm1nt"]["first_take"]
     assert "push fading" in json.dumps(ai.state["closed"]) or ai.state["open"]["AIm1nt"]["qty"] < 20
-    ai2_led = _live(desk, 1.06, [(now - 5, True, 3.0, "a"), (now - 3, False, 1.0, "b")])
+    led = _live(desk, 1.06, [(now - 5, True, 3.0, "a"), (now - 3, False, 1.0, "b")])
     # a strong push (buyers ahead) at +6% is left alone on a fresh trade
     ai.state["open"]["AIm1nt"]["first_take"] = False
     ai.state["open"]["AIm1nt"]["high"] = ai.state["open"]["AIm1nt"]["entry_px"] * 1.06
-    assert ai.green_watch() == []
+    assert _tick(ai, led, 1.06) == []
 
 
 def test_green_watch_cuts_never_green_loser_when_sellers_lead(desk, monkeypatch):
     ai = _bought(desk, monkeypatch)
     now = time.time()
     led = _live(desk, 0.88, [(now - 4, True, 3.0, "a"), (now - 2, False, 1.0, "b")])
-    assert ai.green_watch() == []                      # -12% but buyers ahead: a dip, leave it to the AI
+    assert _tick(ai, led, 0.88) == []                  # -12% but buyers ahead: a dip, leave it to the AI
     led.mints["AIm1nt"]["flow"].extend([(now - 1, False, 4.0, "c"), (now - 1, False, 2.0, "d")])
-    assert ai.green_watch() == ["AIm1nt"] and "AIm1nt" not in ai.state["open"]
+    assert _tick(ai, led, 0.88) == ["AIm1nt"] and "AIm1nt" not in ai.state["open"]
     assert "never went green" in ai.state["closed"][-1]["exit_reason"]
