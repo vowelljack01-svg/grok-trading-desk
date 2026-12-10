@@ -19,7 +19,7 @@ from .coinstudy import _stream, _ts, bucket
 
 log = logging.getLogger("desk.prerun")
 
-FLAG = "prerun_study_dec10_v5"   # v2: + $ EV per bucket from a simulated trade at each read
+FLAG = "prerun_study_dec10_v6"   # v2: + $ EV per bucket from a simulated trade at each read; v6: exit plans compared (PRERUN_EXITS)
 COLS = ["mint", "symbol", "ts", "stage", "price", "mcap", "liq", "vol_5m", "vol_1h", "chg_5m", "chg_1h",
         "buys_5m", "sells_5m", "pair_age_min"]
 
@@ -104,7 +104,8 @@ def label(L, i, fwd_min=120.0):
             "peak_min": round((t_hi - t0) / 60, 1)}
 
 
-def sim(L, i, cut=-15.0, take=15.0, trail=15.0, max_min=120.0, cost=4.3, wide_after=None, wide_trail=30.0, end_t=None):
+def sim(L, i, cut=-15.0, take=15.0, trail=15.0, max_min=120.0, cost=4.3, wide_after=None, wide_trail=30.0, end_t=None,
+        take_frac=0.5):
     """Our exits, played in time order on the 2-min reads from read i (Grok #8 Dec 10 12:23Z: no hindsight exits).
     Cut at -15% before the take, filled at the read that crossed it (gaps count); half at +15%; the rest trails
     `trail`% off the high (floor at entry), or `wide_trail`% once the high is `wide_after`% up; out at max_min.
@@ -113,30 +114,45 @@ def sim(L, i, cut=-15.0, take=15.0, trail=15.0, max_min=120.0, cost=4.3, wide_af
     p0, t0 = L[i]["px"], L[i]["t"]
     hi, half = p0, False
     got = 0.0
+    keep = 1.0 - take_frac
     last_r = 0.0
     for j in range(i + 1, len(L)):
         p, t = L[j]["px"], L[j]["t"]
         r = (p / p0 - 1) * 100
         if t - t0 > max_min * 60:
-            return (got + (0.5 if half else 1.0) * last_r) - cost   # last read inside the horizon (Grok)
+            return (got + (keep if half else 1.0) * last_r) - cost   # last read inside the horizon (Grok)
         last_r = r
         hi = max(hi, p)
         if not half:
             if r <= cut:
                 return r - cost
             if r >= take:
-                half, got = True, 0.5 * min(r, take)   # the live bot sells half on the tick that crosses +15 (Grok)
+                half, got = True, take_frac * min(r, take)   # the live bot sells half on the tick that crosses +15 (Grok)
                 continue
         else:
             tr = wide_trail if (wide_after is not None and (hi / p0 - 1) * 100 >= wide_after) else trail
             stop = max(p0, hi * (1 - tr / 100))
             if p <= stop:
-                return got + 0.5 * r - cost
+                return got + keep * r - cost
     last_t = L[-1]["t"]
     if end_t is not None and last_t - t0 < max_min * 60 and end_t - last_t > 900:
-        return got + (0.5 if half else 1.0) * -99.0 - cost   # vanished from the scan: treat as a rug
+        return got + (keep if half else 1.0) * -99.0 - cost   # vanished from the scan: treat as a rug
     r = (L[-1]["px"] / p0 - 1) * 100
-    return (got + (0.5 if half else 1.0) * r) - cost
+    return (got + (keep if half else 1.0) * r) - cost
+
+
+# Exit plans to compare on the same entries (Dec 10: no entry bucket pays with base exits; is the exit the leak?).
+EXITS = {
+    "base": {},
+    "cut10": {"cut": -10.0},
+    "cut25": {"cut": -25.0},
+    "take30_trail20": {"take": 30.0, "trail": 20.0},
+    "take50_trail25": {"take": 50.0, "trail": 25.0},
+    "freeride_100": {"cut": -30.0, "take": 100.0, "trail": 40.0},
+    "scalp_all_15": {"take": 15.0, "take_frac": 1.0},
+    "hold_2h": {"cut": -99.0, "take": 1e9},
+}
+EXIT_GROUPS = ("all", "young<15 curve", "young<45 curve", "young<15", "not_pumped (1h<100)", "pumped (1h>=100)")
 
 
 def study(coins, gap_min=10.0, fwd_min=120.0, sym=None):
@@ -156,7 +172,8 @@ def study(coins, gap_min=10.0, fwd_min=120.0, sym=None):
             if r["t"] >= nxt:
                 nxt = r["t"] + gap_min * 60
                 lab = dict(lab, ev=round(sim(L, i, end_t=end_t), 2),
-                           ev_wide=round(sim(L, i, wide_after=100.0, end_t=end_t), 2))
+                           ev_wide=round(sim(L, i, wide_after=100.0, end_t=end_t), 2),
+                           evx={k: round(sim(L, i, end_t=end_t, **kw), 2) for k, kw in EXITS.items()})
                 rows.append({"t": r["t"], "m": m, "f": feats(L, i), "o": lab})
         if first_run is not None:
             i = first_run
@@ -252,6 +269,25 @@ def combos(rows, split_t):
     return out
 
 
+def exit_table(rows, split_t, groups=EXIT_GROUPS):
+    """Robust EV per exit plan, per entry group, per half: the same reads under each exit plan."""
+    out = {}
+    for name in groups:
+        fn = COMBOS[name]
+        g = {}
+        for r in rows:
+            try:
+                if not fn(r["f"]):
+                    continue
+            except Exception:
+                continue
+            h = "H1" if r["t"] < split_t else "H2"
+            for k, v in (r["o"].get("evx") or {}).items():
+                g.setdefault(k, {"H1": [], "H2": []})[h].append(v)
+        out[name] = {k: {h: dict(n=len(v), **robust(v)) for h, v in hv.items()} for k, hv in g.items()}
+    return out
+
+
 def run(desk, since="2026-12-08T00:00:00+00:00"):
     t_start = time.time()
     coins, sym = reads(_stream(desk, since))
@@ -266,10 +302,13 @@ def run(desk, since="2026-12-08T00:00:00+00:00"):
         log.info("PRERUN_BUCKETS %s", json.dumps({"feature": k, "buckets": v}))
     cmb = combos(rows, split_t)
     log.info("PRERUN_COMBO %s", json.dumps(cmb))
+    ext = exit_table(rows, split_t)
+    for name, v in ext.items():
+        log.info("PRERUN_EXITS %s", json.dumps({"group": name, "plans": v}))
     for r in sorted(runners, key=lambda r: -r["o"]["peak_pct"])[:60]:
         log.info("PRERUN_RUNNER %s", json.dumps(r, default=str))
     try:
-        desk.db.set_meta("prerun_study", {"split": split_t, "tables": tabs, "combos": cmb, "runners": runners[:300]})
+        desk.db.set_meta("prerun_study", {"split": split_t, "tables": tabs, "combos": cmb, "exits": ext, "runners": runners[:300]})
         desk.db.set_meta(FLAG, {"at": time.time(), "n": len(rows)})
     except Exception as e:
         log.warning("prerun study save failed: %s", e)
