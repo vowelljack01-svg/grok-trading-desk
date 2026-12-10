@@ -1,0 +1,86 @@
+"""END-TO-END PATH (Jack Dec 10 10:19 AM CT "No more bugs please"): one coin through call -> AI WATCH -> watch look ->
+AI BUY -> open -> exit, on the LIVE config defaults (no legacy test overrides). The watch-look shadow bug (#274) passed
+every unit test because the helper config turned the best-calls bar off; this test runs what production runs."""
+import json
+
+import desk.aitrader as A
+from desk.aitrader import AITrader
+
+from test_aitrader import _Client
+
+COIN = {"mint": "E2Ecoin1111pump", "symbol": "E2E", "name": "End To End", "stage": "graduated", "dex": "pumpswap",
+        "price_usd": 1.0, "liq_usd": 30000, "mcap": 60000, "vol_5m": 20000, "vol_1h": 120000, "buys_5m": 400,
+        "sells_5m": 150, "chg_5m": 4.0, "chg_1h": 30.0, "pair_age_min": 90.0}
+TAPE = {"live": True, "last_trade_s_ago": 2, "dev": {"bought_sol": 1.0, "sold_sol": 0.0},
+        "30s": {"buyers": 6, "sellers": 2, "sol_bought": 4.0, "sol_sold": 1.0},
+        "5m": {"buyers": 60, "sellers": 30, "sol_bought": 40.0, "sol_sold": 20.0}}
+
+
+def _live_ai(desk, monkeypatch, bodies):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(TAPE))
+    ai = AITrader(desk, {})           # production defaults
+    ai.client = _Client(bodies)
+    ai._start = lambda: None
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    ai.pace_ahead = lambda: False
+    return ai
+
+
+def test_call_watch_ai_buy_exit_on_live_defaults(desk, monkeypatch):
+    ai = _live_ai(desk, monkeypatch, [
+        {"action": "WATCH", "value": 45, "story_score": 40, "watch_for": "higher low with buyers back", "rules_used": [],
+         "reason": "good crowd, wait for the floor"},
+        {"action": "BUY", "value": 62, "setup": "higher low, buyers leading", "story_score": 40, "mode": "flip",
+         "size_pct": 6, "exit_plan": "half into the first push", "watch_for": "", "rules_used": [], "reason": "floor held"}])
+    jobs = []
+    ai._put = lambda job: jobs.append(job) or True
+
+    # 1 call bot -> queued
+    assert ai.consider(dict(COIN), src={"signal": "scan", "call_score": 60}) is True
+    # 2 entry path -> AI says WATCH -> on the watchlist
+    ai._entry(*jobs.pop()[1:])
+    assert COIN["mint"] in ai.state["watch"] and not ai.state["open"]
+    # 3 momentum shows -> watch look -> queued again with the watch note
+    w = ai.state["watch"][COIN["mint"]]
+    w["last_look"] = 0
+    assert ai.watch_tick({COIN["mint"]: dict(COIN, price_usd=0.95, chg_5m=8)}) == [COIN["mint"]]
+    tok, snap = jobs[-1][1:]
+    assert tok["_src"]["signal"] == "watch_entry"
+    # 4 the watch look reaches the AI (no call_score on a re-offer) and the BUY opens
+    ai._entry(tok, snap)
+    assert len(ai.client.calls) == 2
+    assert COIN["mint"] in ai.state["open"]
+    # 5 the pool is pulled -> code safety exit closes it, no AI round trip needed
+    ai.mark(lookup=lambda ms: {COIN["mint"]: dict(COIN, price_usd=0.6, liq_usd=4000)})
+    assert COIN["mint"] not in ai.state["open"] and ai.state["closed"][-1]["mint"] == COIN["mint"]
+    # every stage counted, nothing dropped silently, no alert
+    st = ai.pipe
+    assert st["queued"] == 2 and st["watch_looks"] == 1 and st["watch_queued"] == 1 and st["ai_asked"] == 2
+    assert st["out:ai_watch"] == 1 and st["out:bought"] == 1 and "out:SILENT" not in st
+    assert ai.pipe_check(now=ai._pipe_t + 601) == []
+
+
+def test_pipe_alert_when_watch_looks_never_reach_the_ai(desk, monkeypatch, caplog):
+    ai = _live_ai(desk, monkeypatch, [])
+    ai.cfg["fresh_lane"] = dict(ai.cfg["fresh_lane"], watch_asks=False)   # the #274 bug, switched back on
+    for _ in range(3):
+        ai._entry(dict(COIN, _src={"signal": "watch_entry"}), {"coin": {}})
+    assert not ai.client.calls
+    alerts = ai.pipe_check(now=ai._pipe_t + 601)
+    assert [a[0] for a in alerts] == ["watch_never_asked"] and "fresh_only" in alerts[0][1]
+
+
+def test_pipe_alerts_on_buy_that_does_not_open_and_on_stale_position(desk, monkeypatch):
+    ai = _live_ai(desk, monkeypatch, [
+        {"action": "BUY", "value": 70, "setup": "floor", "story_score": 30, "mode": "flip", "size_pct": 6,
+         "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x"}])
+    ai.state["cash"] = 0.0           # the AI says BUY, the wallet can't fill it
+    ai._entry(dict(COIN, _src={"signal": "scan", "call_score": 70}), {"coin": {}})
+    assert not ai.state["open"] and ai.pipe.get("out:open_failed") == 1
+    ai.state["cash"] = 500.0
+    ai.open(dict(COIN, mint="OLDcoin1pump"), 5, "flip", "x")
+    ai.state["open"]["OLDcoin1pump"]["last_seen"] -= 900
+    kinds = [a[0] for a in ai.pipe_check(now=ai._pipe_t + 601)]
+    assert "open_failed" in kinds and "stale_marks" in kinds
