@@ -354,3 +354,19 @@ def test_two_sided_watch_look_gets_the_confidence_note(desk, monkeypatch):
     tok = dict(COIN, _src={"signal": "watch_entry"})
     ai._entry(tok, {"coin": {}, "note": "watched"})
     assert "TWO-SIDED ENTRY IS ON" in json.dumps(ai.client.calls[0]) and tok["_src"]["two_sided"]
+
+
+def test_buy_at_45_to_49_opens_small_and_44_does_not(desk, monkeypatch):
+    # Jack Dec 10 4:47 PM CT "Need to be trading more": 45-49 with a named setup = smallest size; under 45 = low conviction
+    ai = _live_ai(desk, monkeypatch, [
+        {"action": "BUY", "value": 46, "setup": "floor holding, buyers back", "story_score": 30, "mode": "flip",
+         "size_pct": 10, "exit_plan": "sell all into the first push", "watch_for": "", "rules_used": [], "reason": "ok"},
+        {"action": "BUY", "value": 44, "setup": "floor holding", "story_score": 30, "mode": "flip",
+         "size_pct": 8, "exit_plan": "sell all into the first push", "watch_for": "", "rules_used": [], "reason": "meh"}])
+    tok = dict(COIN, _src={"signal": "watch_entry"})
+    ai._entry(tok, {"coin": {}, "note": "watched"})
+    p = ai.state["open"][COIN["mint"]]
+    assert p["size_pct"] == 4 and p["src"]["small_value"] == 46
+    tok2 = dict(COIN, mint="E2Ecoin2222pump", _src={"signal": "watch_entry"})
+    ai._entry(tok2, {"coin": {}, "note": "watched"})
+    assert "E2Ecoin2222pump" not in ai.state["open"] and ai.pipe.get("out:low_conviction") == 1
