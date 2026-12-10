@@ -1171,6 +1171,7 @@ class AITrader:
                     w["watch_for"] = str(out.get("watch_for") or "")[:160]
                     w["why"] = str(out.get("reason") or "")[:200]
             log.info("AI_WATCH %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "look": (w or {}).get("looks", 0),
+                                                "value": out.get("value"), "story_score": out.get("story_score"),
                                                 "watch_for": out.get("watch_for", "")[:160], "reason": out.get("reason", "")[:200]}))
             return
         if watching:
@@ -1181,6 +1182,7 @@ class AITrader:
                                                  "worst_pct": (w or {}).get("lo")}))
             if out.get("action") != "BUY":
                 log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "watched": 1,
+                                                   "value": out.get("value"), "story_score": out.get("story_score"),
                                                    "reason": out.get("reason", "")[:240]}))
                 return
         if out.get("action") != "BUY":
