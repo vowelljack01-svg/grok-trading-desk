@@ -442,7 +442,10 @@ class Desk:
             # the scan keeps finding the coin, so it is called on a later cycle instead of at the top of the candle.
             cap = (self.cfg.get("call_bot") or {}).get("max_chg_5m", 20)
             c5 = tok.get("chg_5m")
-            if cap is not None and c5 is not None and c5 >= cap and (c.signal or {}).get("source") not in ("manual", "desk_call"):
+            young_curve = tok.get("stage") == "bonding_curve" and (tok.get("pair_age_min") or 1e9) < 45
+            if (cap is not None and c5 is not None and c5 >= cap and not young_curve
+                    and (c.signal or {}).get("source") not in ("manual", "desk_call")):
+                # (young curve coins go straight to the AI at first sighting: the AI picks the entry, Jack Dec 10 7:19 AM CT)
                 self.stats_calls_cooling = getattr(self, "stats_calls_cooling", 0) + 1
                 if ai.watch_spike(tok, {"signal": (c.signal or {}).get("source") or "scan", "text": str((c.signal or {}).get("text") or "")[:140]}):
                     self.stats_calls_spike_watch = getattr(self, "stats_calls_spike_watch", 0) + 1

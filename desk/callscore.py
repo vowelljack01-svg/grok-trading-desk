@@ -66,6 +66,13 @@ def score(tok, holders=None, tape=None):
     c1 = _f(t.get("chg_1h"))
     if c1 is not None and c1 > 300:
         parts["late"] = -10
+    elif c1 is not None and c1 >= 100:
+        # ALREADY PUMPED (Jack Dec 10 6:04 AM CT; pre-run study: 1h >= 100 reads -9.5%/trade capped, both halves)
+        parts["pumped"] = -10
+    age_ = _f(t.get("pair_age_min"))
+    if str(t.get("stage") or "") == "bonding_curve" and age_ is not None and age_ < 45:
+        # FRESH (PRERUN_X Dec 10: young curve coin at first sighting, X silent = +3..+8%/trade both halves; the AI reads X)
+        parts["fresh"] = 15
     t10, cr = _f(h.get("top10_pct")), _f(h.get("creator_pct"))
     if (t10 is not None and t10 > 40) or (cr is not None and cr > 10):   # Tookie checklist: top 10 under 40%
         parts["holders"] = -10
