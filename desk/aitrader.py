@@ -1524,10 +1524,19 @@ class AITrader:
             notes_.append(f"DEV SOLD: the {snap['dev_sold']}. Weigh it, it is not a veto: on our Dec 10 calls 4 of 30 "
                           "dev-sold coins hit +15% first and 23 hit -15% first, so without a reason the crowd carries it "
                           "anyway it leans toward SKIP or a small size.")
+        if not snap.get("news_override"):
+            # every ask, not only dev-sold ones (Jack 3:15 PM CT, Eisenkot vs BODEN): the AI called Eisenkot "generic launch
+            # name, no news" while 3 coins carried the new Israeli PM's name. A free wave check, logged on src.meta_wave.
+            wv_ = self._meta_wave(tok)
+            if wv_:
+                snap["news_override"] = wv_
+                if isinstance(tok.get("_src"), dict):
+                    tok["_src"]["meta_wave"] = wv_
         if snap.get("news_override"):
             notes_.append(f"NEWS COIN: this coin is riding a story ({snap['news_override']}). A coin on real news is "
-                          "carried by the crowd, not the dev. Judge the story (how big, how new, has it already run) and "
-                          "the live flow.")
+                          "carried by the crowd, not the dev. Judge the story (how big, how new, has it already run, is "
+                          "this the main ticker or a late copy) and the live flow. Big political/world-news names can run "
+                          "for days (BODEN ran for weeks on one name); early dumps on these are normal.")
         lt_ = snap.get("live_tape") if isinstance(snap.get("live_tape"), dict) else {}
         if lt_.get("dev_exit_survivor"):
             # DEV EXIT SURVIVOR (Eisenkot Dec 10): the dev sold the whole bag and the crowd kept buying after. Logged on
@@ -1933,13 +1942,10 @@ class AITrader:
         except Exception:
             return None
 
-    def _news_story(self, tok):
-        """Is this coin riding a news/meta story? (a) META: its name word is on several coins launched in the last hours
-        (Eisenkot: 3 mints named after Israel's new PM inside 15 min), (b) X: posts link news sites, or many distinct authors.
-        Returns a short reason or None. The X read is kept on the token so the entry does not pay for it twice."""
+    def _meta_wave(self, tok):
+        """Free news tell: the coin's own SYMBOL word on 3+ coins seen in the last 2 h (a fresh wave, not a side word like
+        "admin"). Eisenkot Dec 10: 3 mints named after Israel's new PM inside 15 min."""
         try:
-            # stricter than metawave.hot (2 coins / 6 h): the coin's own SYMBOL word on 3+ coins seen in the last 2 h
-            # (a fresh wave, not a side word like "admin" in the name)
             mw = getattr(self.desk, "metawave", None)
             sym = re.sub(r"[^a-z0-9]", "", str(tok.get("symbol") or "").lower())
             seen = (getattr(mw, "seen", None) or {}).get(sym) or {}
@@ -1948,6 +1954,15 @@ class AITrader:
                 return f"meta: {n} new coins named {sym} in the last 2 h (a fresh news wave)"
         except Exception:
             pass
+        return None
+
+    def _news_story(self, tok):
+        """Is this coin riding a news/meta story? (a) META: its name word is on several coins launched in the last hours
+        (Eisenkot: 3 mints named after Israel's new PM inside 15 min), (b) X: posts link news sites, or many distinct authors.
+        Returns a short reason or None. The X read is kept on the token so the entry does not pay for it twice."""
+        wave = self._meta_wave(tok)
+        if wave:
+            return wave
         xs = self._x_heat(tok)
         if not xs:
             return None

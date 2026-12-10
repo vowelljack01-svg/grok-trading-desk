@@ -209,6 +209,17 @@ def test_news_coin_beats_the_dev_sold_block(desk, monkeypatch):
     desk.metawave = None
 
 
+def test_meta_wave_flags_a_news_coin_on_every_ask(desk, monkeypatch):
+    # Jack 3:15 PM CT (Eisenkot vs BODEN): the AI called Eisenkot a generic name while 3 coins carried the new PM's name
+    now = time.time()
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "plan": "flip", "reason": "news"}])
+    ai._x_heat = lambda tok: None
+    desk.metawave = type("M", (), {"seen": {"aic": {"a": now, "b": now - 60, "c": now - 600}}})()
+    ai._entry(dict(TOK, pair_age_min=15), {"coin": {}})
+    assert ai.client.calls and "NEWS COIN" in str(ai.client.calls[0]) and "DEV SOLD" not in str(ai.client.calls[0])
+    desk.metawave = None
+
+
 def test_ai_writes_lessons_and_its_own_playbook(desk, monkeypatch):
     ai = _ai(desk, monkeypatch, [
         {"action": "BUY", "size_pct": 4, "plan": "scalp", "rules_used": [], "reason": "crowd"},
