@@ -170,3 +170,18 @@ def test_flow_tell_handles_a_swap_capped_deque(desk, monkeypatch):
     short = collections.deque([(now - 18 + i * 0.1, True, 0.1, f"w{i}") for i in range(150)], maxlen=150)
     desk.smart = type("S", (), {"led": type("L", (), {"mints": {"M": {"flow": short}}})()})()
     assert ai._flow_tell("M", now, at_high=True)["sol_accel"] is None
+
+
+def test_sellers_ahead_on_curve_coin_is_a_note_and_logged(desk, monkeypatch):
+    # Grok #8 17:41Z: sellers ahead on a curve coin = worse entries; shown to the AI and logged, never a skip
+    buy = {"action": "BUY", "value": 60, "setup": "base", "story_score": 30, "mode": "flip", "size_pct": 4,
+           "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x"}
+    ai = _live_ai(desk, monkeypatch, [buy])
+    tape = dict(TAPE, **{"30s": {"buyers": 6, "sellers": 4, "sol_bought": 2.0, "sol_sold": 5.0}})
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(tape))
+    ai._entry(dict(COIN, stage="bonding_curve", _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    assert "sellers ahead" in json.dumps(ai.client.calls[0]["messages"])
+    p = ai.state["open"][COIN["mint"]]
+    assert p["sellers_ahead"] is True
+    ai.close(COIN["mint"], "test")
+    assert ai.state["closed"][-1]["sellers_ahead"] is True
