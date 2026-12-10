@@ -76,10 +76,10 @@ def test_pipe_alerts_on_buy_that_does_not_open_and_on_stale_position(desk, monke
     ai = _live_ai(desk, monkeypatch, [
         {"action": "BUY", "value": 70, "setup": "floor", "story_score": 30, "mode": "flip", "size_pct": 6,
          "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x"}])
-    ai.state["cash"] = 0.0           # the AI says BUY, the wallet can't fill it
+    ai.cfg["max_open"] = 0           # the AI says BUY, the book can't take it
     ai._entry(dict(COIN, _src={"signal": "scan", "call_score": 70}), {"coin": {}})
     assert not ai.state["open"] and ai.pipe.get("out:open_failed") == 1
-    ai.state["cash"] = 500.0
+    ai.cfg["max_open"] = 10
     ai.open(dict(COIN, mint="OLDcoin1pump"), 5, "flip", "x")
     ai.state["open"]["OLDcoin1pump"]["last_seen"] -= 900
     kinds = [a[0] for a in ai.pipe_check(now=ai._pipe_t + 601)]
@@ -242,3 +242,16 @@ def test_paper_wallet_refills_once_per_ct_day_from_8am(desk, monkeypatch):
     ai.state["cash"] = 100.0
     assert ai.wallet_refill(datetime(2026, 12, 11, 13, 59, tzinfo=timezone.utc)) is None   # 7:59 AM CT: same day
     assert ai.wallet_refill(datetime(2026, 12, 11, 14, 1, tzinfo=timezone.utc)) == 400.0   # 8:01 AM CT: new day
+
+
+def test_paper_cash_never_blocks_a_buy_and_pnl_is_wins_and_losses(desk, monkeypatch):
+    # Jack Dec 10 1:02 PM CT: unlimited paper cash; only wins and losses matter
+    buy = {"action": "BUY", "value": 60, "setup": "higher low", "story_score": 30, "mode": "flip", "size_pct": 4,
+           "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x"}
+    ai = _live_ai(desk, monkeypatch, [buy])
+    ai.state.update(cash=5.0, start=500.0, open={})
+    pnl0 = ai.equity() - ai.state["start"]
+    ai._entry(dict(COIN, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    p = ai.state["open"][COIN["mint"]]
+    assert p["size_usd"] == 20.0                           # 4% of the $500 start, not of a shrunken wallet
+    assert abs((ai.equity() - ai.state["start"]) - pnl0) < 1.0     # only fee/slippage, no $500 jump
