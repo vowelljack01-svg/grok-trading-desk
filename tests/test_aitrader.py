@@ -930,3 +930,25 @@ def test_watch_entry_of_pumped_coin_needs_pullback(desk, monkeypatch):
     assert "AIm1nt" not in ai.state["open"]                                              # vertical 5m candle
     ai._entry(dict(TOK, price_usd=0.92, chg_1h=150, chg_5m=6, _src={"signal": "watch_entry"}), {"coin": {}})
     assert "AIm1nt" in ai.state["open"]
+
+
+def test_fresh_lane_buys_young_curve_coin_with_no_x_talk(desk, monkeypatch):
+    # PRERUN_X Dec 10: young curve coin at first sighting with 0 X authors = + EV both halves; 1-2 authors = - both halves
+    from desk import xread
+    ai = _ai(desk, monkeypatch, [])   # no AI call is made on the fresh lane
+    monkeypatch.setattr(xread, "enabled", lambda: True)
+    monkeypatch.setattr(xread, "early_authors", lambda m, since, cfg=None, **kw: {"authors": 0, "posts": 0, "heat": "cold"})
+    young = dict(TOK, stage="bonding_curve", pair_age_min=6, chg_1h=400, chg_5m=60, liq_usd=0)
+    ai._entry(dict(young), {"coin": {}})
+    p = ai.state["open"]["AIm1nt"]
+    assert p["src"].get("lane") == "fresh" and p["half"] == [] and not ai.client.calls
+    # second sighting never re-enters the lane
+    ai.state["open"].clear()
+    assert ai._fresh_lane(dict(young), {"coin": {}}) is False
+    # X already talking: normal path (pumped -> watch, no buy)
+    monkeypatch.setattr(xread, "early_authors", lambda m, since, cfg=None, **kw: {"authors": 2, "posts": 3})
+    ai._entry(dict(young, mint="Other1"), {"coin": {}})
+    assert "Other1" not in ai.state["open"] and ai.state["watch"]["Other1"]["pumped"]
+    # old or graduated coins never take the lane
+    assert ai._fresh_lane(dict(young, mint="Old1", pair_age_min=60), {"coin": {}}) is False
+    assert ai._fresh_lane(dict(young, mint="Grad1", stage="graduated"), {"coin": {}}) is False
