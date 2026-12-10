@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0}, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -331,6 +331,8 @@ class AITrader:
         self.exit_log = []        # AI sells waiting for their 30-min after-exit price (did the sell help?)
         self.x_reads = {"day": None, "n": 0}
         self.skipped_vertical = {}   # mint -> (time, price) when skipped as too vertical (re-offer on a pullback)
+        self.fresh_seen = set()      # mints the fresh lane has already looked at (first sighting only)
+        self.fresh_x = {"day": None, "n": 0}
         self.learn_todo = []      # lesson / playbook jobs run before new candidates
         self.state = self._load("aitrader_state") or {}
         if not self.state.get("cash") and not self.state.get("open"):
@@ -873,6 +875,8 @@ class AITrader:
             if why_rug.startswith("no live tape"):
                 self._pool_watch(tok)   # shadow: watch the pool so blind coins can get a tape (desk/poolwatch.py)
             return
+        if self._fresh_lane(tok, snap):
+            return
         # NO CHASING PUMPS (Jack Dec 10 6:04 AM CT "Why would you buy coins that have already pumped"). Dec 10 overnight:
         # coins already +300% in 1h at entry were -$2.76/trade, and watch re-offers of coins first called on a +25% 5m
         # candle were 38 trades -$91.69. A coin already up 100%+ in 1h or 25%+ in 5m is never bought on the call: it goes
@@ -1049,6 +1053,61 @@ class AITrader:
         if self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"), dev_seller=dev_seller,
                      size_mult=0.5 if half else 1.0, half_why=half):
             self._count_call("bought", (tok.get("_src") or {}).get("signal") or "scan")
+
+    def _fresh_lane(self, tok, snap):
+        """FRESH LANE (Jack Dec 10 6:05 AM CT "catch these coins before the 300% pumps", 7:53 AM "the entries are the problem").
+        PRERUN_X (#228, Dec 8-10, 250 young curve coins, first young read each, no look-ahead, base exits, 4.3 pt cost):
+        CA posted by 0 X accounts so far -> 167 coins, EV capped +13.9 / +9.1 %/trade, 2%-trimmed +8.3 / +3.0, median
+        +3.5 / +1.1, 51% win, in BOTH halves; 1-2 accounts already posting (caller rings) -> 76 coins, -11.9 / -7.5, median
+        -12 / -19. So: a bonding-curve coin under 45 min old, at our FIRST sighting, with no X talk yet, is bought by code at
+        full size, before the pop and before the talk (the pump/young waits are for later sightings). The rug screen above
+        still runs first. Anything else (X already talking, no X read, second sighting) takes the normal path."""
+        fl = self.cfg.get("fresh_lane") or {}
+        if not fl.get("on"):
+            return False
+        m_ = tok.get("mint")
+        src = tok.get("_src") or {}
+        age = tok.get("pair_age_min")
+        if (not m_ or tok.get("stage") != "bonding_curve" or age is None or float(age) >= float(fl.get("age_max", 45))
+                or src.get("signal") in ("manual", "desk_call", "watch_entry")):
+            return False
+        with self.lock:
+            if m_ in self.fresh_seen or m_ in self.state["open"]:
+                return False
+            if len(self.fresh_seen) > 20000:
+                self.fresh_seen.clear()
+            self.fresh_seen.add(m_)
+            if any(r.get("mint") == m_ for r in (self.state.get("closed") or [])[-500:]):
+                return False
+            day = time.strftime("%Y-%m-%d", time.gmtime())
+            if self.fresh_x.get("day") != day:
+                self.fresh_x = {"day": day, "n": 0}
+            if self.fresh_x["n"] >= int(fl.get("x_daily", 200)):
+                return False
+            self.fresh_x["n"] += 1
+        try:
+            from . import xread
+            if not xread.enabled():
+                return False
+            cfg = {**(self.desk.cfg or {}), "xread": {**((self.desk.cfg or {}).get("xread") or {}), "max_pages": 1,
+                                                      "timeout_s": 4.0, "deadline_s": 6.0}}
+            xr = xread.early_authors(m_, time.time() - (float(age) + 30) * 60, cfg)
+        except Exception:
+            xr = None
+        n_auth = None if not xr else int(xr.get("authors") or 0)
+        log.info("AI_FRESH %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "age_min": round(float(age), 1),
+                                            "x_authors": n_auth, "chg_5m": tok.get("chg_5m"), "mcap": tok.get("mcap"),
+                                            "buy": n_auth == 0}))
+        if n_auth != 0:
+            return False
+        tok["_src"] = dict(src, lane="fresh")
+        tok["_reoffer"] = 0
+        p = self.open(tok, int(fl.get("size_pct", 6)), "flip",
+                      f"fresh lane: curve coin {float(age):.0f} min old, first sighting, no X talk yet (PRERUN_X 0-author EV + both halves)",
+                      x={k: xr.get(k) for k in ("heat", "posts", "authors")}, tape=snap.get("live_tape"), size_mult=1.0, half_why=[])
+        if p:
+            self._count_call("bought", "fresh_lane")
+        return True
 
     def _pool_watch(self, tok):
         try:
