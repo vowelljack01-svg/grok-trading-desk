@@ -888,6 +888,31 @@ class AITrader:
             return f"bounced off its low: {w['lo']:+.0f}% -> {pct:+.0f}% since you started watching, buys {share * 100:.0f}%"
         return None
 
+    def _flow_tell(self, m, now, at_high=False):
+        """ENTRY TELL (Grok #8 17:35Z): the entry on a watched coin is when the money catches up to the count - buy SOL in
+        the last 15 s >= the prior 45 s, from 3+ distinct buy wallets, price at a new watch high, and no sell in those 15 s
+        bigger than the biggest buy. Shown to the AI on the watch look (never a gate); logged on every look for the grade."""
+        try:
+            sm = getattr(self.desk, "smart", None)
+            st = (getattr(getattr(sm, "led", None), "mints", {}) or {}).get(m) or {}
+            fl = [f for f in list(st.get("flow") or ()) if f and len(f) > 3]
+        except Exception:
+            return None
+        if not fl:
+            return None
+        now = time.time() if now is None else now
+        b15 = [f for f in fl if f[1] and float(f[0]) >= now - 15]
+        b45 = [f for f in fl if f[1] and now - 60 <= float(f[0]) < now - 15]
+        s15 = [f for f in fl if not f[1] and float(f[0]) >= now - 15]
+        bs15, bs45 = sum(float(f[2] or 0) for f in b15), sum(float(f[2] or 0) for f in b45)
+        mb, ms = max([float(f[2] or 0) for f in b15] or [0.0]), max([float(f[2] or 0) for f in s15] or [0.0])
+        wallets = len({f[3] for f in b15})
+        accel = bs15 > 0 and bs15 >= bs45
+        return {"buy_sol_15s": round(bs15, 2), "buy_sol_prior_45s": round(bs45, 2), "sol_accel": accel,
+                "buy_wallets_15s": wallets, "above_watch_high": bool(at_high), "max_buy_15s": round(mb, 2),
+                "max_sell_15s": round(ms, 2),
+                "tell": bool(accel and wallets >= 3 and at_high and ms <= mb)}
+
     def watch_tick(self, toks, lookup=None, now=None):
         """WATCHLIST (Jack Dec 9 5:09 PM CT: "monitor the good ones, and then if it sees an entry, go in on it"). Each scan:
         update every watched coin from the scan's quotes (lookup for up to 30 the scan missed), drop it after watch_min or
@@ -983,6 +1008,7 @@ class AITrader:
         out = []
         for tok, w, trig, age in fire:
             pct = (tok["price_usd"] / w["px0"] - 1) * 100
+            tell = self._flow_tell(tok["mint"], now, at_high=pct >= float(w.get("hi") or 0) - 0.05)
             note = (f"WATCHED COIN, look {w['looks']} of {int(c['watch_looks'])}: you put this on watch {age:.0f} min ago "
                     f"waiting for: '{w.get('watch_for') or '-'}'. Since then price {pct:+.0f}% (low {w.get('lo', 0):+.0f}%, "
                     f"high {w.get('hi', 0):+.0f}%). What changed now: {trig}. BUY if this is the entry, WATCH to keep waiting, "
@@ -992,9 +1018,20 @@ class AITrader:
                          "There is no fixed pullback size: a 5% or a 40% pullback can both be the entry. BUY only if the pullback "
                          "is holding a floor (higher low, sellers drying up, buyers and 5m money coming back); WATCH if it is "
                          "still falling or sellers lead.")
+            if tell:
+                note += (f" MONEY CATCHING UP (live tape, last 15 s): buy SOL {tell['buy_sol_15s']} vs {tell['buy_sol_prior_45s']} "
+                         f"in the 45 s before (accelerating: {tell['sol_accel']}), {tell['buy_wallets_15s']} distinct buy wallets, "
+                         f"price at a new watch high: {tell['above_watch_high']}, biggest sell {tell['max_sell_15s']} vs biggest buy "
+                         f"{tell['max_buy_15s']} SOL.")
+                if tell.get("tell"):
+                    note += (" ENTRY TELL IS ON: buyers lead, the money is accelerating from 3+ wallets and price is at a new "
+                             "watch high. That is an entry even when the 5m SOL lead is under 1.5x: the level lags the turn.")
             src = dict(w.get("src") or {})
             src["signal"] = "watch_entry"
-            log.info("WATCH_LOOK %s", json.dumps({"symbol": w.get("symbol"), "mint": tok["mint"], "look": w["looks"], "trigger": trig}))
+            if tell:
+                src["tell"] = bool(tell.get("tell"))
+            log.info("WATCH_LOOK %s", json.dumps({"symbol": w.get("symbol"), "mint": tok["mint"], "look": w["looks"], "trigger": trig,
+                                                  "tell": tell}))
             self._pipe("watch_looks")
             if self.consider(tok, src=src, watch_note=note):
                 out.append(tok["mint"])
