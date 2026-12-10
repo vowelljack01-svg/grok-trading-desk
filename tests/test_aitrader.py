@@ -866,6 +866,7 @@ def test_half_size_on_curve_and_late_runs(desk, monkeypatch):
     p = ai.state["open"]["AIm1nt"]
     assert p["size_usd"] < full * 0.6 and "bonding-curve coin" in p["half"]
     ai.state["open"].clear()
+    ai.state["watch"]["AIm1nt"] = {"symbol": "AIC", "t0": time.time(), "px0": 1.0, "looks": 1, "last_look": 0, "hi": 0.0, "lo": -30.0}
     ai._entry(dict(TOK, stage="graduated", chg_1h=420, _src={"signal": "watch_entry"}), {"coin": {}})
     assert any("1h" in h for h in ai.state["open"]["AIm1nt"]["half"])
 
@@ -915,3 +916,16 @@ def test_hold_shadow_armed_at_first_take(desk, monkeypatch):
     _tick(ai, led, 1.40)
     _tick(ai, led, 1.28)
     assert ai.state["open"]["AIm1nt"]["hold_shadow"]["exit_pct"] is not None
+
+
+def test_watch_entry_of_pumped_coin_needs_pullback(desk, monkeypatch):
+    # LOSS 06:11 CT: watch re-offer at 1h +422% got bought
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 8, "watch_for": "", "rules_used": [], "reason": "x"}] * 2)
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    ai.state["watch"]["AIm1nt"] = {"symbol": "AIC", "t0": time.time(), "px0": 1.0, "looks": 1, "last_look": 0, "hi": 5.0, "lo": -8.0}
+    ai._entry(dict(TOK, chg_1h=420, chg_5m=10, _src={"signal": "watch_entry"}), {"coin": {}})
+    assert "AIm1nt" not in ai.state["open"] and ai.state["watch"]["AIm1nt"]["pumped"]
+    ai.state["watch"]["AIm1nt"]["lo"] = -30.0
+    ai._entry(dict(TOK, chg_1h=150, chg_5m=6, _src={"signal": "watch_entry"}), {"coin": {}})
+    assert "AIm1nt" in ai.state["open"]
