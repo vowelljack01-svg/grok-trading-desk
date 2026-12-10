@@ -1002,3 +1002,16 @@ def test_fresh_only_mode_shadows_old_paths(desk, monkeypatch):
     assert not ai.state["open"] and not ai.client.calls      # old path: logged only, no AI call, no buy
     ai._entry(dict(TOK, _src={"signal": "manual"}), {"coin": {}})
     assert "AIm1nt" in ai.state["open"]                        # Jack's manual buys still go through
+
+
+def test_x_hot_lifts_a_borderline_call_over_the_bar(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 8, "watch_for": "", "rules_used": [], "value": 60,
+                                  "exit_plan": "x", "reason": "x"}])
+    ai.cfg["fresh_lane"] = dict(ai.cfg["fresh_lane"], only=True)
+    ai._chart = lambda tok, **kw: None
+    ai._x_heat = lambda tok: {"heat": "ordinary"}
+    ai._entry(dict(TOK, _src={"signal": "scan", "call_score": 70}), {"coin": {}})
+    assert not ai.state["open"]                                   # 70 < 75, X not hot: shadow only
+    ai._x_heat = lambda tok: {"heat": "hot"}
+    ai._entry(dict(TOK, _src={"signal": "scan", "call_score": 70}), {"coin": {}})
+    assert "AIm1nt" in ai.state["open"] and ai.state["open"]["AIm1nt"]["src"]["x_hot"] == 10
