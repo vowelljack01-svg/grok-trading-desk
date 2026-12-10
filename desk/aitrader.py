@@ -1788,14 +1788,18 @@ class AITrader:
                 lp = float(st["px"]) * float(su)
                 q = float(tok.get("price_usd") or 0)
                 mm = float(c.get("fill_mismatch_pct", 25))
-                n15 = sum(1 for f in list(st.get("flow") or ()) if f and float(f[0] or 0) >= time.time() - 15)
-                if (q > 0 and lp > q * (1 + mm / 100) and mm > 0 and n15 < int(c.get("fill_real_swaps", 2))
+                fl15 = [f for f in list(st.get("flow") or ()) if f and float(f[0] or 0) >= time.time() - 15]
+                n15 = len(fl15)
+                # Grok #8 16:39Z: count BUYS from DISTINCT wallets; one outlier buy + a sell into it (give-back) or one
+                # wallet splitting a buy is the outlier shape, not a real leg
+                bw15 = len({f[3] for f in fl15 if len(f) > 3 and f[1]})
+                if (q > 0 and lp > q * (1 + mm / 100) and mm > 0 and bw15 < int(c.get("fill_real_swaps", 2))
                         and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
                     # PRICES DISAGREE, DON'T BUY (Amy Dec 10 16:22Z: filled on a live tick 59% over the DexScreener quote,
                     # sold 3 s later at the quote = -40% booked on a price gap, not a move). Wait until the two agree (OSCAR Dec 9 lag of ~20% still fills at the live price).
                     self._open_fail = "price_mismatch"
                     log.info("AI_PRICE_MISMATCH %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"),
-                                                                 "quote": q, "live": lp, "swaps_15s": n15,
+                                                                 "quote": q, "live": lp, "swaps_15s": n15, "buy_wallets_15s": bw15,
                                                                  "gap_pct": round((lp / q - 1) * 100, 1)}))
                     # Grok #8 16:34Z: a curve swap is a real print; a 25%+ gap backed by 2+ swaps in 15 s is the quote
                     # lagging a real move (fills at live, marked on live). Only an isolated swap is treated as an outlier.
