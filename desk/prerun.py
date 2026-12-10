@@ -1,0 +1,225 @@
+"""PRE-RUN STUDY (Jack Dec 10 6:05 AM CT: "Yall have to catch these coins before this good 300% pumps that's the key").
+
+The coin study (coinstudy.py) reads each coin at FIRST SIGHT. This one reads every coin at EVERY moment we scanned it
+(downsampled to one read per `step_s`) and asks: from this read, did the price reach +300% (and +100%) within the next
+`fwd_min` minutes, or fall 80% (rug)? Then it buckets those reads by what we could see at that moment (age, mcap, pool,
+volume pace, buy/sell, candle, 1h move, volume acceleration, a flat base) so the call bot can score "about to run" rather
+than "already ran". Reads already +100% in 1h are counted separately: they are the chase we stopped in #218.
+
+Two halves by time (H1/H2) so a rule picked on one half is checked on the other. One read per coin per `gap_min` minutes
+in the tables, so one long-lived coin can't fill a bucket. Logs PRERUN_START / PRERUN_BUCKETS / PRERUN_COMBO /
+PRERUN_RUNNER / PRERUN_DONE. One-time job (meta flag); runs on the live desk's database in a background thread.
+"""
+import json
+import logging
+import threading
+import time
+
+from .coinstudy import _stream, _ts, bucket
+
+log = logging.getLogger("desk.prerun")
+
+FLAG = "prerun_study_dec10_v1"
+COLS = ["mint", "symbol", "ts", "stage", "price", "mcap", "liq", "vol_5m", "vol_1h", "chg_5m", "chg_1h",
+        "buys_5m", "sells_5m", "pair_age_min"]
+
+BUCKETS = {"age_min": [15, 45, 120, 360, 1440], "mcap": [20e3, 40e3, 80e3, 160e3, 400e3],
+           "liq_mcap": [0.1, 0.2, 0.3, 0.5], "v5_mcap": [0.02, 0.05, 0.15, 0.3], "accel": [0.5, 1, 2, 4],
+           "v5_trend": [0.7, 1, 1.5, 3], "bs5": [0.8, 1, 1.3, 1.8], "trades5": [20, 60, 150, 400],
+           "chg5": [-10, -3, 3, 10, 25], "chg1h": [-30, -10, 10, 50, 100], "dd_hi": [-50, -30, -15, -5]}
+
+
+K = ("t", "px", "mcap", "liq", "vol_5m", "vol_1h", "chg_5m", "chg_1h", "buys_5m", "sells_5m", "pair_age_min", "stage", "ts")
+
+
+class R(tuple):
+    """One compact read (a tuple, to keep memory low over millions of snapshots); r["px"] style access."""
+    __slots__ = ()
+
+    def __getitem__(self, k):
+        return tuple.__getitem__(self, K.index(k)) if isinstance(k, str) else tuple.__getitem__(self, k)
+
+    def get(self, k, d=None):
+        v = self[k]
+        return d if v is None else v
+
+
+def reads(rows_iter, step_s=120.0, min_mcap=8000.0, max_pts=720):
+    """({mint: [R, ...]}, {mint: symbol}) downsampled to one read per step_s."""
+    coins, last, sym = {}, {}, {}
+    for r in rows_iter:
+        m, px = r.get("mint"), r.get("price")
+        if not m or not px:
+            continue
+        t = _ts(r.get("ts"))
+        if t is None or t - last.get(m, -1e18) < step_s:
+            continue
+        L = coins.get(m)
+        if L is None:
+            if (r.get("mcap") or 0) < min_mcap:
+                last[m] = t
+                continue
+            L = coins[m] = []
+            sym[m] = r.get("symbol")
+        if len(L) >= max_pts:
+            continue
+        last[m] = t
+        L.append(R((t, float(px), r.get("mcap"), r.get("liq"), r.get("vol_5m"), r.get("vol_1h"), r.get("chg_5m"),
+                    r.get("chg_1h"), r.get("buys_5m"), r.get("sells_5m"), r.get("pair_age_min"), r.get("stage"),
+                    str(r.get("ts")))))
+    return coins, sym
+
+
+def feats(L, i):
+    r = L[i]
+    mc = float(r.get("mcap") or 0) or None
+    v5, v1 = float(r.get("vol_5m") or 0), float(r.get("vol_1h") or 0)
+    b, s = r.get("buys_5m"), r.get("sells_5m")
+    # 5m volume now vs ~10 min ago; drawdown from the highest read in the last hour
+    prev = next((L[j] for j in range(i - 1, -1, -1) if r["t"] - L[j]["t"] >= 540), None)
+    hi = max((L[j]["px"] for j in range(i, -1, -1) if r["t"] - L[j]["t"] <= 3600), default=r["px"])
+    return {"age_min": r.get("pair_age_min"), "mcap": r.get("mcap"), "stage": r.get("stage"),
+            "liq_mcap": round(float(r["liq"]) / mc, 3) if mc and r.get("liq") else None,
+            "v5_mcap": round(v5 / mc, 3) if mc else None,
+            "accel": round(v5 * 12 / v1, 2) if v1 > 0 else None,
+            "v5_trend": round(v5 / float(prev.get("vol_5m") or 0), 2) if prev and prev.get("vol_5m") else None,
+            "bs5": round((b + 1) / (s + 1), 2) if b is not None and s is not None else None,
+            "trades5": (b or 0) + (s or 0) if b is not None else None,
+            "chg5": r.get("chg_5m"), "chg1h": r.get("chg_1h"),
+            "dd_hi": round((r["px"] / hi - 1) * 100, 1) if hi else None}
+
+
+def label(L, i, fwd_min=120.0):
+    t0, p0 = L[i]["t"], L[i]["px"]
+    hi = lo = p0
+    t_hi = t0
+    for j in range(i + 1, len(L)):
+        if L[j]["t"] - t0 > fwd_min * 60:
+            break
+        p = L[j]["px"]
+        if p > hi:
+            hi, t_hi = p, L[j]["t"]
+        lo = min(lo, p)
+    return {"x4": hi >= 4 * p0, "x2": hi >= 2 * p0, "rug": lo <= 0.2 * p0, "peak_pct": round((hi / p0 - 1) * 100, 1),
+            "peak_min": round((t_hi - t0) / 60, 1)}
+
+
+def study(coins, gap_min=10.0, fwd_min=120.0, sym=None):
+    rows, runners = [], []
+    for m, L in coins.items():
+        if len(L) < 5:
+            continue
+        nxt = -1e18
+        first_run = None
+        for i, r in enumerate(L):
+            if L[-1]["t"] - r["t"] < fwd_min * 60 * 0.5:
+                break   # not enough future left to label
+            lab = label(L, i, fwd_min)
+            if lab["x4"] and first_run is None:
+                first_run = i
+            if r["t"] >= nxt:
+                nxt = r["t"] + gap_min * 60
+                rows.append({"t": r["t"], "f": feats(L, i), "o": lab})
+        if first_run is not None:
+            i = first_run
+            back = {}
+            for mins in (10, 30):
+                j = next((k for k in range(i, -1, -1) if L[i]["t"] - L[k]["t"] >= mins * 60), None)
+                back[f"{mins}m_before"] = feats(L, j) if j is not None else None
+            runners.append({"mint": m, "symbol": (sym or {}).get(m), "at": L[i].get("ts"), "f": feats(L, i),
+                            "o": label(L, i, fwd_min), **back})
+    return rows, runners
+
+
+def tables(rows, split_t, key_fn=None):
+    out = {}
+    for k, edges in list(BUCKETS.items()) + [("stage", None)]:
+        tab = {}
+        for r in rows:
+            v = r["f"].get(k)
+            b = (v or "na") if edges is None else bucket(v, edges)
+            h = "H1" if r["t"] < split_t else "H2"
+            s = tab.setdefault(b, {"H1": [0, 0, 0, 0], "H2": [0, 0, 0, 0]})[h]
+            s[0] += 1
+            s[1] += r["o"]["x4"]
+            s[2] += r["o"]["x2"]
+            s[3] += r["o"]["rug"]
+        out[k] = {b: {h: {"n": v[0], "x4": v[1], "x2": v[2], "rug": v[3]} for h, v in hv.items()} for b, hv in tab.items()}
+    return out
+
+
+COMBOS = {
+    "all": lambda f: True,
+    "not_pumped (1h<100)": lambda f: (f.get("chg1h") or 0) < 100,
+    "pumped (1h>=100)": lambda f: (f.get("chg1h") or 0) >= 100,
+    "flat_base (1h -30..+30, 5m -5..+5)": lambda f: -30 <= (f.get("chg1h") or 0) <= 30 and -5 <= (f.get("chg5") or 0) <= 5,
+    "waking (v5 trend>=1.5, 5m -3..+10)": lambda f: (f.get("v5_trend") or 0) >= 1.5 and -3 <= (f.get("chg5") or 0) <= 10,
+    "base+waking+buyers": lambda f: -30 <= (f.get("chg1h") or 0) <= 50 and (f.get("v5_trend") or 0) >= 1.5
+    and -3 <= (f.get("chg5") or 0) <= 10 and (f.get("bs5") or 0) >= 1.3,
+    "young<45 not pumped": lambda f: (f.get("age_min") or 1e9) < 45 and (f.get("chg1h") or 0) < 100,
+    "small mcap<80k not pumped": lambda f: (f.get("mcap") or 1e12) < 80e3 and (f.get("chg1h") or 0) < 100,
+}
+
+
+def combos(rows, split_t):
+    out = {}
+    for name, fn in COMBOS.items():
+        g = {"H1": [0, 0, 0, 0], "H2": [0, 0, 0, 0]}
+        for r in rows:
+            try:
+                if not fn(r["f"]):
+                    continue
+            except Exception:
+                continue
+            s = g["H1" if r["t"] < split_t else "H2"]
+            s[0] += 1
+            s[1] += r["o"]["x4"]
+            s[2] += r["o"]["x2"]
+            s[3] += r["o"]["rug"]
+        out[name] = {h: {"n": v[0], "x4": v[1], "x2": v[2], "rug": v[3],
+                         "x4_pct": round(100 * v[1] / v[0], 2) if v[0] else None} for h, v in g.items()}
+    return out
+
+
+def run(desk, since="2026-12-08T00:00:00+00:00"):
+    t_start = time.time()
+    coins, sym = reads(_stream(desk, since))
+    rows, runners = study(coins, sym=sym)
+    rows.sort(key=lambda r: r["t"])
+    split_t = rows[len(rows) // 2]["t"] if rows else 0
+    log.info("PRERUN_START %s", json.dumps({"coins": len(coins), "reads": len(rows), "x4": sum(r["o"]["x4"] for r in rows),
+                                            "x2": sum(r["o"]["x2"] for r in rows), "runners": len(runners),
+                                            "split": split_t, "build_s": round(time.time() - t_start, 1)}))
+    tabs = tables(rows, split_t)
+    for k, v in tabs.items():
+        log.info("PRERUN_BUCKETS %s", json.dumps({"feature": k, "buckets": v}))
+    cmb = combos(rows, split_t)
+    log.info("PRERUN_COMBO %s", json.dumps(cmb))
+    for r in sorted(runners, key=lambda r: -r["o"]["peak_pct"])[:60]:
+        log.info("PRERUN_RUNNER %s", json.dumps(r, default=str))
+    try:
+        desk.db.set_meta("prerun_study", {"split": split_t, "tables": tabs, "combos": cmb, "runners": runners[:300]})
+        desk.db.set_meta(FLAG, {"at": time.time(), "n": len(rows)})
+    except Exception as e:
+        log.warning("prerun study save failed: %s", e)
+    log.info("PRERUN_DONE %s", json.dumps({"reads": len(rows), "runners": len(runners), "secs": round(time.time() - t_start, 1)}))
+    return tabs, cmb, runners
+
+
+def start_once(desk, delay_s=90.0):
+    try:
+        if desk.db.get_meta(FLAG):
+            return None
+    except Exception:
+        return None
+
+    def go():
+        time.sleep(delay_s)
+        try:
+            run(desk)
+        except Exception as e:
+            log.warning("prerun study failed: %s", e)
+
+    th = threading.Thread(target=go, name="prerun", daemon=True)
+    th.start()
+    return th
