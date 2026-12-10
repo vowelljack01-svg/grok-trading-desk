@@ -893,6 +893,14 @@ class AITrader:
             sc_ = float((tok.get("_src") or {}).get("call_score"))
         except (TypeError, ValueError):
             sc_ = None
+        if (fl_.get("only") and not fresh_call and sc_ is not None and best - 10 <= sc_ < best
+                and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
+            # X HOT = +10, BONUS ONLY (Grok #8 13:24Z, 557 desk trades: >= 3 CA posts in 5 min and >= half of the 6 h peak
+            # 5 min -> -$0.09/trade vs -$0.63, both halves). One X read, only for calls 10 points short of the bar.
+            xh_ = self._x_heat(tok)
+            if xh_ and xh_.get("heat") == "hot":
+                sc_ += 10
+                tok["_src"] = dict(tok.get("_src") or {}, call_score=sc_, x_hot=10)
         if (fl_.get("only") and not fresh_call and not (sc_ is not None and sc_ >= best)
                 and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
             log.info("AI_SHADOW_PATH %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"),
