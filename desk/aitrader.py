@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -1256,6 +1256,15 @@ class AITrader:
                     p["first_take"], p["last_px"] = True, live
                     act = (f"push fading at +{pct:.0f}%: sold {int(self.cfg['first_take_frac'] * 100)}% into it ({fade})",
                            float(self.cfg["first_take_frac"]))
+                elif (not p.get("first_take") and p.get("stage0") == "bonding_curve"
+                      and self.cfg.get("curve_cut_pct") is not None
+                      and (down / p["entry_px"] - 1) * 100 <= float(self.cfg["curve_cut_pct"])):
+                    # CURVE LOSS CAP (Dec 9 8:20 PM CT, Jack "no rugs" + "step it up"): bonding-curve scan buys Dec 9 were
+                    # 31 trades -$71.36, and 14 of them closed at -15% or worse for -$96.98 (TOGI -59, Every -80, HIVE -41,
+                    # Crack -50 in 1-2 min). The other 17 made +$25.6. Curve coins trade on the pump.fun stream, so the
+                    # 1 s price is real: two prints at -15% or worse before any green take close it.
+                    p["last_px"] = live
+                    act = (f"cut: curve coin down {(down / p['entry_px'] - 1) * 100:.0f}% on the live tape (loss cap)", 1.0)
                 elif (not p.get("first_take") and (down / p["entry_px"] - 1) * 100 <= float(self.cfg.get("cut_red_pct", -10))
                       and (p["high"] / p["entry_px"] - 1) * 100 < float(self.cfg.get("cut_green_max", 2))
                       and self._fade(m, led, lock, now_, pct, 0.0, sellers_only=True)):
