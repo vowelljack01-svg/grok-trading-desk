@@ -893,3 +893,25 @@ def test_pumped_5m_candle_also_waits(desk, monkeypatch):
     ai._chart = lambda tok, **kw: None
     ai._entry(dict(TOK, chg_1h=20, chg_5m=40), {"coin": {}})
     assert "AIm1nt" not in ai.state["open"] and ai.state["watch"]["AIm1nt"]["pumped"]
+
+
+def test_watch_reoffer_needs_5m_net_inflow():
+    w = {"px0": 1.0, "lo": -15.0, "hi": 0.0, "liq0": 30000}
+    tok = dict(TOK, price_usd=0.95, chg_5m=8, buys_5m=400, sells_5m=150, vol_5m=20000)
+    out = {"live": True, "30s": {"sol_bought": 3.0, "buyers": 9, "sellers": 2}, "5m": {"sol_bought": 6.0, "sol_sold": 9.0}}
+    assert AITrader.watch_trigger(tok, w, out) is None          # 5m money net out: keep watching
+    out["5m"] = {"sol_bought": 12.0, "sol_sold": 9.0}
+    assert AITrader.watch_trigger(tok, w, out)                  # net in: offered
+
+
+def test_hold_shadow_armed_at_first_take(desk, monkeypatch):
+    ai = _bought(desk, monkeypatch)
+    now = time.time()
+    ai.state["open"]["AIm1nt"]["x"] = {"last5": 4, "peak5": 6, "authors": 7}
+    led = _live(desk, 1.16, [(now - 5, True, 1.0, "a"), (now - 4, True, 1.0, "b"), (now - 3, False, 0.5, "c")])
+    assert _tick(ai, led, 1.16) == ["AIm1nt"]
+    sh = ai.state["open"]["AIm1nt"]["hold_shadow"]
+    assert sh["on"] and sh["x_steady"] and sh["buyers_lead"]
+    _tick(ai, led, 1.40)
+    _tick(ai, led, 1.28)
+    assert ai.state["open"]["AIm1nt"]["hold_shadow"]["exit_pct"] is not None
