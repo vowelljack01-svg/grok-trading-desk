@@ -1126,10 +1126,10 @@ class AITrader:
             self._save()
         for r in due:
             self._fresh_reread_later(r["mint"], r.get("symbol"), float(r.get("age") or 0), float(r["buy_ts"]),
-                                     0 if inline else 0.01)
+                                     0 if inline else 0.01, entry=r)
         return len(due)
 
-    def _fresh_reread_later(self, mint, symbol, age, buy_ts, delay_s, fetch=None):
+    def _fresh_reread_later(self, mint, symbol, age, buy_ts, delay_s, fetch=None, entry=None):
         """Grok #8 12:59Z: a live X read can say 0 while posts are already up (indexing lag, STRKFUN Dec 9). Re-read the
         same window (launch-30m .. buy time) ~30 min later and log it next to the live 0, so #230 is graded by the
         re-read bucket too. If live-0 / re-read-1+ trades drag the lane, the fix is a second quick read before the buy."""
@@ -1139,6 +1139,14 @@ class AITrader:
                 xr = xread.early_authors(mint, buy_ts - (age + 30) * 60, self.desk.cfg, until_ts=buy_ts, fetch=fetch)
             except Exception:
                 xr = None
+            if xr is None and entry is not None and int(entry.get("tries") or 0) < 2:
+                # failed read (fetch error / timeout / budget): retry in 2 min, 3 tries in all (Grok #8 13:05Z); the
+                # window is fixed, so a later try gives the same answer
+                with self.lock:
+                    self.state.setdefault("fresh_reread", []).append(
+                        dict(entry, due=time.time() + 120, tries=int(entry.get("tries") or 0) + 1))
+                    self._save()
+                return
             log.info("AI_FRESH_REREAD %s", json.dumps({"symbol": symbol, "mint": mint, "x_live": 0,
                                                        "x_reread": None if not xr else int(xr.get("authors") or 0),
                                                        "posts": None if not xr else xr.get("posts")}))
