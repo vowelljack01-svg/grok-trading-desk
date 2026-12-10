@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 300, "normal_s": 60}, "big_old_skip": True, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 300, "normal_s": 60}, "big_old_skip": True, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 400, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -95,6 +95,10 @@ SYSTEM = (
     "(e.g. 'higher low after this pullback', 'buyers come back with volume'). The code watches it for up to 90 minutes and "
     "brings it back to you, with what changed, when momentum starts or it bounces off a low - up to 5 looks. Buy right "
     "before the pop and sell into the pump. SKIP = a bad coin you never want (rug signs, dumping dev, dead). "
+    "NUANCE OVER PERCENTS (Jack Dec 10 7:57 AM CT, docs/TRADING_NUANCE.md): judge every coin in its context: market cap "
+    "(on a $5k coin +300% is $5k -> $20k, normal; 20-40% dips are normal on micro caps), bonded or still on the curve, "
+    "age (fresh launches are quick flips into buy pressure with room to run). No percent line decides a buy, size or "
+    "sell for you; size from the whole picture and the size_notes. "
     "STORY (Jack Dec 10 7:53 AM CT): read 'story' like a human: the name and idea (funny? a fresh idea nobody has done? "
     "tied to today's news or a live meta?) and the actual X posts (real people reacting and replying vs caller templates "
     "like 'Nx on my call' / 'join my TG', which are late exit liquidity). A strong, original story with organic talk earns "
@@ -298,6 +302,33 @@ def chart_words(cs):
         ratio = sum(v[len(v) // 2:]) / sum(v[:len(v) // 2])
         words.append("volume rising" if ratio > 1.3 else ("volume fading" if ratio < 0.7 else "volume steady"))
     return "; ".join(words)
+
+
+def launch_block(tok, rb=None):
+    """PUMP.FUN LAUNCHES ONLY (Jack Dec 10 8:00 AM CT, ATT: "Don't be buying those pump swap coins ... where they can mess
+    with the liquidity. If something's launched on Pump Fun, they can't mess the liquidity"). Hard rug rule, not a judgment:
+      - a Solana coin whose mint isn't a pump.fun mint (…pump): launched on another pad/pool where the LP can be pulled
+      - a coin our feed saw MIGRATE but still priced off its bonding curve: the curve is finished, that price is dead
+        (ATT 7:58 AM CT: bought at a '$6.5k' curve price after migration; DexScreener showed $46 mcap, no liquidity)
+      - a graduated pool with almost no liquidity (under rug_screen.min_pool_usd, default $1,000)
+    Returns the reason to block, or None."""
+    rb = rb or {}
+    if not rb.get("pump_only", True):
+        return None
+    m = str(tok.get("mint") or "")
+    chain = str(tok.get("chain") or "solana").lower()
+    if chain == "solana" and m and not m.endswith("pump"):
+        return "not a pump.fun launch (LP can be pulled on other pads/pools)"
+    found = str((tok.get("_src") or {}).get("found_by") or "")
+    if "migration" in found and tok.get("stage") == "bonding_curve":
+        return "migrated coin priced off its finished bonding curve (dead price)"
+    try:
+        liq = tok.get("liq_usd")
+        if tok.get("stage") == "graduated" and liq is not None and float(liq) < float(rb.get("min_pool_usd", 1000)):
+            return f"pool has almost no liquidity (${float(liq):,.0f})"
+    except (TypeError, ValueError):
+        pass
+    return None
 
 
 def rug_block(tv, soft=None, rb=None):
@@ -890,6 +921,8 @@ class AITrader:
         except Exception:
             log.exception("ai tape view failed")
         why_rug = rug_block(snap.get("live_tape"), snap.get("soft_flags"), self.cfg.get("rug_screen"))
+        if not why_rug and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call"):
+            why_rug = launch_block(tok, self.cfg.get("rug_screen"))
         if why_rug:
             self._nope("rug_screen")
             with self.lock:
@@ -969,6 +1002,11 @@ class AITrader:
         except (TypeError, ValueError):
             mc_now = 0.0
         if 0 < mc_now < float(pw.get("micro_mcap", 30000)):
+            pumped_now = False
+        if not pw.get("on", True):
+            # NUANCE LEADS (Jack Dec 10 7:57 AM CT "the nuance of trading is what's so crucial ... instead of 25%, 30%, up
+            # this much percent"): no forced watchlist on a % move. The AI sees the run in market-cap dollars (snap['run'],
+            # 'already_ran') and the chart, and says WATCH itself when it is a top.
             pumped_now = False
         if pw and pumped_now and sig == "watch_entry" and not fresh_call:
             # WATCH PATH HOLE (Jack 6:14 AM CT "YALL are buying TOPS!!!": LOSS bought 06:11 CT at 1h +422% as a
@@ -1061,6 +1099,17 @@ class AITrader:
                                    "A small pullback on a run like this is usually the top, not the entry. BUY only if the "
                                    "chart shows a real reset and a floor that held with buyers coming back, or the story "
                                    "is strong enough that the run is just starting; otherwise WATCH.")
+        # SIZE IS THE AI'S CALL (Jack Dec 10 7:57 AM CT): the soft cautions that used to halve size in code after the
+        # buy are shown to the AI before it decides; it sizes from the whole picture. Rug-linked halvings stay in code.
+        notes_ = []
+        lt0 = snap.get("live_tape") if isinstance(snap.get("live_tape"), dict) else {}
+        b30_, b5_ = int(((lt0.get("30s") or {}).get("buyers")) or 0), int(((lt0.get("5m") or {}).get("buyers")) or 0)
+        if b30_ >= 15 and b5_ and b30_ >= 0.6 * b5_:
+            notes_.append(f"buyer burst: {b30_} of {b5_} 5m buyers came in the last 30 s (Dec 9: bursts held both rugs)")
+        if tok.get("stage") == "bonding_curve" and not fresh_call:
+            notes_.append("not bonded yet and not a fresh launch: curve coins mid-life lost the most Dec 9-10")
+        if notes_:
+            snap["size_notes"] = notes_
         out = self._call(nudge + "Candidate coin (JSON). BUY or SKIP?\n" + json.dumps(snap, default=str), ENTRY_SCHEMA)
         if not out:
             if orig_sv:   # failed call (timeout/API/bad JSON) keeps the re-offer queued (Grok #8 17:48Z)
@@ -1125,12 +1174,13 @@ class AITrader:
         lt = snap.get("live_tape") if isinstance(snap.get("live_tape"), dict) else {}
         b30 = int(((lt.get("30s") or {}).get("buyers")) or 0)
         b5 = int(((lt.get("5m") or {}).get("buyers")) or 0)
-        if b30 >= 15 and b5 and b30 >= 0.6 * b5:
+        soft_ = bool(self.cfg.get("size_code_soft", False))   # False: these go to the AI as size_notes instead
+        if soft_ and b30 >= 15 and b5 and b30 >= 0.6 * b5:
             # BURST, NOT A BUSY TAPE (Grok #8 Dec 10 03:49Z): most of the 5m crowd arrived in the last 30 s. On Dec 9 closes
             # with tape0 that was 6 trades, -$35.89, with both rugs (DEADFRESH 31 of 38 buyers in 30 s, Cupsey); the
             # other 19 were -$4.18 with 0 rugs. In-sample, n=6: half size, not a skip.
             half.append(f"buyer burst ({b30} of {b5} 5m buyers in the last 30 s)")
-        if tok.get("stage") == "bonding_curve" and not fresh_call:
+        if soft_ and tok.get("stage") == "bonding_curve" and not fresh_call:
             # CURVE COINS (Dec 9: 31 scan buys -$71; Dec 10 overnight: 49 trades -$113.26 = -$2.31/trade vs graduated
             # -$0.94, over half the night's loss on a third of the trades). Not a skip: half size.
             half.append("bonding-curve coin")
@@ -1142,7 +1192,7 @@ class AITrader:
             mc_h = float(tok.get("mcap") or 0)
         except (TypeError, ValueError):
             mc_h = 0.0
-        if c1h >= 300 and not fresh_call and not (0 < mc_h < float((self.cfg.get("pump_watch") or {}).get("micro_mcap", 30000))):
+        if soft_ and c1h >= 300 and not fresh_call and not (0 < mc_h < float((self.cfg.get("pump_watch") or {}).get("micro_mcap", 30000))):
             # LATE TO THE RUN (Dec 10 overnight: coins already +300% in 1h at entry = 17 trades -$2.76/trade, the worst
             # 1h bucket; coins red on the hour were the best at -$0.50). Not a skip: half size.
             half.append(f"already +{c1h:.0f}% in 1h")
