@@ -408,6 +408,11 @@ def _dev_net(tape):
     return None
 
 
+def frac_take(act):
+    """True for a green take into strength (first take / fading push), which fills at once instead of waiting on the judge."""
+    return act[1] < 0.999 and (act[0].startswith("first green") or act[0].startswith("push fading"))
+
+
 class AITrader:
     def __init__(self, desk, cfg):
         self.desk, self.cfg = desk, conf(cfg)
@@ -1941,10 +1946,15 @@ class AITrader:
                     # again; 31 got there by gapping through a stop). Two prints at -35%: out now, no AI round trip.
                     p["last_px"] = live
                     act, hard = (f"safety: catastrophe floor {(down / p['entry_px'] - 1) * 100:.0f}% on the live tape", 1.0), True
-                if act and not hard and self._judge_on() and self.ready() and not self.over_cap():
+                # SELL INTO THE PUSH NOW (QGUY Dec 10 15:08Z: first take fired at +19%, went to the judge, and the 4 s
+                # round trip filled the half at about -3% after a +42% spike; the judge was also told "sold 50%" as if
+                # done). Green takes into strength are the AI's own exit plan ("sell half into the first strong push")
+                # and are time-critical, so they fill at once; the judge decides the rest on its next check-in.
+                green_take = bool(act) and frac_take(act)
+                if act and not hard and not green_take and self._judge_on() and self.ready() and not self.over_cap():
                     # (over the AI spend cap or no key: the code signal acts as before, so no position is left unmanaged)
                     # the code signal becomes a question to the AI with the whole picture (Jack 7:38 AM CT)
-                    self._judge_ask(m, p, "code signal: " + act[0])
+                    self._judge_ask(m, p, "code signal (nothing sold yet, your call): " + act[0].replace("sold ", "would sell ", 1))
                     act = None
             if act:
                 self.close(m, act[0], frac=act[1])
