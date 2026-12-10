@@ -285,3 +285,17 @@ def test_known_fake_close_is_voided_once(desk, monkeypatch):
     ai._void_fake_closes()
     r = ai.state["closed"][-1]
     assert r["voided"] and r["pnl_usd"] == 0.0 and r["fake_pnl_usd"] == 487.7 and abs(ai.state["cash"] - (c0 - 487.7)) < 1e-6
+
+
+def test_rebuy_after_a_win_waits_15_min_after_a_loss_60(desk, monkeypatch):
+    # Jack Dec 10 2:12 PM CT "Just need more trades": sold-green coins can be asked again sooner; losers stay blocked 60 min
+    from datetime import timedelta
+    from desk import clock
+    ai = _live_ai(desk, monkeypatch, [])
+    ai._put = lambda job: True
+    t20 = (clock.now() - timedelta(minutes=20)).isoformat()
+    ai.state["closed"] += [{"mint": "WIN1pump", "closed_at": t20, "pnl_usd": 2.0},
+                           {"mint": "LOSS1pump", "closed_at": t20, "pnl_usd": -2.0}]
+    src = {"signal": "scan", "call_score": 60}
+    assert ai.consider(dict(COIN, mint="WIN1pump"), src=src) is True
+    assert ai.consider(dict(COIN, mint="LOSS1pump"), src=src) is False
