@@ -942,6 +942,14 @@ def test_fresh_lane_buys_young_curve_coin_with_no_x_talk(desk, monkeypatch):
     ai._entry(dict(young), {"coin": {}})
     p = ai.state["open"]["AIm1nt"]
     assert p["src"].get("lane") == "fresh" and p["half"] == [] and not ai.client.calls
+    # Grok 12:59Z: re-read the same X window later, logged next to the live 0
+    import logging
+    seen = []
+    monkeypatch.setattr(logging.getLogger("desk.aitrader"), "info", lambda msg, *a: seen.append(msg % a))
+    monkeypatch.setattr(xread, "early_authors", lambda m, since, cfg=None, **kw: {"authors": 2, "posts": 2})
+    ai._fresh_reread_later("AIm1nt", "AIC", 6.0, time.time(), 0)
+    assert any("AI_FRESH_REREAD" in x and '"x_reread": 2' in x for x in seen)
+    monkeypatch.setattr(xread, "early_authors", lambda m, since, cfg=None, **kw: {"authors": 0, "posts": 0, "heat": "cold"})
     # second sighting never re-enters the lane
     ai.state["open"].clear()
     assert ai._fresh_lane(dict(young), {"coin": {}}) is False
