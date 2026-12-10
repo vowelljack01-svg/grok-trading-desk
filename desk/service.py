@@ -452,7 +452,12 @@ class Desk:
             # CALL SCORE + SWARM (desk/callscore.py, docs/GOOD_COIN.md; Jack Dec 9 4:52 PM CT "call bot dialed in")
             from . import callscore as cs_
             cb = {**cs_.DEFAULTS, **(self.cfg.get("call_bot") or {})}
-            sc, parts = cs_.score(tok, hold if isinstance(hold, dict) else {})
+            try:
+                from .aitrader import tape_view
+                tv_ = tape_view(self, tok.get("mint"))
+            except Exception:
+                tv_ = None
+            sc, parts = cs_.score(tok, hold if isinstance(hold, dict) else {}, tape=tv_)
             src["call_score"], src["score_parts"] = sc, parts
             exempt = src["signal"] in ("manual", "desk_call")
             if src["signal"] == "awake" and ai.pace_ahead():

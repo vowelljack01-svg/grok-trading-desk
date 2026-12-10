@@ -37,3 +37,9 @@ Most coins right now flip once: 18 of 41 AI trades reached +10%, 12 of those clo
 ## Grading
 Every call logs `score` on CALL_GRADE_10 / CALL_GRADE. Nightly: 10-min and 30-min result by score bucket (<35 dropped
 now, 35-50, 50-70, 70+). A part that doesn't separate on two days gets its points cut; one that does gets more.
+
+## Dec 9 winner traits (Grok #8 Dec 10 04:48Z, in-sample, grade Dec 10 rug99)
+- **Crowd still arriving:** 40+ new buyers in 10 min (live tape): +10. 17 trades, 6 ran +30%, vs 4 of 28 without.
+- **Buy the floor, not the candle:** 5m change -15..+3% now gets +5; +3..+20% gets 0 (it used to get +5). At or below +3%: -$0.53/trade (n20). Above: -$2.00/trade (n25).
+- **Live buyers lead the last 30 s (6+ buyers):** +5. 6 big of 17 vs 1 of 20.
+- Both of the first two traits together: 8 trades, 4 big (CLAWDE, QEPE, TITCOIN, SHRINCS).

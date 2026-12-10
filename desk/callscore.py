@@ -26,8 +26,8 @@ def _f(v):
         return None
 
 
-def score(tok, holders=None):
-    """(score 0-100, parts {name: points}) for one call."""
+def score(tok, holders=None, tape=None):
+    """(score 0-100, parts {name: points}) for one call. tape = the live stream view (aitrader.tape_view), optional."""
     t = tok or {}
     h = holders or {}
     parts = {}
@@ -51,7 +51,18 @@ def score(tok, holders=None):
             parts["pace"] = 10 if pace >= 1.5 else 0 if pace >= 0.5 else -10
     c5 = _f(t.get("chg_5m"))
     if c5 is not None:
-        parts["candle"] = -20 if c5 >= 50 else -10 if c5 >= 20 else 5 if c5 >= 0 else 0 if c5 >= -15 else -10
+        # FLOOR, NOT THE CANDLE (Grok #8 Dec 10 04:48Z, Dec 9 AI trades): 5m at entry <= +3% was 20 trades -$0.53/tr vs
+        # 25 trades -$2.00/tr above it (QEPE -8.9%, TITCOIN -13.6% at entry). The old +5 for 0..+20% scored the chase.
+        parts["candle"] = -20 if c5 >= 50 else -10 if c5 >= 20 else 0 if c5 > 3 else 5 if c5 >= -15 else -10
+    tv = tape if isinstance(tape, dict) and tape.get("live") else None
+    if tv:
+        # CROWD STILL ARRIVING (Grok #8 04:48Z): 40+ new buyers in 10 min = 17 trades, 6 ran +30% (QEPE 56, SHRINCS 59,
+        # TITCOIN 50) vs 28 trades, 4 big without. Buyers leading the last 30 s (6+): 6 big of 17 vs 1 of 20.
+        if int(tv.get("new_buyers_10m") or 0) >= 40:
+            parts["crowd"] = 10
+        s30 = tv.get("30s") or {}
+        if int(s30.get("buyers") or 0) >= 6 and int(s30.get("buyers") or 0) > int(s30.get("sellers") or 0):
+            parts["live_lead"] = 5
     c1 = _f(t.get("chg_1h"))
     if c1 is not None and c1 > 300:
         parts["late"] = -10

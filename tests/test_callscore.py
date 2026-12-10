@@ -47,3 +47,15 @@ def test_call_hit15_tracking_and_open_pct():
     # half sold at +20% for $60 of a $100 buy, other half now at -40% price: whole trade = (60 + 0.5*0.6*100)/100 - 1 = -10%
     p = {"size_usd": 100.0, "realized_usd": 60.0, "qty": 50.0, "entry_px": 1.0, "last_px": 0.6}
     assert AITrader.open_pct(p) == -10.0
+
+
+def test_dec9_winner_traits_add_points_not_gates():
+    # Grok #8 Dec 10 04:48Z: crowd arriving, buying the floor, live buyers leading
+    base = {"buys_5m": 300, "sells_5m": 150, "vol_5m": 20000, "vol_1h": 120000, "liq_usd": 60000, "mcap": 400000}
+    floor = cs.score(dict(base, chg_5m=-8.9))[1]["candle"]
+    chase = cs.score(dict(base, chg_5m=12))[1]["candle"]
+    assert floor == 5 and chase == 0
+    tape = {"live": True, "new_buyers_10m": 56, "30s": {"buyers": 22, "sellers": 12}}
+    p = cs.score(dict(base, chg_5m=-8.9), tape=tape)[1]
+    assert p["crowd"] == 10 and p["live_lead"] == 5
+    assert "crowd" not in cs.score(dict(base, chg_5m=1), tape={"live": False})[1]
