@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 8.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -40,12 +40,12 @@ HOLD_NOTE = ("This note overrides any playbook rule about percent stops. Early d
              "FIRST GREEN = TAKE IT (Jack Dec 9 4:39 PM CT, backed by the day's 41 AI trades): in this market most coins are "
              "quick flips and rarely go green a second time. 26 of 41 went green, 18 reached +10%, and 12 of those 18 still "
              "closed red (-$44: HYPNOTOAD +61, GI +62, TYRION +50, Bridge +43, UPDUCK +28 all ended red). The code sells HALF "
-             "automatically at the first +15% and trails the other half 15% off its high (never below entry). Before +15%, "
+             "automatically at the first +8% and trails the other half 15% off its high (never below entry). Before +8%, "
              "sell only if the buyers turn; after it, sell the rest into the push when buying slows. Never wait for a "
              "second green.\n"
              "EVERY TRADE IS A QUICK FLIP (Jack Dec 9 4:47 / 5:10 PM CT): one way to trade, no long holds. A trade that never "
              "went green and is down 15% or more with sellers leading or buyers gone: SELL it; never turn a loser into a hold. "
-             "The trailing half after +15% is what rides a runner.\n")
+             "The trailing half after +8% is what rides a runner.\n")
 
 SYSTEM = (
     "You are an aggressive but disciplined Solana meme-coin day trader running your own $500 paper wallet. You make the "
@@ -1166,6 +1166,52 @@ class AITrader:
             out.append(m)
         return out
 
+    def green_watch(self, now=None):
+        """FIRST GREEN ON THE LIVE TICK (Jack Dec 9 7:39 PM CT "how can we quit losing green"): the first take and the
+        runner trail used to run only on the ~45 s mark loop, so a +10-20% pop often faded before the bot saw it (since
+        noon 16 trades went +5% or better and closed red, -$62.73). This runs every second from the r5 loop on the stream
+        price: first take at first_take_pct, then the rest rides a trail with a floor at entry. Bad prints are ignored
+        (live must sit within 0.5x-3x of the last mark)."""
+        sm = getattr(self.desk, "smart", None)
+        led = getattr(sm, "led", None)
+        sol_usd = getattr(sm, "sol_usd", None)
+        ft = self.cfg.get("first_take_pct")
+        if led is None or not sol_usd or ft is None:
+            return []
+        with self.lock:
+            P = {m: p.get("last_px") for m, p in self.state["open"].items()}
+        lock = getattr(sm, "lock", None)
+        out = []
+        for m, lpx in P.items():
+            if not lpx:
+                continue
+            with (lock if lock is not None else threading.RLock()):
+                spx = (led.mints.get(m) or {}).get("px")
+            live = spx * sol_usd if spx else None
+            if not live or not (lpx * 0.5 <= live <= lpx * 3):
+                continue
+            with self.lock:
+                p = self.state["open"].get(m)
+                if not p:
+                    continue
+                p["high"] = max(p.get("high") or live, live)
+                pct = (live / p["entry_px"] - 1) * 100
+                act = None
+                if not p.get("first_take") and pct >= float(ft):
+                    p["first_take"], p["last_px"] = True, live
+                    act = (f"first green: sold {int(self.cfg['first_take_frac'] * 100)}% at +{pct:.0f}% (live tick)",
+                           float(self.cfg["first_take_frac"]))
+                elif p.get("first_take"):
+                    trail = max(p["entry_px"], p["high"] * (1 - float(self.cfg["runner_trail_pct"]) / 100))
+                    if live <= trail:
+                        p["last_px"] = live
+                        act = (f"runner trail: {self.cfg['runner_trail_pct']:.0f}% off the high or back to entry "
+                               f"(high +{(p['high'] / p['entry_px'] - 1) * 100:.0f}%, live tick)", 1.0)
+            if act:
+                self.close(m, act[0], frac=act[1])
+                out.append(m)
+        return out
+
     def _safety(self, p, tok, now):
         c = self.cfg
         if now - (p.get("last_seen") or now) >= c["stale_min"] * 60:
@@ -1369,7 +1415,7 @@ class AITrader:
             "by an 'exit a losing scalp at -10%' rule). Exit rules must be about the tape, the pool, the dev or the crowd. "
             "Profit-taking rule you MUST keep (Jack Dec 9 4:39 PM CT): most coins today are quick flips that rarely go green "
             "twice (12 of 18 trades that reached +10% closed red), so take profit on the first green push (code sells half at "
-            "+15%, trails the rest) and never hold for a second green.\n"
+            "+8%, trails the rest) and never hold for a second green.\n"
             + json.dumps(body, default=str))
         out = self._call(prompt, PLAYBOOK_SCHEMA)
         if not out or not isinstance(out.get("rules"), list):
