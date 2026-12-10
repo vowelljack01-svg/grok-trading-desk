@@ -414,8 +414,9 @@ def rug_block(tv, soft=None, rb=None):
                 and float(aft.get("sol_bought") or 0) > float(aft.get("sol_sold") or 0)):
             # Dev is out (no bag left to dump) and the crowd kept buying after: not a rug in progress. The AI decides.
             tv["dev_exit_survivor"] = True
-        else:
-            return f"dev sold more than they bought ({sd:.2f} vs {b:.2f} SOL)"
+        # DEV SOLD IS A WEIGHT, NOT A GATE (Jack Dec 10 3:06-3:08 PM CT, Eisenkot: "why do you care about the dev stuff",
+        # "remember dynamic and nuanced"). The AI gets it as a risk next to story, flow and chart; only rug mechanics block.
+        tv["dev_sold_warn"] = f"dev sold more than they bought ({sd:.2f} vs {b:.2f} SOL)"
     if b >= float(rb["dev_bag_sol"]) and not tv.get("dev_exit_survivor"):
         return f"dev bought {b:.1f} SOL (dev holds a big bag)"
     f5 = tv.get("5m") if isinstance(tv.get("5m"), dict) else {}
@@ -1250,6 +1251,21 @@ class AITrader:
         why_rug = rug_block(snap.get("live_tape"), snap.get("soft_flags"), self.cfg.get("rug_screen"))
         if not why_rug and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call"):
             why_rug = launch_block(tok, self.cfg.get("rug_screen"))
+        lt0_ = snap.get("live_tape") if isinstance(snap.get("live_tape"), dict) else {}
+        if not why_rug and lt0_.get("dev_sold_warn"):
+            # Dev sold: the AI weighs it with the story (Jack "it's huge news Israel new prime come on"). A news/meta story
+            # is looked up so the AI sees both sides. Graded on src.dev_sold / src.news_override in net $.
+            story_ = self._news_story(tok) if self.cfg.get("news_override", True) else None
+            snap["dev_sold"] = lt0_["dev_sold_warn"]
+            if isinstance(tok.get("_src"), dict):
+                tok["_src"]["dev_sold"] = True
+                if story_:
+                    tok["_src"]["news_override"] = story_
+            if story_:
+                snap["news_override"] = story_
+            log.info("AI_DEV_SOLD_ASK %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"),
+                                                       "dev": lt0_.get("dev"), "story": story_,
+                                                       "survivor": bool(lt0_.get("dev_exit_survivor"))}))
         if why_rug:
             self._nope("rug_screen")
             with self.lock:
@@ -1433,7 +1449,7 @@ class AITrader:
                      "never a gamble: look hard for a real setup in this coin; BUY only if you can name one.\n")
         # STORY AT THE ENTRY (Jack Dec 10 7:53 AM CT, TOEVID19 sold -23% on flow numbers alone): the AI reads the coin's name
         # and the actual X posts before it decides, not only after a buy. One cached read (2-10 min) per coin.
-        xs_ = self._x_heat(tok) if self.cfg.get("story_read", True) else None
+        xs_ = tok.pop("_x_pre", None) or (self._x_heat(tok) if self.cfg.get("story_read", True) else None)
         if xs_ and xs_.get("news_domains") and isinstance(tok.get("website"), str):
             # the coin's own website is not news (Grok #8 14:35Z)
             wd_ = tok["website"].lower().split("//", 1)[-1].split("/", 1)[0].removeprefix("www.")
@@ -1504,6 +1520,14 @@ class AITrader:
         # DUST BUYERS (PQC Dec 10 20:25Z: "53 distinct buyers, 1.87 SOL in" = 0.035 SOL each, 1,476 buys vs 75 sells in 5m:
         # a volume bot, not demand; bought on flip_path, -19% in 2.5 min). 20+ buyers averaging under 0.1 SOL is not
         # "buyers leading": no flip path, and the AI is told what it is.
+        if snap.get("dev_sold"):
+            notes_.append(f"DEV SOLD: the {snap['dev_sold']}. Weigh it, it is not a veto: on our Dec 10 calls 4 of 30 "
+                          "dev-sold coins hit +15% first and 23 hit -15% first, so without a reason the crowd carries it "
+                          "anyway it leans toward SKIP or a small size.")
+        if snap.get("news_override"):
+            notes_.append(f"NEWS COIN: this coin is riding a story ({snap['news_override']}). A coin on real news is "
+                          "carried by the crowd, not the dev. Judge the story (how big, how new, has it already run) and "
+                          "the live flow.")
         lt_ = snap.get("live_tape") if isinstance(snap.get("live_tape"), dict) else {}
         if lt_.get("dev_exit_survivor"):
             # DEV EXIT SURVIVOR (Eisenkot Dec 10): the dev sold the whole bag and the crowd kept buying after. Logged on
@@ -1908,6 +1932,35 @@ class AITrader:
             return chart_words(data.candles(tok.get("pair"), limit=15, max_wait_s=2.0, **kw))
         except Exception:
             return None
+
+    def _news_story(self, tok):
+        """Is this coin riding a news/meta story? (a) META: its name word is on several coins launched in the last hours
+        (Eisenkot: 3 mints named after Israel's new PM inside 15 min), (b) X: posts link news sites, or many distinct authors.
+        Returns a short reason or None. The X read is kept on the token so the entry does not pay for it twice."""
+        try:
+            # stricter than metawave.hot (2 coins / 6 h): the coin's own SYMBOL word on 3+ coins seen in the last 2 h
+            # (a fresh wave, not a side word like "admin" in the name)
+            mw = getattr(self.desk, "metawave", None)
+            sym = re.sub(r"[^a-z0-9]", "", str(tok.get("symbol") or "").lower())
+            seen = (getattr(mw, "seen", None) or {}).get(sym) or {}
+            n = sum(1 for ts in seen.values() if ts >= time.time() - 7200)
+            if len(sym) >= 3 and n >= int(self.cfg.get("news_override_meta_coins", 3)):
+                return f"meta: {n} new coins named {sym} in the last 2 h (a fresh news wave)"
+        except Exception:
+            pass
+        xs = self._x_heat(tok)
+        if not xs:
+            return None
+        news = list(xs.get("news_domains") or [])
+        if news and isinstance(tok.get("website"), str):
+            wd = tok["website"].lower().split("//", 1)[-1].split("/", 1)[0].removeprefix("www.")
+            news = [d for d in news if d != wd]
+        tok["_x_pre"] = dict(xs, news_domains=news)
+        if news:
+            return f"news: X posts link {', '.join(news[:3])}"
+        if int(xs.get("authors") or 0) >= int(self.cfg.get("news_override_authors", 8)):
+            return f"talk: {int(xs.get('authors') or 0)} people posting about it on X"
+        return None
 
     def _x_heat(self, tok):
         try:

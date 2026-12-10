@@ -142,9 +142,10 @@ def test_dev_net_seller_is_rug_blocked(desk, monkeypatch):
     desk.smart = type("S", (), {"led": led})()
     ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 6, "plan": "day_hold", "reason": "crowd"}])
     ai._x_heat = lambda tok: None
-    ai._entry(dict(TOK, pair_age_min=3), {"coin": {}})
-    # rug screen (Jack Dec 9 5:16 PM CT): a dev who sold more than they bought is no longer bought at all
-    assert not ai.state["open"] and ai.why_not.get("rug_screen") == 1 and not ai.client.calls
+    ai._entry(dict(TOK, pair_age_min=15), {"coin": {}})
+    # Jack Dec 10 3:06-3:08 PM CT ("why do you care about the dev stuff", "dynamic and nuanced"): dev sold is a weight the
+    # AI sees, not a block
+    assert ai.client.calls and "DEV SOLD" in str(ai.client.calls[0]) and not ai.why_not.get("rug_screen")
 
 
 def test_dev_who_sold_the_whole_bag_and_crowd_kept_buying_reaches_the_ai(desk, monkeypatch):
@@ -166,16 +167,46 @@ def test_dev_who_sold_the_whole_bag_and_crowd_kept_buying_reaches_the_ai(desk, m
     ai._x_heat = lambda tok: None
     ai._entry(dict(TOK, pair_age_min=15), {"coin": {}})
     assert ai.client.calls and "DEV EXITED" in str(ai.client.calls[0])
-    # still holding a bag, too soon after the dump, or the crowd sold into it: blocked as before
+    # still holding a bag, too soon after the dump, or the crowd sold into it: no survivor tag, dev-sold warning only
     for pos in ({"bs": 2.96, "bt": 1e6, "ss": 5.48, "st": 5e5, "last_sell": now - 400},
                 {"bs": 2.96, "bt": 1e6, "ss": 5.48, "st": 1e6, "last_sell": now - 60}):
         led.pos = {("dev1", "AIm1nt"): pos}
-        assert "sold more" in rug_block(tape_view(desk, "AIm1nt", now=now))
+        tv_ = tape_view(desk, "AIm1nt", now=now)
+        assert rug_block(tv_) is None and not tv_.get("dev_exit_survivor") and tv_["dev_sold_warn"]
     led.pos = {("dev1", "AIm1nt"): {"bs": 2.96, "bt": 1e6, "ss": 5.48, "st": 1e6, "last_sell": now - 400}}
     led.mints["AIm1nt"]["flow"].append((now - 5, False, 30.0, "w5"))
-    assert "sold more" in rug_block(tape_view(desk, "AIm1nt", now=now))
-    # an old ledger row with no last_sell (restored after a deploy) keeps the block
-    assert "sold more" in rug_block({"dev": {"bought_sol": 2.96, "sold_sol": 5.48}})
+    tv_ = tape_view(desk, "AIm1nt", now=now)
+    assert "unloading" in rug_block(tv_) and not tv_.get("dev_exit_survivor")   # sellers dumping into the crowd still blocks
+
+
+def test_news_coin_beats_the_dev_sold_block(desk, monkeypatch):
+    # Jack Dec 10 3:06 PM CT, Eisenkot: "why do you care about the dev stuff", "it's huge news Israel new prime come on"
+    import collections
+    now = time.time()
+
+    def setup(x):
+        led = type("L", (), {})()
+        led.mints = {"AIm1nt": {"flow": collections.deque([(now - 5, True, 1.0, "w1")]), "dev": "dev1", "last": now,
+                                "create": now - 120}}
+        led.pos = {("dev1", "AIm1nt"): {"bs": 0.5, "ss": 0.8}}
+        desk.smart = type("S", (), {"led": led})()
+        ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "plan": "flip", "reason": "news"}])
+        ai._x_heat = lambda tok: x
+        return ai
+
+    ai = setup({"authors": 3, "news_domains": ["timesofisrael.com"], "texts": []})
+    ai._entry(dict(TOK, pair_age_min=15), {"coin": {}})
+    assert ai.client.calls, ai.why_not
+    assert "NEWS COIN" in str(ai.client.calls[0]) and "timesofisrael" in str(ai.client.calls[0])
+    ai = setup({"authors": 2, "news_domains": [], "texts": []})
+    ai._entry(dict(TOK, pair_age_min=15), {"coin": {}})
+    assert ai.client.calls and "DEV SOLD" in str(ai.client.calls[0]) and "NEWS COIN" not in str(ai.client.calls[0])
+    # meta wave: 3 coins named after the same thing in the last 2 h, no X read needed
+    ai = setup(None)
+    desk.metawave = type("M", (), {"seen": {TOK["symbol"].lower(): {"a": now, "b": now - 60, "c": now - 600}}})()
+    ai._entry(dict(TOK, pair_age_min=15), {"coin": {}})
+    assert ai.client.calls and "NEWS COIN" in str(ai.client.calls[0])
+    desk.metawave = None
 
 
 def test_ai_writes_lessons_and_its_own_playbook(desk, monkeypatch):
@@ -628,7 +659,8 @@ def test_no_quick_rebuy_after_a_sell(desk, monkeypatch):
 def test_rug_screen_blocks_dec9_rug_shapes():
     from desk.aitrader import rug_block
     assert "big bag" in rug_block({"dev": {"bought_sol": 28.0, "sold_sol": 0.0}})                      # Every, Bridge
-    assert "sold more" in rug_block({"dev": {"bought_sol": 11.5, "sold_sol": 13.7}})                   # GI
+    tv_ = {"dev": {"bought_sol": 11.5, "sold_sol": 13.7}}
+    assert "big bag" in rug_block(tv_) and "sold more" in tv_["dev_sold_warn"]                    # GI: bag still blocks
     assert "unloading" in rug_block({"5m": {"buyers": 57, "sellers": 9, "sol_bought": 6.18, "sol_sold": 14.26}})
     assert rug_block({}, soft=["copycat of X"]) == "copycat flag"
     # winners from the same day pass: STRKFUN +56% (dev 0.28 bought), PROGENY +12% (dev 4.88)
