@@ -42,7 +42,13 @@ JUDGE_NOTE = ("EXIT JUDGE (Jack Dec 10 7:38 AM CT: no one-dimensional, arbitrary
               "big old coins move slowly, judge them on the bigger picture. Sell into strength when buyers stop paying up, "
               "sell when the reason you bought is gone, hold while it is intact. TRIM = sell half once. Weigh the 'story' (name/idea, "
               "news tie-in, X posts now vs at the buy): growing organic talk on an original idea earns room through dips; "
-              "talk turning into 'Nx on my call' recaps means the crowd is exiting.\n")
+              "talk turning into 'Nx on my call' recaps means the crowd is exiting. "
+              "DIP vs DUMP, read on the tape (Grok #8 14:06Z): a DIP = many small sellers and no single big one, unique "
+              "buyers per minute holding, net SOL flow turning back positive within a minute or two, the last higher low "
+              "holding, dev and top holders not selling. A DUMP = one or a few wallets (dev, top holders, a bundle) selling "
+              "big chunks with SOL per sell growing each leg, buyers and buy size shrinking, net flow negative window after "
+              "window. Organic talk = people replying to / quoting the meme itself with likes and replies, varied wording, "
+              "new authors arriving hour after hour; a ring = CA-only posts, one template, one burst.\n")
 
 HOLD_NOTE = ("This note overrides any playbook rule about percent stops. Early dips are normal on meme coins: in the first 20 minutes a 10-30% dip while the pool is intact and buyers "
              "are still trading is NOT a reason to sell (Dec 9: about 20 AI sells at minute 5 at -5..-25% were nearly all red "
