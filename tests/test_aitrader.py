@@ -39,7 +39,7 @@ def _ai(desk, monkeypatch, bodies):
     ai = AITrader(desk, {"ai_trader": {"every_min": 0.0, "first_check_min": 0.0, "followup_gap_s": 0,
                                        "rug_screen": {"need_tape": False, "pump_only": False},
                                        "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200,
-                                                      "reread_s": 1800, "only": False},
+                                                      "reread_s": 1800, "only": False, "need_talk": False},
                                        # exits act on every tick in tests; the per-coin clock has its own test
                                        "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 1e-6, "normal_s": 1e-6},
                                        # legacy code-exit tests; the exit judge has its own tests
@@ -1116,3 +1116,23 @@ def test_fresh_call_needs_the_ais_own_conviction(desk, monkeypatch):
     monkeypatch.setattr(xread, "early_authors", lambda m, since, cfg=None, **kw: {"authors": 0, "posts": 0, "heat": "none"})
     ai._entry(dict(TOK, stage="bonding_curve", pair_age_min=2, liq_usd=0), {"coin": {}})
     assert not ai.state["open"] and ai.why_not.get("low_conviction") == 1
+
+
+
+def test_fresh_coin_waits_for_a_little_x_talk_then_ai_reads_it(desk, monkeypatch):
+    # Jack Dec 10 8:18 AM CT: "you want at least a few people talking about it ... a little bit of build"
+    from desk import xread
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "watch_for": "", "rules_used": [], "value": 60,
+                                  "exit_plan": "x", "reason": "real people riffing on the meme"}])
+    ai.cfg["fresh_lane"] = dict(ai.cfg["fresh_lane"], need_talk=True, quiet_recheck_s=0)
+    monkeypatch.setattr(xread, "enabled", lambda: True)
+    monkeypatch.setattr(xread, "early_authors", lambda m, since, cfg=None, **kw: {"authors": 0, "posts": 0, "heat": "none"})
+    young = dict(TOK, stage="bonding_curve", pair_age_min=4, liq_usd=0)
+    ai._entry(dict(young), {"coin": {}})
+    assert not ai.state["open"] and not ai.client.calls          # nobody talking yet: wait, no AI call
+    monkeypatch.setattr(xread, "early_authors", lambda m, since, cfg=None, **kw:
+                        {"authors": 3, "posts": 4, "heat": "ordinary", "texts": ["@a: lol this meme"]})
+    ai._entry(dict(young), {"coin": {}})
+    p = ai.state["open"]["AIm1nt"]
+    assert p["src"]["lane"] == "fresh" and p["src"]["x_authors"] == 3
+    assert "EARLY TALK" in json.dumps(ai.client.calls[0])
