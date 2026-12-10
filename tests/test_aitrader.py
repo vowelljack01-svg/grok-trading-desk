@@ -1209,3 +1209,20 @@ def test_a_pass_goes_on_the_watchlist_and_comes_back_on_momentum(desk, monkeypat
     ai.state["watch"].clear()
     ai._watch_pass(dict(TOK), {"value": 20}, "skip")
     assert not ai.state["watch"]
+
+
+def test_passed_coin_comes_back_when_the_story_builds_on_x(desk, monkeypatch):
+    # Grok #8 15:21Z: a pass for story reasons re-looks when 2+ new X authors (or a first news link) show up
+    ai = _ai(desk, monkeypatch, [])
+    ai.cfg["watch_pass_min"] = 30
+    tok = dict(TOK, buys_5m=30, sells_5m=10, _x0={"authors": 1, "news_domains": []})
+    assert ai._watch_pass(tok, {"value": 42, "reason": "quiet X"}, "skip")
+    w = ai.state["watch"]["AIm1nt"]
+    w["x_ck"] = 0
+    w["last_look"] = 0
+    ai.watch_trigger = lambda *a, **k: None
+    ai._x_heat = lambda t: {"authors": 4, "news_domains": []}
+    seen = []
+    ai.consider = lambda t, src=None, watch_note=None: seen.append(watch_note) or True
+    ai.watch_tick({"AIm1nt": dict(TOK, buys_5m=30, sells_5m=10)})
+    assert seen and "story building on X: 4 authors" in seen[0] and w["x_authors0"] == 4
