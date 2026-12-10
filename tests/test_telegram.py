@@ -264,3 +264,13 @@ def test_board_card_leads_with_today_not_all_time(desk, monkeypatch):
     lines = c.split("\n")
     assert "+$12.40" in lines[1] and "-$880" not in lines[1] and "last hour <b>+$6.10</b>" in c and "getting better" in c
     assert lines[-1] == "<i>all-time AI wallet -$880.12</i>"
+
+
+def test_scoreboard_day_starts_8am_ct(desk):
+    import datetime
+    from desk import simple
+    utc = datetime.timezone.utc
+    st = simple.day_start(desk, datetime.datetime(2026, 12, 10, 13, 59, tzinfo=utc))   # 7:59 AM CT -> yesterday 8 AM
+    assert (st.day, st.hour) == (9, 8)
+    st = simple.day_start(desk, datetime.datetime(2026, 12, 10, 14, 1, tzinfo=utc))    # 8:01 AM CT -> today 8 AM
+    assert (st.day, st.hour) == (10, 8) and st.astimezone(utc).hour == 14
