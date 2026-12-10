@@ -30,7 +30,7 @@ DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "d
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 6.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
             "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "rebuy_win_block_min": 15.0, "watch_min": 120.0, "watch_looks": 16, "watch_gap_s": 60, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "watch_x_daily": 250, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 500, "reread_s": 1800, "only": True, "best_min": 45, "min_value": 40, "small_value": 50, "small_size_pct": 4, "confident_value": 60, "confident_size_pct": 10, "strong_value": 70, "strong_size_pct": 12, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "old_mcap_min": 50000, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 1.0, "first_take_frac_hold": 0.5, "runner_trail_pct": 15.0, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
-            "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 1000, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
+            "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 1000, "live_hold_s": 300.0, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
 JUDGE_NOTE = ("EXIT JUDGE (Jack Dec 10 7:38 AM CT: no one-dimensional, arbitrary trade rules). The code no longer sells on "
@@ -2309,7 +2309,12 @@ class AITrader:
                 continue
             tok = toks.get(m) or {}
             px = tok.get("price_usd")
-            lv = self._live_px(m) if self.cfg.get("mark_live", True) else None
+            # LAST SWAP IS THE PRICE (RISKYGIGA Dec 10 23:48Z: bought at the stream px 1.8x the lagging quote after a
+            # 32 SOL burst, the tape went quiet, after 15 s the mark fell back to the stale pre-burst quote and the AI
+            # sold at it: -$11.89 booked on a price-source switch). No swap = no price change, so the last stream px
+            # marks an open position for live_hold_s; the quote is the fallback only after that (0.5-3x band still on).
+            lv = (self._live_px(m, float(self.cfg.get("live_hold_s", 300.0)))
+                  if self.cfg.get("mark_live", True) else None)
             if lv and px and not (px * 0.5 <= lv <= px * 3):
                 # STREAM OUTLIER (Dec 10 19:26Z, 'call': stream px 21x the DexScreener quote 6 s after the buy; mark took it,
                 # the green watch's 0.5-3x band then compared against that fake mark and booked "+2056%" = +$487.70 fake).
@@ -2487,7 +2492,7 @@ class AITrader:
             with (lock if lock is not None else threading.RLock()):
                 st = led.mints.get(m) or {}
                 spx, last = st.get("px"), st.get("last") or 0
-            if spx and now_ - float(last) <= 15:
+            if spx and now_ - float(last) <= float(self.cfg.get("live_hold_s", 300.0)):
                 fresh[m] = spx * sol_usd
             else:
                 stale.append(m)
