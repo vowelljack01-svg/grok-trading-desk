@@ -152,7 +152,7 @@ class CallFollow:
             if r.get("after_exit_hi") is not None and r["after_exit_hi"] >= 100:
                 return "sold_early"
             return "buy_ok"
-        if not r.get("n_px"):
+        if not r.get("n_px") and r.get("last_t") is None:
             return "unseen"      # never priced in 2 h: not a pass we can grade (Grok #8 15:10Z)
         if r["hi"] >= 100:
             return "big_miss"
