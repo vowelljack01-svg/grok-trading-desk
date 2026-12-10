@@ -860,6 +860,11 @@ class Desk:
             self.smart.start()
         self.r5.start()
         self.convrun.start()
+        try:   # Coinbase US perps 4h range breakout, paper (Jack Dec 9 10:44 PM CT "the COINBASE stuff too")
+            from .cbbreakout import CbBreakout
+            self.cbbreakout = CbBreakout(self, self.cfg.get("cb_breakout")).start()
+        except Exception:
+            log.exception("cb breakout unavailable")
         try:   # multi-chain volume scanner, shadow only (Jack, Dec 8 12:28 PM CT)
             from .multichain import MultiChain
             self.multichain = MultiChain(self, self.cfg.get("multichain"))
