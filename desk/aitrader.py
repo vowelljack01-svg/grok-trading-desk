@@ -26,7 +26,7 @@ from . import clock
 
 log = logging.getLogger("desk.aitrader")
 
-DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
+DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 3.00, "monthly_usd": 60.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
             "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 120.0, "watch_looks": 6, "watch_gap_s": 180, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "watch_x_daily": 100, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45, "min_value": 50, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "old_mcap_min": 50000, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 1.0, "first_take_frac_hold": 0.5, "runner_trail_pct": 15.0, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
@@ -1895,12 +1895,23 @@ class AITrader:
             m = tok["mint"]
             if m in self.state["open"] or len(self.state["open"]) >= c["max_open"]:
                 return None
-            equity = self.equity()
+            # UNLIMITED PAPER CASH (Jack Dec 10 1:02 PM CT: "don't worry about the cash in the wallet... make that an
+            # unlimited amount. It's more the wins and losses that matter"). Sizes are a fixed % of start_usd ($500), so
+            # a losing streak never shrinks them, and any shortfall is topped up (added to 'start'/topups_usd, so P&L =
+            # wins and losses only). FOMOCAT Dec 10 18:16Z failed to open on $19.21 cash.
+            equity = float(self.cfg["start_usd"])
             size = max(c["min_size_usd"], equity * size_pct / 100) * float(size_mult or 1.0)
             liq = float(tok.get("liq_usd") or 0)
             if liq > 0:   # live-able: never more than pool_cap_pct of the pool (Dec 9 sizes: $20 floor, ~$40 normal)
                 size = min(size, liq * c["pool_cap_pct"] / 100)
-            size = round(min(self.state["cash"], size), 2)
+            size = round(size, 2)
+            if self.state["cash"] < size:
+                top = round(size - self.state["cash"] + float(self.cfg["start_usd"]), 2)
+                self.state["cash"] = round(self.state["cash"] + top, 4)
+                self.state["start"] = round(float(self.state.get("start", self.cfg["start_usd"])) + top, 2)
+                self.state["topups_usd"] = round(float(self.state.get("topups_usd") or 0) + top, 2)
+                log.info("AI_WALLET_REFILL %s", json.dumps({"why": "cash_short", "topup": top, "size": size,
+                                                             "topups_usd": self.state["topups_usd"]}))
             if size < c["min_size_usd"] * float(size_mult or 1.0):
                 return None
             fill = tok["price_usd"] * (1 + c["slippage_pct"] / 100)
@@ -2783,6 +2794,13 @@ class AITrader:
                 "trades": len(rows), "wins": sum(1 for r in rows if r["pnl_usd"] > 0),
                 "today": {"trades": len(tod), "pnl_usd": round(sum(r["pnl_usd"] for r in tod), 2),
                           "wins": sum(1 for r in tod if r["pnl_usd"] > 0)},
+                # WINS AND LOSSES ONLY (Jack Dec 10 1:02 PM CT): closed-trade $ for the last hour and all time; wallet
+                # cash is unlimited paper and no longer part of the score
+                "last_hour": (lambda lh: {"trades": len(lh), "pnl_usd": round(sum(r["pnl_usd"] for r in lh), 2),
+                                          "wins": sum(1 for r in lh if r["pnl_usd"] > 0)})(
+                    [r for r in rows if (clock.now() - clock.parse(r["closed_at"])).total_seconds() <= 3600]),
+                "all_time": {"trades": len(rows), "pnl_usd": round(sum(r["pnl_usd"] for r in rows), 2),
+                             "wins": sum(1 for r in rows if r["pnl_usd"] > 0)},
                 # whole-trade % (Jack Dec 9 5:05 PM CT "is the dashboard reading right?"): money already banked by the
                 # half-sell + what's left at the last price, vs what we put in. Price-only % showed trimmed winners at -40%.
                 "open": [{"symbol": p["symbol"], "size_usd": p["size_usd"], "plan": p["plan"], "why": p["why"],
