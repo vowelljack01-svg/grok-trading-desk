@@ -1044,6 +1044,12 @@ class AITrader:
                 ag_ = float(tok.get("pair_age_min") or 0)
             except (TypeError, ValueError):
                 mc_ = ag_ = 0.0
+            if (mc_ >= float(ec_.get("big_mcap", 300000)) or ag_ >= float(ec_.get("old_min", 360))) and bo_ == "story" \
+                    and self.pace_ahead():
+                # BUDGET (Grok #8 15:07Z): big/old asks wait while spend runs ahead of an even daily pace, so fresh-coin
+                # asks and the exit judge never lose the cap to them
+                self._nope("big_old_pace")
+                return
             if (mc_ >= float(ec_.get("big_mcap", 300000)) or ag_ >= float(ec_.get("old_min", 360))) and bo_ == "story":
                 # STORY HOLDS ONLY (Jack Dec 10 7:48 AM CT: big coins "you got to hold for hours or days, sometimes weeks";
                 # 9:02 AM CT "Why are so few trades happening now?"): big/old coins reach the AI again, but only a
