@@ -211,3 +211,20 @@ def test_small_old_coin_is_a_normal_flip_not_big_old(desk, monkeypatch):
     big_old = dict(COIN, mint="BigOld1111pump", mcap=120000, pair_age_min=462.0)
     ai._entry(dict(big_old, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
     assert "BigOld1111pump" not in ai.state["open"] and ai.pipe.get("out:big_old_flip") == 1
+
+
+def test_small_old_coin_gets_the_fast_exit_clock_and_unknown_mcap_uses_liquidity(desk, monkeypatch):
+    # Grok #8 18:06Z: #286 left the 300 s big/old clock on small old flips, and mcap0 None read as a small coin
+    ai = _live_ai(desk, monkeypatch, [])
+    assert ai._exit_clock({"mcap0": 16800, "age0": 462}) == 60
+    assert ai._exit_clock({"mcap0": 120000, "age0": 462}) == 300
+    assert ai._exit_clock({"mcap0": 400000, "age0": 20}) == 300
+    assert ai._mcap_of({"mcap": None, "fdv": 0, "liq_usd": 30000}) == (60000.0, "liq_usd")
+    assert ai._mcap_of({"mcap": None, "fdv": 90000}) == (90000.0, "fdv")
+    # unknown mcap but a $30k pool on a 7.7 h coin: big/old, flips refused
+    buy = {"action": "BUY", "value": 55, "setup": "base held", "story_score": 30, "mode": "flip", "size_pct": 4,
+           "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x"}
+    ai2 = _live_ai(desk, monkeypatch, [buy])
+    ai2._entry(dict(COIN, mint="NoMcap1111pump", mcap=None, pair_age_min=462.0,
+                    _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    assert "NoMcap1111pump" not in ai2.state["open"] and ai2.pipe.get("out:big_old_flip") == 1
