@@ -817,3 +817,15 @@ def test_rebuy_of_a_loser_and_caller_ring_x_go_in_at_half_size(desk, monkeypatch
     ai2.state["closed"] = []
     ai2._entry(dict(TOK), {"coin": {}})
     assert ai2.state["open"]["AIm1nt"]["half"] == ["hot_unverified X"]
+
+
+def test_buy_fills_at_fresh_live_price_when_quote_lags(desk, monkeypatch):
+    # OSCAR Dec 9: bought at a stale quote, "+21.6%" on the live tick 2 s later = fake trim
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "watch_for": "", "rules_used": [], "reason": "x"}])
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    _live(desk, 1.20)
+    ai._entry(dict(TOK), {"coin": {}})
+    p = ai.state["open"]["AIm1nt"]
+    assert abs(p["entry_px"] - 1.20) < 1e-9
+    assert ai.green_watch() == [] and not p.get("first_take")
