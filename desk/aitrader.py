@@ -1429,15 +1429,21 @@ class AITrader:
         if tok.get("stage") == "bonding_curve" and not fresh_call:
             notes_.append("not bonded yet and not a fresh launch: curve coins mid-life lost the most Dec 9-10")
         s30_ = lt0.get("30s") or {}
-        sellers_ahead = (tok.get("stage") == "bonding_curve"
-                         and float(s30_.get("sol_sold") or 0) > float(s30_.get("sol_bought") or 0))
-        tok["_sellers_ahead"] = bool(sellers_ahead)
-        if sellers_ahead:
-            # SELLERS AHEAD ON A CURVE COIN (Grok #8 17:41Z, scanner snapshots, held out-of-sample: +15% first 25-30% vs
+        curve_ = tok.get("stage") == "bonding_curve"
+        try:
+            fb_, fs_ = tok.get("flow_buy_sol"), tok.get("flow_sell_sol")
+            sa_flow = curve_ and fb_ is not None and fs_ is not None and float(fs_) > float(fb_)
+        except (TypeError, ValueError):
+            sa_flow = False
+        sa_30s = curve_ and float(s30_.get("sol_sold") or 0) > float(s30_.get("sol_bought") or 0)
+        # both windows logged for the grade (Grok #8 17:44Z: the tested split was the scanner's ~180 s flow, not 30 s)
+        tok["_sellers_ahead"] = {"flow": bool(sa_flow), "30s": bool(sa_30s)}
+        if sa_flow:
+            # SELLERS AHEAD ON A CURVE COIN (Grok #8 17:41Z, scanner flow window, held out-of-sample: +15% first 25-30% vs
             # 50-58% when buyers lead; never green ~50% vs ~23%). Not a skip: the AI sees it and times or sizes the entry.
-            notes_.append(f"sellers ahead on the last 30 s ({float(s30_.get('sol_sold') or 0):.1f} SOL sold vs "
-                          f"{float(s30_.get('sol_bought') or 0):.1f} bought): on curve coins this entry hit +15% first about "
-                          "half as often as a buyers-ahead entry; WATCH for the first look where buyers lead, or size small")
+            notes_.append(f"sellers ahead on the recent flow ({float(fs_):.1f} SOL sold vs {float(fb_):.1f} bought): on curve "
+                          "coins this entry hit +15% first about half as often as a buyers-ahead entry; WATCH for the "
+                          "first look where buyers lead, or size small")
         if notes_:
             snap["size_notes"] = notes_
         self._pipe("ai_asked")
@@ -1461,7 +1467,10 @@ class AITrader:
                 if w is not None:
                     w["watch_for"] = str(out.get("watch_for") or "")[:160]
                     w["why"] = str(out.get("reason") or "")[:200]
+            if (tok.get("_sellers_ahead") or {}).get("flow"):
+                self._pipe("sa_watch")   # Grok 17:44Z: if these climb without buys, the note becomes "size small" only
             log.info("AI_WATCH %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "look": (w or {}).get("looks", 0),
+                                                "sellers_ahead": tok.get("_sellers_ahead"),
                                                 "value": out.get("value"), "story_score": out.get("story_score"),
                                                 "watch_for": out.get("watch_for", "")[:160], "reason": out.get("reason", "")[:200]}))
             self._mark("ai_watch")
