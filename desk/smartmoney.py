@@ -20,6 +20,7 @@ and the PumpSwap AMM program). Every pump.fun / PumpSwap trade emits an Anchor e
 3. FLOW: trade-by-trade buy vs sell SOL for the last `flow_window_s` seconds per coin (free from the same stream)."""
 import base64, collections, hashlib, json, logging, math, random, struct, threading, time
 
+WSOL_MINT = "So11111111111111111111111111111111111111112"
 log = logging.getLogger("desk.smartmoney")
 
 PUMP = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
@@ -271,6 +272,9 @@ class SmartMoney:
         self.led = Ledger(self.cfg)
         self.lock = threading.RLock()
         self.pool_mint, self.liq_usd, self.sol_usd, self._px = {}, {}, None, {}
+        # coins whose pump/pumpswap pair is quoted in another token (PUMP etc.): the event decoder reads the quote side
+        # as SOL, so their stream price/flow is wrong by the quote's price (Grok #8 19:35Z: 'call'/PUMP = ~24x too high)
+        self.non_sol = set()
         self._sol_est = collections.deque(maxlen=301)
         self.signals = collections.deque(maxlen=5000)     # (ts, wallet, mint, buy, sol, score, liq_usd)
         self.pending = []
@@ -453,6 +457,8 @@ class SmartMoney:
                             self._sol_est.append(est)
                             if len(self._sol_est) >= 5:
                                 self.sol_usd = sorted(self._sol_est)[len(self._sol_est) // 2]
+                if ev.get("mint") in self.non_sol:
+                    continue
                 sc = self.led.on_trade(ev)
                 if sc is not None:
                     self._signal(ev, sc, now)
@@ -512,13 +518,23 @@ class SmartMoney:
         px = {}
         with self.lock:
             for m, t in (toks or {}).items():
-                if t.get("pair") and t.get("stage") == "graduated":
+                q = t.get("quote_mint")
+                if q and q != WSOL_MINT:
+                    # NOT A SOL PAIR: no stream price or tape (unknown, not a fake); the quote marks these coins
+                    if m not in self.non_sol:
+                        self.non_sol.add(m)
+                        self.led.mints.pop(m, None)
+                    if t.get("pair"):
+                        self.pool_mint.pop(t["pair"], None)
+                elif t.get("pair") and t.get("stage") == "graduated":
                     self.pool_mint[t["pair"]] = m
                 if t.get("liq_usd"):
                     self.liq_usd[m] = t["liq_usd"]
                 if t.get("price_usd"):
                     px[m] = t["price_usd"]
             self._px.update(px)
+            if len(self.non_sol) > 20000:
+                self.non_sol.clear()
             for d in (self.pool_mint, self.liq_usd, self._px):
                 if len(d) > 20000:
                     d.clear()

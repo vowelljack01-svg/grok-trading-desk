@@ -131,3 +131,20 @@ def test_inflight_positions_survive_restart(tmp_path):
     sm2 = SmartMoney(d, {})
     sm2.load_state()
     assert ("A", "M") in sm2.led.pos and sm2.led.mints["M"]["dev"] == "DEV" and sm2.led.mints["M"]["px"] == 0.01
+
+
+def test_non_sol_quoted_pool_gets_no_stream_price_or_flow(tmp_path):
+    # 'call' Dec 10 19:26Z (Grok #8): PumpSwap pair quoted in PUMP, decoder read it as SOL -> price ~24x too high
+    from desk.db import DB
+    d = types.SimpleNamespace(db=DB(url="", sqlite_path=str(tmp_path / "s.sqlite3")))
+    sm = SmartMoney(d, {})
+    now = time.time()
+    sm.handle([{"ev": "trade", "venue": "curve", "mint": "CALL", "user": "u1", "buy": True, "sol": 1.0, "tok": 100.0, "px": 0.01}], now)
+    assert "CALL" in sm.led.mints
+    sm.on_scan({"CALL": {"pair": "POOLc", "stage": "graduated", "quote_mint": "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn",
+                         "price_usd": 2.5e-5},
+                "SOLC": {"pair": "POOLs", "stage": "graduated", "quote_mint": "So11111111111111111111111111111111111111112"}})
+    assert "CALL" not in sm.led.mints and "POOLc" not in sm.pool_mint and sm.pool_mint.get("POOLs") == "SOLC"
+    sm.handle([{"ev": "trade", "venue": "curve", "mint": "CALL", "user": "u2", "buy": True, "sol": 300.0, "tok": 100.0, "px": 3.0}], now)
+    sm.handle([{"ev": "trade", "venue": "amm", "pool": "POOLc", "user": "u3", "buy": True, "sol": 300.0, "tok": 100.0, "px": 3.0}], now)
+    assert "CALL" not in sm.led.mints

@@ -1926,7 +1926,7 @@ class AITrader:
                  "src": tok.get("_src") or {}, "x": x, "size_pct": size_pct, "dev_seller": bool(dev_seller), "half": list(half_why or []),
                  "rules_used": tok.get("_rules_used") or [], "tape_at_buy": tape or {}, "reoffer": tok.get("_reoffer", 0),
                  "value": tok.get("_value"), "exit_plan": tok.get("_exit_plan"), "story": tok.get("_story"), "setup": tok.get("_setup"),
-                 "sellers_ahead": tok.get("_sellers_ahead"), "age0": tok.get("pair_age_min"), "stage0": tok.get("stage"), "act0": activity(tok), "chg5_0": tok.get("chg_5m"), "chg1h_0": tok.get("chg_1h"), "mcap0": self._mcap_of(tok)[0] or None, "mcap_src": self._mcap_of(tok)[1],
+                 "sellers_ahead": tok.get("_sellers_ahead"), "age0": tok.get("pair_age_min"), "stage0": tok.get("stage"), "act0": activity(tok), "chg5_0": tok.get("chg_5m"), "chg1h_0": tok.get("chg_1h"), "mcap0": self._mcap_of(tok)[0] or None, "mcap_src": self._mcap_of(tok)[1], "quote_sym": tok.get("quote_sym"),
                  "dev_net_sol": _dev_net(tape), "dev_sold0": ((tape or {}).get("dev") or {}).get("sold_sol")
                  if isinstance((tape or {}).get("dev"), dict) else None,
                  "tape0": {k: (tape or {}).get(k) for k in ("30s", "5m", "new_buyers_10m", "dev") if (tape or {}).get(k) is not None}}
@@ -2587,7 +2587,7 @@ class AITrader:
                    "rules_used": p.get("rules_used") or [], "pair_age_min": p.get("age0"), "stage": p.get("stage0"), "activity": p.get("act0"),
                    "reoffer": p.get("reoffer", 0), "sellers_ahead": p.get("sellers_ahead"), "chg1h_0": p.get("chg1h_0"), "mcap0": p.get("mcap0"), "tape0": p.get("tape0") or {}, "chg5_0": p.get("chg5_0"),
                    "entry_px": p.get("entry_px"), "exit_px": px, "url": p.get("url"), "pair": p.get("pair"),
-                   "x": p.get("x"), "hold_shadow": p.get("hold_shadow"), "liq0": p.get("liq0"), "value": p.get("value"), "exit_plan": p.get("exit_plan"), "story": p.get("story"), "setup": p.get("setup"), "mfe_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1), "take_pct": p.get("take_pct")}
+                   "x": p.get("x"), "hold_shadow": p.get("hold_shadow"), "liq0": p.get("liq0"), "value": p.get("value"), "exit_plan": p.get("exit_plan"), "story": p.get("story"), "setup": p.get("setup"), "mfe_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1), "take_pct": p.get("take_pct"), "quote_sym": p.get("quote_sym")}
             # grading (Grok #8): rugs count at -99% on the part still held, same as the rules bot's scorecard
             if (reason.startswith("safety: rug") or reason.startswith("safety: pool drained")
                     or "price data gone" in reason or "dead coin" in reason):
