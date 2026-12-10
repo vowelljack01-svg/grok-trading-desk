@@ -1471,6 +1471,25 @@ class AITrader:
             notes_.append(f"sellers ahead on the recent flow ({float(fs_):.1f} SOL sold vs {float(fb_):.1f} bought): on curve "
                           "coins this entry hit +15% first about half as often as a buyers-ahead entry; WATCH for the "
                           "first look where buyers lead, or size small")
+        # QUICK FLIP PATH (Jack Dec 10 2:13 PM CT "quick flips is ok, find the opportunity, grow the confidence"; Grok #8
+        # 20:16Z on 277 AI trades): a watched reset holding a higher low (47/41% hit +15% vs 36/32%), buyers leading the 5m
+        # SOL flow (42% vs 16%) and a pool for a clean fill (liq >= $15k: 39% vs 21%). All three = a clean +15% path: the
+        # AI is told so (score lift to a small-size 50, never a gate). Logged on src.flip_path for the net-$ grade.
+        try:
+            t5_ = ((snap.get("live_tape") or {}).get("5m") or {})
+            fp_ = ((tok.get("_src") or {}).get("signal") == "watch_entry"
+                   and float(t5_.get("sol_bought") or 0) > float(t5_.get("sol_sold") or 0)
+                   and float(tok.get("liq_usd") or 0) >= 15000)
+        except (TypeError, ValueError):
+            fp_ = False
+        if fp_:
+            if isinstance(tok.get("_src"), dict):
+                tok["_src"]["flip_path"] = True
+        if fp_:
+            notes_.append("QUICK FLIP PATH IS ON: the watched reset is holding its higher low, buyers lead the 5m SOL flow "
+                          "and the pool is deep enough for a clean fill. A quick flip needs only this path to +15%, not a "
+                          "story: unless you see a real problem (sellers dumping, rug signs, vertical), this is a small-size "
+                          "BUY at 50. A story or X talk adds size; a missing story or zero X never lowers the score.")
         if notes_:
             snap["size_notes"] = notes_
         self._pipe("ai_asked")

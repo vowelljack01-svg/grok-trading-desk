@@ -299,3 +299,16 @@ def test_rebuy_after_a_win_waits_15_min_after_a_loss_60(desk, monkeypatch):
     src = {"signal": "scan", "call_score": 60}
     assert ai.consider(dict(COIN, mint="WIN1pump"), src=src) is True
     assert ai.consider(dict(COIN, mint="LOSS1pump"), src=src) is False
+
+
+def test_quick_flip_path_note_on_watched_reset_with_buyers_and_depth(desk, monkeypatch):
+    # Grok #8 20:16Z: floor (watch_entry) + buyers lead 5m SOL + liq >= $15k -> tell the AI it's a 50 flip; log src.flip_path
+    buy = {"action": "BUY", "value": 50, "setup": "reset held", "story_score": 20, "mode": "flip", "size_pct": 4,
+           "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x"}
+    ai = _live_ai(desk, monkeypatch, [buy, buy])
+    ai._entry(dict(COIN, _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
+    assert "QUICK FLIP PATH IS ON" in ai.client.calls[-1][-1] if isinstance(ai.client.calls[-1], (list, tuple)) else \
+        "QUICK FLIP PATH IS ON" in str(ai.client.calls[-1])
+    assert ai.state["open"][COIN["mint"]]["src"]["flip_path"] is True
+    ai._entry(dict(COIN, mint="Other111pump", _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    assert "QUICK FLIP PATH" not in str(ai.client.calls[-1])
