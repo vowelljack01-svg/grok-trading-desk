@@ -364,6 +364,25 @@ class AITrader:
         day = s.get("day_usd", 0.0) if s.get("day") == time.strftime("%Y-%m-%d", time.gmtime()) else 0.0
         return float(s.get("usd", 0.0)) >= self.cfg["monthly_usd"] or float(day) >= self.cfg["daily_usd"]
 
+    def watch_spike(self, tok, src=None):
+        """SPIKE -> WATCHLIST (Jack Dec 9 6:45 PM CT "missing tons of opportunities"): a call held back because 5m is
+        already +20% goes on the watchlist with no AI call; watch_tick offers it again on the first cooled push or bounce
+        (rug screen still runs before any buy). Returns True when added."""
+        m_ = tok.get("mint")
+        if not m_ or not tok.get("price_usd") or not self.ready():
+            return False
+        with self.lock:
+            if m_ in self.state["watch"] or m_ in self.state["open"] or len(self.state["watch"]) >= int(self.cfg["watch_max"]):
+                return False
+            self.state["watch"][m_] = {"symbol": tok.get("symbol"), "t0": time.time(), "px0": tok["price_usd"],
+                                       "liq0": tok.get("liq_usd"), "looks": 0, "last_look": 0.0, "hi": 0.0, "lo": 0.0,
+                                       "age0": float(tok.get("pair_age_min") or 0),
+                                       "watch_for": f"spiked {float(tok.get('chg_5m') or 0):+.0f}% in 5m: buy the first cooled push or bounce, not the top",
+                                       "src": {k: v for k, v in (src or {}).items() if k != "score_parts"}}
+        log.info("AI_WATCH %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "look": 0, "spike": tok.get("chg_5m"),
+                                             "watch_for": "first cooled push or bounce after the spike"}))
+        return True
+
     def pace_ahead(self):
         """True when today's AI spend is ahead of an even pace through the UTC day (+10% slack): extra 'awake' calls wait,
         so the daily cap is never hit and the core calls keep flowing all day."""

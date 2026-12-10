@@ -675,3 +675,19 @@ def test_summary_hourly(desk, monkeypatch):
     ai.state["closed"] = [{"closed_at": now, "pnl_usd": 2.0}, {"closed_at": now, "pnl_usd": -1.0}]
     h = ai.summary()["hourly"]
     assert len(h) == 1 and h[0]["trades"] == 2 and h[0]["wins"] == 1 and h[0]["pnl_usd"] == 1.0
+
+
+def test_spike_goes_to_watch_and_buys_on_cooled_push(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "watch_for": "", "rules_used": [], "reason": "cooled push"}])
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    jobs = []
+    ai._put = lambda job: jobs.append(job) or True
+    spike = dict(TOK, chg_5m=45.0, pair_age_min=30.0)
+    assert ai.watch_spike(spike) is True and not ai.client.calls
+    assert ai.watch_spike(spike) is False   # once
+    assert ai.watch_tick({"AIm1nt": spike}) == []   # still spiking
+    cooled = dict(TOK, vol_1h=120000, chg_5m=8, pair_age_min=34.0)
+    assert ai.watch_tick({"AIm1nt": cooled}) == ["AIm1nt"]
+    ai._entry(*jobs[-1][1:])
+    assert "AIm1nt" in ai.state["open"]
