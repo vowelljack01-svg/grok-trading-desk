@@ -931,9 +931,20 @@ class AITrader:
         # X HEAT (Grok #8 16:41Z, 557 desk trades, both halves): "hot" CA talk -$0.09/trade vs -$0.63 for the rest; X may only
         # ADD size or hold time, never be the reason to skip, so it is read only after a BUY (keeps the X spend small).
         xh = self._x_heat(tok)
-        if xh and str(xh.get("heat", "")).startswith("hot"):
+        half = []
+        if xh and xh.get("heat") == "hot_unverified":
+            # CALLER-RING TALK (Grok #8 Dec 10 02:23Z): hot_unverified X = 9 trades -$57.56 on rug99 (Cupsey x3, DEKO, QEPE,
+            # UPDUCK), the worst X bucket. Not a skip: half size.
+            half.append("hot_unverified X")
+        elif xh and str(xh.get("heat", "")).startswith("hot"):
             size_pct = min(int(self.cfg["max_size_pct"]), max(size_pct + 1, int(round(size_pct * self.cfg["x_size_mult"]))))
-            pass
+        with self.lock:
+            lost_before = any(r.get("mint") == tok.get("mint") and float(r.get("pnl_usd") or 0) < 0
+                              for r in self.state.get("closed", [])[-300:])
+        if lost_before:
+            # RE-BUY OF A LOSER (Grok #8 02:23Z): repeat buys of the same mint Dec 9 = 20 trades -$63.58; Cupsey bought 4x
+            # (-$36.38), the last 2 after it had rug-dumped on us. Not a skip (Jack: trade better, not less): half size.
+            half.append("re-buy of a coin that lost for us")
         # DEV NET SELLER on a young coin (Grok #8 17:04Z): not a skip (Jack: trade better, not less) but the smallest,
         # shortest trade, and the next dev sell closes it. Graded at day end by dev_net_sol, both halves.
         dn = _dev_net(snap.get("live_tape"))
@@ -942,7 +953,8 @@ class AITrader:
             size_pct = 4
         tok["_rules_used"] = [str(r)[:12] for r in (out.get("rules_used") or [])][:6]
         tok["_reoffer"] = int(reoffer)
-        if self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"), dev_seller=dev_seller):
+        if self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"), dev_seller=dev_seller,
+                     size_mult=0.5 if half else 1.0, half_why=half):
             self._count_call("bought", (tok.get("_src") or {}).get("signal") or "scan")
 
     def _chart(self, tok, ttl=None):
@@ -976,19 +988,19 @@ class AITrader:
             log.exception("ai x read failed")
             return None
 
-    def open(self, tok, size_pct, plan, reason, x=None, tape=None, dev_seller=False):
+    def open(self, tok, size_pct, plan, reason, x=None, tape=None, dev_seller=False, size_mult=1.0, half_why=None):
         c = self.cfg
         with self.lock:
             m = tok["mint"]
             if m in self.state["open"] or len(self.state["open"]) >= c["max_open"]:
                 return None
             equity = self.equity()
-            size = max(c["min_size_usd"], equity * size_pct / 100)
+            size = max(c["min_size_usd"], equity * size_pct / 100) * float(size_mult or 1.0)
             liq = float(tok.get("liq_usd") or 0)
             if liq > 0:   # live-able: never more than pool_cap_pct of the pool (Dec 9 sizes: $20 floor, ~$40 normal)
                 size = min(size, liq * c["pool_cap_pct"] / 100)
             size = round(min(self.state["cash"], size), 2)
-            if size < c["min_size_usd"]:
+            if size < c["min_size_usd"] * float(size_mult or 1.0):
                 return None
             fill = tok["price_usd"] * (1 + c["slippage_pct"] / 100)
             fee = size * c["fee_pct"] / 100
@@ -998,7 +1010,7 @@ class AITrader:
                  "entry_px": tok["price_usd"], "fill": fill, "qty": qty, "size_usd": size, "realized_usd": 0.0,
                  "liq0": tok.get("liq_usd"), "plan": plan, "why": reason[:200], "last_px": tok["price_usd"],
                  "last_seen": time.time(), "high": tok["price_usd"], "asks": [], "dipped": False,
-                 "src": tok.get("_src") or {}, "x": x, "size_pct": size_pct, "dev_seller": bool(dev_seller),
+                 "src": tok.get("_src") or {}, "x": x, "size_pct": size_pct, "dev_seller": bool(dev_seller), "half": list(half_why or []),
                  "rules_used": tok.get("_rules_used") or [], "tape_at_buy": tape or {}, "reoffer": tok.get("_reoffer", 0),
                  "age0": tok.get("pair_age_min"), "stage0": tok.get("stage"), "act0": activity(tok), "chg5_0": tok.get("chg_5m"),
                  "dev_net_sol": _dev_net(tape), "dev_sold0": ((tape or {}).get("dev") or {}).get("sold_sol")
@@ -1011,7 +1023,7 @@ class AITrader:
         log.info("AI_OPEN %s", json.dumps({"id": p["id"], "symbol": p["symbol"], "mint": m, "size_usd": size, "size_pct": size_pct,
                                            "plan": plan, "why": p["why"], "price": tok["price_usd"], "src": p["src"],
                                            "x": x, "tape0": p["tape0"], "dev_net_sol": p["dev_net_sol"],
-                                           "dev_seller": p["dev_seller"], "reoffer": p.get("reoffer", 0)}))
+                                           "dev_seller": p["dev_seller"], "reoffer": p.get("reoffer", 0), "half": p["half"]}))
         self._notify(f"🤖 AI 🟢 BUY {p['symbol']} ${size:.2f} · {p['why'][:120]}")
         return p
 
@@ -1387,7 +1399,7 @@ class AITrader:
                    "plan": p["plan"], "why": p["why"], "exit_reason": reason[:200],
                    "held_min": round((time.time() - p["opened_ts"]) / 60, 1),
                    "high_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1), "src": p.get("src") or {},
-                   "x_heat": (p.get("x") or {}).get("heat"), "size_pct": p.get("size_pct"),
+                   "x_heat": (p.get("x") or {}).get("heat"), "size_pct": p.get("size_pct"), "half": p.get("half") or [],
                    "dev_net_sol": p.get("dev_net_sol"), "dev_seller": p.get("dev_seller"),
                    "rules_used": p.get("rules_used") or [], "pair_age_min": p.get("age0"), "stage": p.get("stage0"), "activity": p.get("act0"),
                    "reoffer": p.get("reoffer", 0), "tape0": p.get("tape0") or {}, "chg5_0": p.get("chg5_0"),
