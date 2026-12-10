@@ -12,11 +12,15 @@
     "snapshot_retention_days": 3
   },
   "universe": {
-    "max_universe": 150,
+    "max_universe": 250,
     "search_queries": [
       "pumpfun",
       "pumpswap",
-      "solana new pump"
+      "solana new pump",
+      "raydium",
+      "meteora",
+      "bonk",
+      "solana meme"
     ],
     "use_pumpportal_ws": true,
     "pumpportal_recent_migrations": 60,
@@ -25,8 +29,13 @@
     "gecko_sources": [
       "dexes/pumpswap/pools?page=1",
       "dexes/pump-fun/pools?page=1&sort=h24_volume_usd_desc",
-      "trending_pools?page=1"
-    ]
+      "trending_pools?page=1",
+      "dexes/raydium/pools?page=1&sort=h24_volume_usd_desc",
+      "dexes/meteora/pools?page=1&sort=h24_volume_usd_desc",
+      "trending_pools?page=1&duration=1h",
+      "trending_pools?page=2"
+    ],
+    "pump_only": false
   },
   "strategy": {
     "levels_from_fill": true,
@@ -154,7 +163,7 @@
   "call_bot": {
     "trade": false,
     "max_chg_5m": 20,
-    "min_score": 35,
+    "min_score": 25,
     "swarm_min": 30
   },
   "multichain": {
@@ -346,5 +355,10 @@
     "day_at": 55,
     "long_at": 80,
     "_note": "Dec 9 (Jack: every trade built around a conviction score -> fade / scalp / day hold / long hold; data decides the weights). desk/plans.py: score from the coin study + Grok's 23 runners/lookalikes. Risk-state coins start as scalps and earn holds while green. Graded daily by plan."
+  },
+  "ai_trader": {
+    "max_open": 12,
+    "reask_min": 5.0,
+    "nudge_idle_min": 5
   }
 }

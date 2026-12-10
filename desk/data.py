@@ -416,6 +416,18 @@ def _pumpish(m, dexid=None):
     return bool(m) and (m.endswith("pump") or dexid in ("pumpfun", "pumpswap"))
 
 
+QUOTE_MINTS = {"So11111111111111111111111111111111111111112", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+               "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"}
+
+
+def _wanted(ucfg, m, dexid=None):
+    """WIDER UNIVERSE (Jack Dec 9 6:18 PM CT "trade way more", "need more good calls"): with universe.pump_only false,
+    any Solana token (Raydium, Meteora, LaunchLab, older pairs) is a candidate, not only pump.fun ones. Quote tokens skipped."""
+    if not m or m in QUOTE_MINTS:
+        return False
+    return _pumpish(m, dexid) or not ucfg.get("pump_only", True)
+
+
 LAST_SRC = {}   # mint -> the discovery source that found it this cycle (Grok #8 16:41Z: tag every AI call with src)
 
 
@@ -434,14 +446,14 @@ def discover(ucfg, extra_mints=()):
         try:
             for p in get_json(f"{DEX}/latest/dex/search?q=" + urllib.parse.quote(q), ttl=90).get("pairs", []) or []:
                 m = (p.get("baseToken") or {}).get("address")
-                if p.get("chainId") == "solana" and _pumpish(m, p.get("dexId")):
+                if p.get("chainId") == "solana" and _wanted(ucfg, m, p.get("dexId")):
                     add(m, "dexscreener:search")
         except Exception as e:
             errs.append(f"dexscreener search '{q}': {str(e)[:60]}")
     for path in ("token-profiles/latest/v1", "token-boosts/latest/v1", "token-boosts/top/v1"):
         try:
             for x in get_json(f"{DEX}/{path}") or []:
-                if x.get("chainId") == "solana" and _pumpish(x.get("tokenAddress")):
+                if x.get("chainId") == "solana" and _wanted(ucfg, x.get("tokenAddress")):
                     add(x["tokenAddress"], "dexscreener:" + path.split("/")[0])
         except Exception as e:
             errs.append(f"dexscreener {path}: {str(e)[:60]}")
@@ -468,7 +480,7 @@ def discover(ucfg, extra_mints=()):
                 dexid = ((rel.get("dex") or {}).get("data") or {}).get("id")
                 for side in ("base_token", "quote_token"):
                     m = ((rel.get(side) or {}).get("data") or {}).get("id", "").split("_", 1)[-1]
-                    if _pumpish(m, "pumpfun" if dexid == "pump-fun" else dexid) and m not in got:
+                    if _wanted(ucfg, m, "pumpfun" if dexid == "pump-fun" else dexid) and m not in got:
                         got.append(m)
             _GECKO_CACHE[path] = (now, got)
         except Exception as e:
@@ -477,6 +489,11 @@ def discover(ucfg, extra_mints=()):
                 got = hit[1]
         for m in got:
             add(m, label)
+    # every other gecko source still fresh in cache joins too (no extra calls): the rotation used to drop them
+    for path, hit in list(_GECKO_CACHE.items()):
+        if path in srcs and now - hit[0] < ttl:
+            for m in hit[1]:
+                add(m, "gecko:" + path.split("?")[0].split("/")[-2 if "/" in path else 0] + "-cached")
     if len(LAST_SRC) > 20000:
         LAST_SRC.clear()
     LAST_SRC.update(mints)
