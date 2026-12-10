@@ -1118,6 +1118,12 @@ class AITrader:
                 continue
             sol_usd = getattr(sm, "sol_usd", None)
             live = spx * sol_usd if spx and sol_usd else None
+            # TWO-SIDED VOLUME IS NOT A RUG (Dec 9 5:50-6:00 PM CT, first hour of #190): DEKO (25.2 sold vs 25.0 bought,
+            # price +4%) and $1 (18.6 vs 17.4, stream price +35% over the mark) were closed 30-50 s after buying on busy
+            # graduated coins. A rug dump needs sellers clearly ahead OR the price actually falling.
+            falling = bool(live and lpx and live <= lpx * (1 - float(self.cfg.get("rug_fall_pct", 10)) / 100))
+            if sold < float(self.cfg.get("rug_sell_lead", 1.3)) * bought and not falling:
+                continue
             with self.lock:
                 p = self.state["open"].get(m)
                 # any depth below the mark counts (Grok #8 23:28Z: a 0.2 floor kept the stale mark on the deepest rugs);

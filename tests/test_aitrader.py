@@ -647,3 +647,22 @@ def test_young_launch_goes_to_watch_not_ai(desk, monkeypatch):
     assert ai.watch_tick({"AIm1nt": dict(hot, pair_age_min=9.0)}) == ["AIm1nt"]  # old enough and moving
     ai._entry(*jobs[-1][1:])
     assert "AIm1nt" in ai.state["open"]
+
+
+def test_ai_rug_exit_ignores_two_sided_volume(desk, monkeypatch):
+    import collections
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 8, "watch_for": "", "rules_used": [], "reason": "crowd"}])
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    ai._entry(dict(TOK), {"coin": {}})
+    now = time.time()
+    ai.state["open"]["AIm1nt"]["opened_ts"] = now - 60
+    led = type("L", (), {})()
+    # $1 shape: 40 SOL sold vs 38 bought on a $30k pool (1.33/$1k) while the stream price is above the mark
+    led.mints = {"AIm1nt": {"flow": collections.deque([(now - 3, False, 40.0, "w1"), (now - 2, True, 38.0, "w2")]),
+                            "px": 1.2 / 150}}
+    led.pos = {}
+    desk.smart = type("S", (), {"led": led, "sol_usd": 150.0})()
+    assert ai.rug_watch(now) == [] and "AIm1nt" in ai.state["open"]
+    led.mints["AIm1nt"]["px"] = 0.7 / 150   # same flow, price now -30%: a rug
+    assert ai.rug_watch(now) == ["AIm1nt"]
