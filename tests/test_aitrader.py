@@ -1317,3 +1317,12 @@ def test_quick_flip_sells_all_at_first_take_conviction_hold_keeps_a_runner(desk,
     led = _live(desk, 1.20)
     assert _tick(ai2, led, 1.20) == ["AIm1nt"] and "AIm1nt" in ai2.state["open"]
     assert ai2.state["open"]["AIm1nt"]["realized_usd"] > 0
+
+
+def test_first_take_logs_take_pct(desk, monkeypatch):
+    # Grok #8 18:26Z: take % on every first take for the exact sell-all vs runner grade
+    ai = _bought(desk, monkeypatch)
+    ai.cfg["first_take_frac"] = 1.0
+    led = _live(desk, 1.20)
+    assert _tick(ai, led, 1.20) == ["AIm1nt"]
+    assert ai.state["closed"][-1]["take_pct"] is not None and ai.state["closed"][-1]["take_pct"] > 0

@@ -2534,6 +2534,9 @@ class AITrader:
                 # DEAD COIN = RUG (Jack Dec 10 8:08 AM CT, ATT): price data vanished (migrated curve, pulled pool). It was
                 # booked at the last stale price (-4.9%); the coin was worth ~$46 mcap. Book it at -99% for real.
                 px = p["entry_px"] * 0.01
+            if p.get("take_pct") is None and reason.startswith(("first green", "push fading", "AI trim")):
+                # Grok #8 18:26Z: log the take % on every first take, so the day-end sell-all vs runner grade is exact
+                p["take_pct"] = round((px / p["entry_px"] - 1) * 100, 1) if p.get("entry_px") else None
             q = p["qty"] * frac
             proceeds = q * px * (1 - c["slippage_pct"] / 100)
             proceeds -= proceeds * c["fee_pct"] / 100
@@ -2557,7 +2560,7 @@ class AITrader:
                    "rules_used": p.get("rules_used") or [], "pair_age_min": p.get("age0"), "stage": p.get("stage0"), "activity": p.get("act0"),
                    "reoffer": p.get("reoffer", 0), "sellers_ahead": p.get("sellers_ahead"), "chg1h_0": p.get("chg1h_0"), "mcap0": p.get("mcap0"), "tape0": p.get("tape0") or {}, "chg5_0": p.get("chg5_0"),
                    "entry_px": p.get("entry_px"), "exit_px": px, "url": p.get("url"), "pair": p.get("pair"),
-                   "x": p.get("x"), "hold_shadow": p.get("hold_shadow"), "liq0": p.get("liq0"), "value": p.get("value"), "exit_plan": p.get("exit_plan"), "story": p.get("story"), "setup": p.get("setup"), "mfe_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1)}
+                   "x": p.get("x"), "hold_shadow": p.get("hold_shadow"), "liq0": p.get("liq0"), "value": p.get("value"), "exit_plan": p.get("exit_plan"), "story": p.get("story"), "setup": p.get("setup"), "mfe_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1), "take_pct": p.get("take_pct")}
             # grading (Grok #8): rugs count at -99% on the part still held, same as the rules bot's scorecard
             if (reason.startswith("safety: rug") or reason.startswith("safety: pool drained")
                     or "price data gone" in reason or "dead coin" in reason):
