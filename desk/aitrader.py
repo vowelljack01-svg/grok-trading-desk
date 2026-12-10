@@ -844,6 +844,8 @@ class AITrader:
             with self.lock:
                 self.state["watch"].pop(tok.get("mint"), None)
             log.info("AI_RUG_BLOCK %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "why": why_rug}))
+            if why_rug.startswith("no live tape"):
+                self._pool_watch(tok)   # shadow: watch the pool so blind coins can get a tape (desk/poolwatch.py)
             return
         # YOUNG LAUNCHES WAIT (Jack Dec 9 5:46 PM CT "dial in these trades"): since 5 PM, 6 buys under 5 min old = 0 wins,
         # -$38.10 (Every, Neuralese, SpiderMan, SATOSHI, Huandog, Vyro); 9-22 min old 4/4 green. Earlier today <5 min:
@@ -964,6 +966,17 @@ class AITrader:
         if self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"), dev_seller=dev_seller,
                      size_mult=0.5 if half else 1.0, half_why=half):
             self._count_call("bought", (tok.get("_src") or {}).get("signal") or "scan")
+
+    def _pool_watch(self, tok):
+        try:
+            pw = getattr(self.desk, "poolwatch", None)
+            if pw is None:
+                from .poolwatch import PoolWatch
+                pw = self.desk.poolwatch = PoolWatch(self.desk, (getattr(self.desk, "cfg", None) or {}).get("poolwatch"))
+            return pw.want(tok.get("mint"), tok.get("pair"))
+        except Exception:
+            log.exception("pool watch failed")
+            return False
 
     def _chart(self, tok, ttl=None):
         try:
