@@ -635,6 +635,7 @@ class AITrader:
         if now - self._status_t < 120:
             return
         self._status_t = now
+        self.wallet_refill()
         self._save()   # keeps the X read counters current across deploys
         s = self.spend or {}
         log.info("AI_STATUS %s", json.dumps({"ready": self.ready(), "over_cap": self.over_cap(), "day_usd": s.get("day_usd"),
@@ -2733,6 +2734,31 @@ class AITrader:
                 "lessons": (self.state.get("lessons") or [])[-5:][::-1], "lessons_n": len(self.state.get("lessons") or [])}
 
     # ---------------------------------------------------------------- reporting
+    def wallet_refill(self, now_dt=None):
+        """DAILY PAPER WALLET (Dec 10 12:31 PM CT loop): the AI wallet never reset, so after Dec 9-10 losses it held $19
+        cash; every size was forced to the $20 floor, one position at a time, and FOMOCAT's AI BUY failed to open (cash
+        $19.21 < $20). Jack's rounds are by the CT day from 8 AM: at the first status after 8 AM CT the wallet is topped
+        back up to start_usd. The top-up is added to 'start' too, so all-time P&L (equity - start) stays honest."""
+        from datetime import timedelta
+        from zoneinfo import ZoneInfo
+        now_dt = now_dt or clock.now()
+        day = (now_dt.astimezone(ZoneInfo("America/Chicago")) - timedelta(hours=8)).date().isoformat()
+        with self.lock:
+            if self.state.get("wallet_day") == day:
+                return None
+            self.state["wallet_day"] = day
+            eq = self.equity()
+            top = round(float(self.cfg["start_usd"]) - eq, 2)
+            if top <= 0:
+                return 0.0
+            self.state["cash"] = round(self.state["cash"] + top, 4)
+            self.state["start"] = round(float(self.state.get("start", self.cfg["start_usd"])) + top, 2)
+            self.state["topups_usd"] = round(float(self.state.get("topups_usd") or 0) + top, 2)
+        log.info("AI_WALLET_REFILL %s", json.dumps({"day": day, "equity_before": eq, "topup": top,
+                                                     "cash": round(self.state["cash"], 2), "topups_usd": self.state["topups_usd"]}))
+        self._save()
+        return top
+
     def equity(self):
         with self.lock:
             return round(self.state["cash"] + sum(p["qty"] * (p.get("last_px") or p["entry_px"]) for p in self.state["open"].values()), 2)

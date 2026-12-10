@@ -228,3 +228,17 @@ def test_small_old_coin_gets_the_fast_exit_clock_and_unknown_mcap_uses_liquidity
     ai2._entry(dict(COIN, mint="NoMcap1111pump", mcap=None, pair_age_min=462.0,
                     _src={"signal": "scan", "call_score": 60}), {"coin": {}})
     assert "NoMcap1111pump" not in ai2.state["open"] and ai2.pipe.get("out:big_old_flip") == 1
+
+
+def test_paper_wallet_refills_once_per_ct_day_from_8am(desk, monkeypatch):
+    # Dec 10 18:16Z: AI wallet at $19.21 cash, FOMOCAT's BUY failed to open (min size $20); never reset since Dec 9
+    from datetime import datetime, timezone
+    ai = _live_ai(desk, monkeypatch, [])
+    ai.state.update(cash=19.21, start=500.0, open={})
+    t = datetime(2026, 12, 10, 18, 31, tzinfo=timezone.utc)          # 12:31 PM CT
+    assert ai.wallet_refill(t) == 480.79
+    assert ai.state["cash"] == 500.0 and ai.state["start"] == 980.79   # all-time P&L stays -$480.79
+    assert ai.wallet_refill(t) is None                                  # once per day
+    ai.state["cash"] = 100.0
+    assert ai.wallet_refill(datetime(2026, 12, 11, 13, 59, tzinfo=timezone.utc)) is None   # 7:59 AM CT: same day
+    assert ai.wallet_refill(datetime(2026, 12, 11, 14, 1, tzinfo=timezone.utc)) == 400.0   # 8:01 AM CT: new day
