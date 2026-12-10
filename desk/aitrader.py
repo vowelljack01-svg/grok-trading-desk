@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"chg_1h": 100.0, "chg_5m": 25.0, "pullback_pct": -25.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -602,11 +602,23 @@ class AITrader:
                 self._track(c, (toks.get(c["mint"]) or {}).get("price_usd"), now)
 
     @staticmethod
+    def off_high(tok, w):
+        """% the price sits below the highest price seen while watching (the call price if it never went higher)."""
+        try:
+            hi_px = float(w["px0"]) * (1 + max(float(w.get("hi", 0)), 0.0) / 100)
+            return (float(tok["price_usd"]) / hi_px - 1) * 100
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            return 0.0
+
+    @staticmethod
     def watch_trigger(tok, w, tv=None):
         """Cheap code check between AI looks (no AI spend): is the entry the AI is waiting for showing up?
         momentum starting = coin awake, 5m green but not vertical (+3..+20%), buyers 55%+; or a bounce off the watch low."""
-        if w.get("pumped") and float(w.get("lo", 0)) > float(w.get("pullback_pct", -25.0)):
-            return None   # already-pumped coin: no re-offer until it has pulled back (Jack Dec 10 6:04 AM CT)
+        if w.get("pumped") and AITrader.off_high(tok, w) > float(w.get("off_high_pct", -5.0)):
+            # PUMPED COIN: no re-offer while it sits at its high (Jack 6:04 AM CT "why buy coins that already pumped").
+            # No fixed pullback depth (Jack 6:19 AM CT "what if something only drops 5-24%?"): any pullback that bases
+            # with money coming back in (below) is offered, and the AI judges the floor.
+            return None
         if isinstance(tv, dict) and tv.get("live") and isinstance(tv.get("5m"), dict):
             # 5M MONEY MUST BE COMING IN (Grok #8 Dec 10 12:04Z): watch_entry overnight with 5m SOL net out -$2.73/trade
             # (16) vs net in -$1.90 (49); the 30 s tape did not separate (-$2.16 strong vs -$2.03 weak). Not a skip: the
@@ -693,6 +705,11 @@ class AITrader:
                     f"waiting for: '{w.get('watch_for') or '-'}'. Since then price {pct:+.0f}% (low {w.get('lo', 0):+.0f}%, "
                     f"high {w.get('hi', 0):+.0f}%). What changed now: {trig}. BUY if this is the entry, WATCH to keep waiting, "
                     f"SKIP to drop it.")
+            if w.get("pumped"):
+                note += (f" This coin had already pumped when called; it is now {self.off_high(tok, w):+.0f}% off its high. "
+                         "There is no fixed pullback size: a 5% or a 40% pullback can both be the entry. BUY only if the pullback "
+                         "is holding a floor (higher low, sellers drying up, buyers and 5m money coming back); WATCH if it is "
+                         "still falling or sellers lead.")
             src = dict(w.get("src") or {})
             src["signal"] = "watch_entry"
             log.info("WATCH_LOOK %s", json.dumps({"symbol": w.get("symbol"), "mint": tok["mint"], "look": w["looks"], "trigger": trig}))
@@ -859,7 +876,8 @@ class AITrader:
         # NO CHASING PUMPS (Jack Dec 10 6:04 AM CT "Why would you buy coins that have already pumped"). Dec 10 overnight:
         # coins already +300% in 1h at entry were -$2.76/trade, and watch re-offers of coins first called on a +25% 5m
         # candle were 38 trades -$91.69. A coin already up 100%+ in 1h or 25%+ in 5m is never bought on the call: it goes
-        # on the watchlist, and comes back only after a real pullback (pullback_pct from the call price) and a bounce.
+        # on the watchlist, and comes back once it is off its high and basing with 5m money coming back in (#221); the
+        # AI judges the floor. No fixed pullback depth (Jack 6:19 AM CT).
         pw = self.cfg.get("pump_watch") or {}
         sig = (tok.get("_src") or {}).get("signal")
         try:
@@ -875,10 +893,11 @@ class AITrader:
                 w = self.state["watch"].get(tok["mint"]) or {}
                 if w:
                     w["pumped"] = True
-                    w.setdefault("pullback_pct", float(pw.get("pullback_pct", -25.0)))
-            if c5m >= float(pw.get("chg_5m", 1e9)) or float(w.get("lo", 0)) > float(w.get("pullback_pct", pw.get("pullback_pct", -25.0))):
+                    w.setdefault("off_high_pct", float(pw.get("off_high_pct", -5.0)))
+            oh = self.off_high(tok, w) if w else 0.0
+            if c5m >= float(pw.get("chg_5m", 1e9)) or oh > float(pw.get("off_high_pct", -5.0)):
                 log.info("AI_PUMP_WATCH %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok["mint"], "chg_1h": c1h,
-                                                         "chg_5m": c5m, "path": "watch_entry", "lo": w.get("lo")}))
+                                                         "chg_5m": c5m, "path": "watch_entry", "off_high": round(oh, 1)}))
                 self._nope("pump_watch")
                 return
         if (pw and sig not in ("manual", "desk_call", "watch_entry") and pumped_now):
@@ -889,11 +908,11 @@ class AITrader:
                     w = self.state["watch"][m_] = {
                         "symbol": tok.get("symbol"), "t0": time.time(), "px0": tok["price_usd"], "liq0": tok.get("liq_usd"),
                         "looks": 0, "last_look": 0.0, "hi": 0.0, "lo": 0.0,
-                        "watch_for": f"already pumped (1h {c1h:+.0f}%, 5m {c5m:+.0f}%): wait for a {abs(float(pw.get('pullback_pct', -25))):.0f}%+ pullback and a floor",
+                        "watch_for": f"already pumped (1h {c1h:+.0f}%, 5m {c5m:+.0f}%): wait for a pullback that holds a floor with buyers coming back (any depth; judge the floor, not a number)",
                         "src": {k: v for k, v in (tok.get("_src") or {}).items() if k != "score_parts"}}
                 if w is not None:
                     w["pumped"] = True
-                    w["pullback_pct"] = float(pw.get("pullback_pct", -25.0))
+                    w["off_high_pct"] = float(pw.get("off_high_pct", -5.0))
             log.info("AI_PUMP_WATCH %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "chg_1h": c1h, "chg_5m": c5m}))
             self._nope("pump_watch")
             return
