@@ -428,6 +428,7 @@ class AITrader:
         self.pipe = {}            # PIPE_CHECK: coins in/out at each stage call -> watch -> AI -> buy -> exit (Jack 10:19 AM CT)
         self._pipe_t = time.time()
         self._pipe_alert_t = {}
+        self._open_fail = None
         self.exit_log = []        # AI sells waiting for their 30-min after-exit price (did the sell help?)
         self.x_reads = {"day": None, "n": 0}
         self.skipped_vertical = {}   # mint -> (time, price) when skipped as too vertical (re-offer on a pullback)
@@ -1564,8 +1565,14 @@ class AITrader:
         tok["_exit_plan"] = str(out.get("exit_plan") or "")[:200]
         tok["_reoffer"] = int(reoffer)
         self._pipe("ai_buy")
+        self._open_fail = None
         if not self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"), dev_seller=dev_seller,
                          size_mult=0.5 if half else 1.0, half_why=half):
+            if self._open_fail == "price_mismatch":
+                self._nope("price_mismatch")
+                with self.lock:
+                    self.asked.pop(m_, None)   # the next offer asks again once the prices agree
+                return
             self._nope("open_failed")
             log.warning("AI_OPEN_FAIL %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "size_pct": size_pct,
                                                        "cash": round(self.state.get("cash") or 0, 2),
@@ -1779,6 +1786,15 @@ class AITrader:
             if st.get("px") and su and time.time() - float(st.get("last") or 0) <= 15:
                 lp = float(st["px"]) * float(su)
                 q = float(tok.get("price_usd") or 0)
+                mm = float(c.get("fill_mismatch_pct", 25))
+                if (q > 0 and lp > q * (1 + mm / 100) and mm > 0
+                        and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
+                    # PRICES DISAGREE, DON'T BUY (Amy Dec 10 16:22Z: filled on a live tick 59% over the DexScreener quote,
+                    # sold 3 s later at the quote = -40% booked on a price gap, not a move). Wait until the two agree (OSCAR Dec 9 lag of ~20% still fills at the live price).
+                    self._open_fail = "price_mismatch"
+                    log.info("AI_PRICE_MISMATCH %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"),
+                                                                 "quote": q, "live": lp, "gap_pct": round((lp / q - 1) * 100, 1)}))
+                    return None
                 if q > 0 and q < lp <= q * 3:
                     tok = dict(tok, price_usd=lp, quote_px=q)
         except Exception:
