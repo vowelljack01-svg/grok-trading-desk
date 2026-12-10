@@ -312,3 +312,14 @@ def test_quick_flip_path_note_on_watched_reset_with_buyers_and_depth(desk, monke
     assert ai.state["open"][COIN["mint"]]["src"]["flip_path"] is True
     ai._entry(dict(COIN, mint="Other111pump", _src={"signal": "scan", "call_score": 60}), {"coin": {}})
     assert "QUICK FLIP PATH" not in str(ai.client.calls[-1])
+
+
+def test_dust_buyers_are_not_a_flip_path(desk, monkeypatch):
+    # PQC Dec 10 20:25Z: 53 buyers, 1.87 SOL in 5m = volume bot; must not light the QUICK FLIP PATH
+    buy = {"action": "SKIP", "value": 30, "story_score": 20, "rules_used": [], "reason": "x", "watch_for": ""}
+    ai = _live_ai(desk, monkeypatch, [buy])
+    tape = dict(TAPE, **{"5m": {"buyers": 53, "sellers": 3, "sol_bought": 1.87, "sol_sold": 0.05}})
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(tape))
+    ai._entry(dict(COIN, _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
+    sent = str(ai.client.calls[-1])
+    assert "DUST BUYERS" in sent and "QUICK FLIP PATH" not in sent
