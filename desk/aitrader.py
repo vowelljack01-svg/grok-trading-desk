@@ -907,8 +907,16 @@ class AITrader:
         bs15, bs45 = sum(float(f[2] or 0) for f in b15), sum(float(f[2] or 0) for f in b45)
         mb, ms = max([float(f[2] or 0) for f in b15] or [0.0]), max([float(f[2] or 0) for f in s15] or [0.0])
         wallets = len({f[3] for f in b15})
-        accel = bs15 > 0 and bs15 >= bs45
+        # the flow deque is capped in swaps, not seconds (Grok #8 17:38Z): on a busy coin it covers < 60 s, so scale the
+        # prior window to a full 45 s, and call acceleration unknown when it holds < 10 s of the prior window
+        oldest = min(float(f[0]) for f in fl)
+        span = max(0.0, min(45.0, (now - 15) - oldest))
+        if span < 10:
+            accel = None
+        else:
+            accel = bs15 > 0 and bs15 >= bs45 * 45.0 / span
         return {"buy_sol_15s": round(bs15, 2), "buy_sol_prior_45s": round(bs45, 2), "sol_accel": accel,
+                "flow_span_s": round(span, 1),
                 "buy_wallets_15s": wallets, "above_watch_high": bool(at_high), "max_buy_15s": round(mb, 2),
                 "max_sell_15s": round(ms, 2),
                 "tell": bool(accel and wallets >= 3 and at_high and ms <= mb)}

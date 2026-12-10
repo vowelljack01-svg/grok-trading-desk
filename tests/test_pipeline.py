@@ -155,3 +155,18 @@ def test_watch_look_shows_the_money_catching_up_tell(desk, monkeypatch):
     assert ai.watch_tick({COIN["mint"]: dict(COIN, price_usd=1.2, chg_5m=8)}, now=now) == [COIN["mint"]]
     tok, snap = jobs[-1][1:]
     assert "ENTRY TELL IS ON" in snap["note"] and tok["_src"]["tell"] is True
+
+
+def test_flow_tell_handles_a_swap_capped_deque(desk, monkeypatch):
+    # Grok #8 17:38Z: 150 buys evenly over the last 30 s = flat flow, not acceleration
+    import collections
+    import time as _t
+    ai = _live_ai(desk, monkeypatch, [])
+    now = _t.time()
+    flow = collections.deque([(now - 30 + i * 0.2, True, 0.1, f"w{i}") for i in range(150)], maxlen=150)
+    desk.smart = type("S", (), {"led": type("L", (), {"mints": {"M": {"flow": flow}}})()})()
+    t = ai._flow_tell("M", now, at_high=True)
+    assert t["sol_accel"] is False and t["tell"] is False and 14 <= t["flow_span_s"] <= 15.5
+    short = collections.deque([(now - 18 + i * 0.1, True, 0.1, f"w{i}") for i in range(150)], maxlen=150)
+    desk.smart = type("S", (), {"led": type("L", (), {"mints": {"M": {"flow": short}}})()})()
+    assert ai._flow_tell("M", now, at_high=True)["sol_accel"] is None
