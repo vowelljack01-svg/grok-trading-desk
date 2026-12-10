@@ -1136,3 +1136,15 @@ def test_fresh_coin_waits_for_a_little_x_talk_then_ai_reads_it(desk, monkeypatch
     p = ai.state["open"]["AIm1nt"]
     assert p["src"]["lane"] == "fresh" and p["src"]["x_authors"] == 3
     assert "EARLY TALK" in json.dumps(ai.client.calls[0])
+
+
+def test_strong_unrun_story_is_a_conviction_hold(desk, monkeypatch):
+    # Jack Dec 10 8:26 AM CT: TOEVID19 = hot news + funny + hasn't run = hold for 2-4x
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 15, "watch_for": "", "rules_used": [], "value": 75,
+                                  "exit_plan": "hold for 2-4x while the talk grows", "story_score": 85,
+                                  "mode": "conviction_hold", "story_why": "Fauci news meme, new, funny, not run", "reason": "x"}])
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    ai._entry(dict(TOK), {"coin": {}})
+    p = ai.state["open"]["AIm1nt"]
+    assert p["story"]["mode"] == "conviction_hold" and p["story"]["score"] == 85 and p["size_pct"] <= 10
