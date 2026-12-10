@@ -342,3 +342,15 @@ def test_rug_screened_coin_is_rechecked_next_scan_not_locked_as_asked(desk, monk
     assert ai.consider(dict(COIN), src={"signal": "scan", "call_score": 60}) is True
     ai._entry(*jobs.pop()[1:])
     assert len(ai.client.calls) == 1 and COIN["mint"] in ai.state["open"]
+
+
+def test_two_sided_watch_look_gets_the_confidence_note(desk, monkeypatch):
+    # Grok #8 22:44Z: watch buys into a two-sided 30 s tape (sold 0.2-0.6x of bought) + 5m SOL leading hit +15% 50% vs 38%
+    ai = _live_ai(desk, monkeypatch, [
+        {"action": "BUY", "value": 50, "setup": "two-sided reset", "story_score": 30, "mode": "flip", "size_pct": 4,
+         "exit_plan": "sell all into the first push", "watch_for": "", "rules_used": [], "reason": "absorbed sells"}])
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(
+        TAPE, **{"30s": {"buyers": 8, "sellers": 4, "sol_bought": 5.0, "sol_sold": 2.0}}))
+    tok = dict(COIN, _src={"signal": "watch_entry"})
+    ai._entry(tok, {"coin": {}, "note": "watched"})
+    assert "TWO-SIDED ENTRY IS ON" in json.dumps(ai.client.calls[0]) and tok["_src"]["two_sided"]

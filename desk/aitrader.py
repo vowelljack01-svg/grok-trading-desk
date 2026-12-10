@@ -118,6 +118,14 @@ SYSTEM = (
     "funny and easy for people to meme, and NOT run yet (a great story already up 10x is late). A strong story that "
     "hasn't run is mode conviction_hold (Jack: 'you can get 2, 3, 4x out of that ... that's where you really win'); "
     "otherwise flip. "
+    "TRENCH TIPS (Grok from X traders, Dec 10; weights, never blocks): (1) buy the first HELD higher low, not the vertical "
+    "candle and not the dump itself - a -30% dump alone is not the buy; (2) every coin is bundled now: what matters is "
+    "whether the bundle/top wallets are SELLING (top10 share rising, dev or top holders net selling) - if they hold, it is "
+    "fine; (3) holder growth counts only when supply spreads out (new buyers up while the top-10 share is not up); (4) a "
+    "KOL wallet that just bought is not a 'take it now' tell - by the time you see it you can be their exit; take the next "
+    "two-sided look instead; (5) graduated coins going quiet within ~10-15% of their 1 h high with buyers still leading are "
+    "a strong setup. CONFIDENCE: when the setup is there (held higher low, two-sided tape absorbing sells, buyers leading), "
+    "take it at small size instead of waiting for a perfect look - a missed entry teaches nothing. "
     "Give one short plain-English reason.")
 
 EARLY_CUT = re.compile(r"(exit|sell|cut|stop)[^.;]{0,60}?(-|down |loss of |losing )\s?([1-2]?\d)\s?%", re.I)
@@ -1076,6 +1084,11 @@ class AITrader:
             src["signal"] = "watch_entry"
             if tell:
                 src["tell"] = bool(tell.get("tell"))
+            try:   # watch_hi_pct (Grok #8 22:44Z): price now vs the watch's high, in % points since the watch began
+                if w.get("px0") and tok.get("price_usd"):
+                    src["watch_hi_pct"] = round((tok["price_usd"] / w["px0"] - 1) * 100 - float(w.get("hi") or 0), 1)
+            except (TypeError, ValueError, ZeroDivisionError):
+                pass
             log.info("WATCH_LOOK %s", json.dumps({"symbol": w.get("symbol"), "mint": tok["mint"], "look": w["looks"], "trigger": trig,
                                                   "tell": tell}))
             self._pipe("watch_looks")
@@ -1623,6 +1636,24 @@ class AITrader:
             notes_.append(f"DUST BUYERS: {nb_} buyers in 5m averaging {sb_ / max(nb_, 1):.3f} SOL each looks like a volume "
                           "bot spraying tiny buys, not real demand. Do not count these as buyers leading; judge the coin "
                           "on the real-size flow only.")
+        # TWO-SIDED ENTRY (Grok #8 22:44Z, Jack 4:42 PM CT "grow the bot's confidence"): watch_entry buys where the 30 s
+        # tape was two-sided (sold 0.2-0.6x of bought) and 5m SOL bought > sold: n22, hit +15% 50%, fast dump 14%, vs 38%
+        # / 29% for the other watch buys. The watch's 40-49 'not yet' answers were a coin flip; this is the extra fact that
+        # makes it a small BUY. A score lift, never a gate. Logged on src.two_sided; not yet confirmed out of sample.
+        try:
+            tw_ = ((snap.get("live_tape") or {}).get("30s") or {})
+            b30_, s30_ = float(tw_.get("sol_bought") or 0), float(tw_.get("sol_sold") or 0)
+            two_ = ((tok.get("_src") or {}).get("signal") == "watch_entry" and b30_ > 0 and 0.2 * b30_ <= s30_ <= 0.6 * b30_
+                    and float(t5_.get("sol_bought") or 0) > float(t5_.get("sol_sold") or 0) and not dust_)
+        except (TypeError, ValueError, NameError):
+            two_ = False
+        if two_:
+            if isinstance(tok.get("_src"), dict):
+                tok["_src"]["two_sided"] = True
+            notes_.append(f"TWO-SIDED ENTRY IS ON: in the last 30 s sellers hit it ({s30_:.1f} SOL sold) and buyers absorbed "
+                          f"it ({b30_:.1f} SOL bought), and 5m SOL still leads. That is the healthy entry our data likes best "
+                          "(half of these hit +15%, few dumped fast). If you were leaning WATCH at 40-49, this is the fact that "
+                          "makes it a small BUY at 50 with a named setup, unless you see a real problem.")
         if fp_:
             if isinstance(tok.get("_src"), dict):
                 tok["_src"]["flip_path"] = True
