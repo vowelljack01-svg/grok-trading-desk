@@ -58,10 +58,11 @@ HOLD_NOTE = ("This note overrides any playbook rule about percent stops. Early d
              "buyers gone, distribution) or into strength when buyers are paying up. TRIM to lock some of a run.\n"
              "FIRST GREEN = TAKE IT (Jack Dec 9 4:39 PM CT, backed by the day's 41 AI trades): in this market most coins are "
              "quick flips and rarely go green a second time. 26 of 41 went green, 18 reached +10%, and 12 of those 18 still "
-             "closed red (-$44: HYPNOTOAD +61, GI +62, TYRION +50, Bridge +43, UPDUCK +28 all ended red). The code sells HALF "
-             "automatically at the first +15% and trails the other half 15% off its high (never below entry). Before +15%, the code also sells half into a green push that is fading on the live tape; "
-             "sell only if the buyers turn; after it, sell the rest into the push when buying slows. Never wait for a "
-             "second green.\n"
+             "closed red (-$44: HYPNOTOAD +61, GI +62, TYRION +50, Bridge +43, UPDUCK +28 all ended red). On a FLIP the code "
+             "SELLS EVERYTHING automatically at the first +15%, or into a green push that is fading on the live tape before "
+             "+15% (Jack Dec 10 12:18 PM CT: 134 half-sells replayed, selling all +$226 vs half +$33; the kept half finished "
+             "red 98 times). Only a conviction_hold keeps half and trails it. Before the take, sell only if the buyers turn. "
+             "Never wait for a second green.\n"
              "EVERY TRADE IS A QUICK FLIP (Jack Dec 9 4:47 / 5:10 PM CT): one way to trade, no long holds. A trade that never "
              "went green and is down 15% or more with sellers leading or buyers gone: SELL it; never turn a loser into a hold. "
              "The trailing half after the first sale is what rides a runner.\n")
@@ -160,8 +161,8 @@ ENTRY_SCHEMA = {"type": "object", "properties": {
               "caller-ring talk or rug signs. Score honestly: buys need 50+."},
     "exit_plan": {"type": "string", "description": "BUY only: decided now, at the buy, fitted to THIS coin (its size, age, "
                   "how it trades, how far it can run): where you sell into strength and what would break the reason you "
-                  "bought. You judge the exit yourself later, so no stock template (not 'half at +15%, trail 7%' on every "
-                  "coin): a $6k fresh launch can double, a $1M old coin moves slowly. One short line; empty otherwise"},
+                  "bought. You judge the exit yourself later, so no stock template on every "
+                  "coin; on a flip the code already sells ALL at the first +15% push, so say what would make you sell sooner): a $6k fresh launch can double, a $1M old coin moves slowly. One short line; empty otherwise"},
     "story_score": {"type": "integer", "description": "0-100, the MEME STORY alone (Jack Dec 10 8:26 AM CT): is the idea new or "
                     "done before, on today's news/meta, funny and easy to meme, and has it NOT run yet? 80+ = could 2-4x"},
     "mode": {"type": "string", "enum": ["flip", "conviction_hold"], "description": "flip = quick flip into buy pressure; "
