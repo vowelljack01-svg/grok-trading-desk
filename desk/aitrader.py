@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 120.0, "watch_looks": 6, "watch_gap_s": 180, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "watch_x_daily": 100, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45, "min_value": 50, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "old_mcap_min": 50000, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 120.0, "watch_looks": 6, "watch_gap_s": 180, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "watch_x_daily": 100, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45, "min_value": 50, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "old_mcap_min": 50000, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 1.0, "first_take_frac_hold": 0.5, "runner_trail_pct": 15.0, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 400, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -40,7 +40,7 @@ JUDGE_NOTE = ("EXIT JUDGE (Jack Dec 10 7:38 AM CT: no one-dimensional, arbitrary
               "buy. 'moment' says why you are being asked; a 'code signal' in it is a hint, not an order. Small young coins "
               "swing 10-30% in seconds and still run (ETHPAD: bought $6k mcap, dipped to entry 2 s after +17%, then doubled); "
               "big old coins move slowly, judge them on the bigger picture. Sell into strength when buyers stop paying up, "
-              "sell when the reason you bought is gone, hold while it is intact. TRIM = sell half once. Weigh the 'story' (name/idea, "
+              "sell when the reason you bought is gone, hold while it is intact. TRIM = take the profit (sells all on a flip, half on a conviction hold). Weigh the 'story' (name/idea, "
               "news tie-in, X posts now vs at the buy): growing organic talk on an original idea earns room through dips; "
               "talk turning into 'Nx on my call' recaps means the crowd is exiting. story_at_buy.mode conviction_hold = you bought a "
               "strong, un-run story for 2-4x: hold through normal dips while the story and organic talk are alive, trim into "
@@ -410,7 +410,7 @@ def _dev_net(tape):
 
 def frac_take(act):
     """True for a green take into strength (first take / fading push), which fills at once instead of waiting on the judge."""
-    return act[1] < 0.999 and (act[0].startswith("first green") or act[0].startswith("push fading"))
+    return act[0].startswith("first green") or act[0].startswith("push fading")
 
 
 class AITrader:
@@ -2031,8 +2031,8 @@ class AITrader:
                 pct_now = (px / p["entry_px"] - 1) * 100
                 if not p.get("first_take") and pct_now >= float(ft):
                     p["first_take"] = True
-                    self.close(m, f"first green: sold {int(self.cfg['first_take_frac'] * 100)}% at +{pct_now:.0f}%",
-                               frac=float(self.cfg["first_take_frac"]))
+                    self.close(m, f"first green: sold {int(self._take_frac(p) * 100)}% at +{pct_now:.0f}%",
+                               frac=self._take_frac(p))
                     continue
                 if p.get("first_take"):
                     trail = max(p["entry_px"], p["high"] * (1 - float(self.cfg["runner_trail_pct"]) / 100))
@@ -2243,15 +2243,15 @@ class AITrader:
                 if not p.get("first_take") and pct >= float(ft):
                     self._hold_shadow_arm(p, m, led, lock, now_, pct)
                     p["first_take"], p["last_px"] = True, live
-                    act = (f"first green: sold {int(self.cfg['first_take_frac'] * 100)}% at +{pct:.0f}% (live tick)",
-                           float(self.cfg["first_take_frac"]))
+                    act = (f"first green: sold {int(self._take_frac(p) * 100)}% at +{pct:.0f}% (live tick)",
+                           self._take_frac(p))
                 elif fade:
                     # READ THE PUSH (Jack Dec 9 7:43 PM CT "don't sell half at 8%, we need a better feel for the trades"):
                     # no fixed line below +15%; while green, half is sold into the push only when the push is fading
                     # on the per-second tape. The rest then has the entry floor like any trimmed trade.
                     p["first_take"], p["last_px"] = True, live
-                    act = (f"push fading at +{pct:.0f}%: sold {int(self.cfg['first_take_frac'] * 100)}% into it ({fade})",
-                           float(self.cfg["first_take_frac"]))
+                    act = (f"push fading at +{pct:.0f}%: sold {int(self._take_frac(p) * 100)}% into it ({fade})",
+                           self._take_frac(p))
                 elif not p.get("first_take") and (p.get("src") or {}).get("lane") == "fresh":
                     # FRESH LANE = THE TESTED PLAN (PRERUN_X sim on 2-min reads): before the +15% take, the -15% cut is
                     # judged on a 2-minute clock, not on every 1 s tick (live CLOAK was cut -26% on a tick, 白色雄鹰 sold
@@ -2336,6 +2336,15 @@ class AITrader:
                 self.close(m, act[0], frac=act[1])
                 out.append(m)
         return out
+
+    def _take_frac(self, p):
+        """BIRD IN THE HAND (Jack Dec 10 12:18 PM CT "Is this selling half thing helping vs selling all?"): replay of all
+        134 AI trades that sold half (Dec 9 16:45Z - Dec 10 18:16Z): actual +$32.58, sell all at that moment +$226.58,
+        ride it all about -$161; sell-all better on 117 of 134, the kept half finished red 98 times. Quick flips sell
+        everything at the first take (and on an AI TRIM); only conviction_hold story buys keep a runner."""
+        if ((p.get("story") or {}).get("mode") == "conviction_hold"):
+            return float(self.cfg.get("first_take_frac_hold", 0.5))
+        return float(self.cfg.get("first_take_frac", 1.0))
 
     def _judge_on(self):
         return bool((self.cfg.get("exit_judge") or {}).get("on"))
@@ -2495,7 +2504,7 @@ class AITrader:
             snap["story"] = {"name": p0.get("name"), "symbol": p0.get("symbol"),
                              "x_now": p0.get("x_now") or "no fresh X read"}
             note = JUDGE_NOTE if self._judge_on() else HOLD_NOTE
-            out = self._call("Open position (JSON). HOLD, SELL, or TRIM (sell half)?\n" + note + json.dumps(snap, default=str), HOLD_SCHEMA)
+            out = self._call("Open position (JSON). HOLD, SELL, or TRIM (take profit: all on a flip, half on a conviction hold)?\n" + note + json.dumps(snap, default=str), HOLD_SCHEMA)
         finally:
             with self.lock:
                 p = self.state["open"].get(m)
@@ -2512,7 +2521,7 @@ class AITrader:
             with self.lock:
                 p = self.state["open"].get(m)
             if p and p["realized_usd"] <= 0:
-                self.close(m, "AI trim: " + why, frac=0.5)
+                self.close(m, "AI trim: " + why, frac=self._take_frac(p))
 
     def close(self, m, reason, frac=1.0):
         c = self.cfg
