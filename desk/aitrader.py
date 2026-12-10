@@ -117,7 +117,7 @@ EARLY_CUT = re.compile(r"(exit|sell|cut|stop)[^.;]{0,60}?(-|down |loss of |losin
 DATA_RULE = re.compile(r"unrecorded|not recorded|is recorded|are recorded|missing data|not logged|data is missing|"
                        r"recorded at entry|without (the )?data", re.I)
 
-PB_REV = 7   # bump to force one playbook rewrite at the next start
+PB_REV = 8   # bump to force one playbook rewrite at the next start
 
 LEARN_NOTE = (
     " Everything above is a set of STARTING HINTS from your owner, not fixed law. You learn: after every trade you write "
