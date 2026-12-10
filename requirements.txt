@@ -1,3 +1,4 @@
 psycopg[binary]==3.3.9
 websockets==17.4
 anthropic==2.18.0
+telethon==1.46.0
