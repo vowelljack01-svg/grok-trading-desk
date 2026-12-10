@@ -184,7 +184,7 @@ h2{margin:0;font-size:16px}.big{font-size:30px;font-weight:700;margin:4px 0 0}.k
 .btn{display:inline-block;padding:5px 11px;border-radius:99px;background:#262b36;color:#cfd6e4;font-size:12px;font-weight:600}
 .btn.main{background:#1e3a5f;color:#dbeafe}.chip{font-size:11px;color:var(--mut);border:1px solid #333a47;border-radius:99px;padding:1px 7px;margin-left:6px;font-weight:500}
 </style></head><body><div class="w">
-<div class="mut" style="display:flex;justify-content:space-between;margin:2px 2px 10px"><span>PAPER MONEY · today <span id="day"></span></span><span id="upd"></span></div>
+<div class="mut" style="display:flex;justify-content:space-between;margin:2px 2px 10px"><span>PAPER MONEY · <span id="day"></span></span><span id="upd"></span></div>
 <div class="two"><div class="card" id="ai"></div><div class="card" id="rules"></div></div>
 <div class="card" id="book" style="margin-top:10px"></div>
 <div class="mut" id="alltime" style="text-align:center;padding:10px 14px 0"></div>
@@ -204,7 +204,7 @@ const sub=[open?(t.minutes!=null?mins(t.minutes)+" open":""):(t.held_min!=null?"
 return `<div class="tr"><div class="top"><span class="sym">${nm(t)}${tags}</span><span class="amt ${sg(t.pnl_usd??t.pnl_pct)}">${amt} <span style="font-weight:500;font-size:13px">${t.pnl_usd!=null?pc(t.pnl_pct):""}</span></span></div>
 ${open?mcl(t.mcap_buy,t.mcap_now,"bought → now"):mcl(t.mcap_buy,t.mcap_sell,"bought → sold")}${sub?`<div class="sub">${sub}</div>`:""}${open&&t.exit_plan?`<div class="sub">Exit plan: ${esc(t.exit_plan)}</div>`:""}${btns(t.links)}</div>`}
 function side(icon,S){if(!S)return `<h2>${icon}</h2><div class="mut">Not running</div>`;
-return `<h2>${icon} ${esc(S.name)}</h2><div class="big ${sg(S.today_pnl_usd)}">${m(S.today_pnl_usd)}</div><div class="mut">today so far (starts at $0 every midnight CT)</div>${S.today_curve?line(S.today_curve,"Today's running total"):(S.curve?line(S.curve,"Running total"):"")}
+return `<h2>${icon} ${esc(S.name)}</h2><div class="big ${sg(S.today_pnl_usd)}">${m(S.today_pnl_usd)}</div><div class="mut">today so far (resets to $0 at 8 AM CT)</div>${S.today_curve?line(S.today_curve,"Running total since 8 AM CT"):(S.curve?line(S.curve,"Running total"):"")}
 ${mom(S)}
 <div class="k"><span><b>${S.today_trades}</b>trades today</span><span><b>${S.today_win_rate==null?"–":S.today_win_rate+"%"}</b>won</span><span><b>${S.open.length}</b>open</span></div>
 ${S.note?`<div class="mut">${esc(S.note)}</div>`:""}
@@ -219,7 +219,7 @@ let tr="";if(a&&b&&a.trades>=10&&b.trades>=10){const d=a.pnl_usd-b.pnl_usd;tr=d>
 return `<div class="tiles">${tile("Last hour",S.last_hour&&S.last_hour.trades?S.last_hour:null)}${tile("Last 10 trades",a)}</div>${tr}`}
 function hourly(H){if(!H||!H.length)return "";const mx=Math.max(...H.map(h=>Math.abs(h.pnl_usd)),1);
 const hl=h=>{const a=h%12||12;return a+(h<12?"a":"p")};
-return `<h4>Hour by hour today (CT)</h4>`+H.map(h=>`<div class="it"><span style="width:44px">${hl(h.hour)}</span><span style="flex:1;margin:0 8px;display:flex;align-items:center"><span style="display:inline-block;height:10px;border-radius:3px;width:${Math.max(3,Math.round(100*Math.abs(h.pnl_usd)/mx))}%;background:${h.pnl_usd>=0?"var(--g)":"var(--r)"}"></span></span><span class="mut" style="width:86px;text-align:right">${h.trades} tr · ${h.wins} won</span><span class="${sg(h.pnl_usd)}" style="width:64px;text-align:right">${m(h.pnl_usd)}</span></div>`).join("")}
+return `<h4>Hour by hour since 8 AM (CT)</h4>`+H.map(h=>`<div class="it"><span style="width:44px">${hl(h.hour)}</span><span style="flex:1;margin:0 8px;display:flex;align-items:center"><span style="display:inline-block;height:10px;border-radius:3px;width:${Math.max(3,Math.round(100*Math.abs(h.pnl_usd)/mx))}%;background:${h.pnl_usd>=0?"var(--g)":"var(--r)"}"></span></span><span class="mut" style="width:86px;text-align:right">${h.trades} tr · ${h.wins} won</span><span class="${sg(h.pnl_usd)}" style="width:64px;text-align:right">${m(h.pnl_usd)}</span></div>`).join("")}
 function line(C,lab){if(!C||C.length<2)return '<div class="mut" style="margin:8px 0">Line chart starts after 2 closed trades today</div>';
 const W=320,H=90,v=C.map(p=>p[1]),lo=Math.min(0,...v),hi=Math.max(0,...v),sp=(hi-lo)||1,x=i=>(i/(C.length-1))*W,y=q=>H-4-((q-lo)/sp)*(H-8);
 const pts=v.map((q,i)=>x(i).toFixed(1)+","+y(q).toFixed(1)).join(" "),last=v[v.length-1],col=last>=0?"var(--g)":"var(--r)";

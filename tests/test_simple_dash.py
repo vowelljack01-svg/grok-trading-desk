@@ -24,7 +24,7 @@ def test_board_has_ai_and_rules_sides(desk):
     assert b["rules"]["name"] == "Rules bot" and b["rules"]["open"][0]["symbol"] == "OPN"
     assert "today_pnl_usd" in b["rules"] and "today_win_rate" in b["rules"]
     card = simple.board_card(desk, open_rows=[])
-    assert "RULES BOT" in card and "today" in card
+    assert "RULES BOT" in card and "since 8 AM" in card
 
 
 def test_board_page_served(desk):

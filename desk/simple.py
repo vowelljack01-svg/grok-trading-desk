@@ -18,6 +18,34 @@ def _stats(rows):
             "ran_10": sum(1 for t in rows if (t.get("mfe_pct") or 0) >= 10)}
 
 
+def day_start(desk, now=None):
+    """Start of the scoreboard day (Jack, Dec 10 8:01 AM CT: "reset it every day at 8 a.m."): 8 AM CT, or yesterday's 8 AM
+    before 8. config dashboard.day_start_hour. Display only: trades and wallets are untouched."""
+    z = ZoneInfo(desk.cfg.get("timezone", "America/Chicago"))
+    hr = int(((desk.cfg.get("dashboard") or {}).get("day_start_hour", 8)))
+    loc = (now or clock.now()).astimezone(z)
+    st = loc.replace(hour=hr, minute=0, second=0, microsecond=0)
+    if loc < st:
+        st -= datetime.timedelta(days=1)
+    return st
+
+
+def _since(rows, start, key="closed_at"):
+    out = []
+    for r in rows:
+        try:
+            if r.get(key) and clock.parse(r[key]) >= start:
+                out.append(r)
+        except Exception:
+            pass
+    return out
+
+
+def _day_label(st):
+    h = st.hour % 12 or 12
+    return f"since {h} {'AM' if st.hour < 12 else 'PM'} {st.strftime('%a %b %d')}"
+
+
 def build(desk, window=20, days=14):
     cfg = desk.cfg
     z = ZoneInfo(cfg.get("timezone", "America/Chicago"))
@@ -117,13 +145,13 @@ def board(desk, open_rows=None):
     s = build(desk)
     T = s["today"]
     tod_rows = []
+    st = day_start(desk)
     try:
-        z = ZoneInfo(desk.cfg.get("timezone", "America/Chicago"))
-        today = clock.now().astimezone(z).date()
         rows = desk.db.trades("status='closed'", order="closed_at DESC", limit=200)
-        tod_rows = [t for t in rows if clock.parse(t["closed_at"]).astimezone(z).date() == today]
+        tod_rows = _since(rows, st)
     except Exception:
         pass
+    T = {**T, **_stats(tod_rows)}
     try:
         total = desk.rounds.all_time_pnl()
     except Exception:
@@ -144,13 +172,14 @@ def board(desk, open_rows=None):
     tz = desk.cfg.get("timezone", "America/Chicago")
     A = s.get("ai")
     if A:
-        AT = A.get("today") or {}
-        n = AT.get("trades") or 0
-        ai = {"name": "AI trader", "today_pnl_usd": AT.get("pnl_usd", 0.0), "today_trades": n,
-              "today_win_rate": round((AT.get("wins") or 0) / n * 100) if n else None, "total_pnl_usd": A.get("pnl_usd"),
+        ai_rows = _since(list(((getattr(getattr(desk, "aitrader", None), "state", None) or {}).get("closed")) or []), st)
+        AT = _stats(ai_rows)
+        n = AT["trades"]
+        ai = {"name": "AI trader", "today_pnl_usd": AT["pnl_usd"], "today_trades": n,
+              "today_win_rate": AT["win_rate"], "total_pnl_usd": A.get("pnl_usd"),
               "open": [_ai_open_row(o, tz) for o in A.get("open") or []],
               "recent": [_ai_closed_row(r, tz) for r in (A.get("recent") or [])[:8]],
-              "playbook": A.get("playbook") or {}, "curve": A.get("curve") or [], **_ai_momentum(desk, tz), "watch": A.get("watch") or [], "hourly": A.get("hourly") or [],
+              "playbook": A.get("playbook") or {}, "curve": A.get("curve") or [], **_ai_momentum(desk, tz), "watch": A.get("watch") or [], "hourly": _hourly(ai_rows, tz),
               "note": ("AI budget used up for today" if A.get("capped") else ("waiting for the API key" if A.get("ready") is False else ""))}
     if calls_only:
         C = (A or {}).get("calls") or {}
@@ -166,7 +195,20 @@ def board(desk, open_rows=None):
                                          sorted((C.get("score_hits") or {}).items())],
                           "hits": sorted(([k, v.get("n", 0), v.get("win", 0), v.get("loss", 0)] for k, v in (C.get("hits") or {}).items()),
                                          key=lambda x: -x[1])}
-    return {"label": T["label"], "ai": ai, "rules": rules}
+    return {"label": _day_label(st), "day_start": st.isoformat(), "ai": ai, "rules": rules}
+
+
+def _hourly(rows, tz):
+    """Closes per CT hour since the day start, in time order (8a first)."""
+    z = ZoneInfo(tz)
+    hrs = {}
+    for r in sorted(rows, key=lambda r: r.get("closed_at") or ""):
+        h = clock.parse(r["closed_at"]).astimezone(z).hour
+        x = hrs.setdefault(h, {"hour": h, "trades": 0, "wins": 0, "pnl_usd": 0.0})
+        x["trades"] += 1
+        x["wins"] += 1 if (r.get("pnl_usd") or 0) > 0 else 0
+        x["pnl_usd"] = round(x["pnl_usd"] + float(r.get("pnl_usd") or 0), 2)
+    return list(hrs.values())
 
 
 def _ai_momentum(desk, tz):
@@ -178,12 +220,11 @@ def _ai_momentum(desk, tz):
     if not rows:
         return out
     try:
-        z = ZoneInfo(tz)
         now = clock.now()
-        today = now.astimezone(z).date()
+        st = day_start(desk, now)
         run = 0.0
         for r in rows:
-            if clock.parse(r["closed_at"]).astimezone(z).date() == today:
+            if clock.parse(r["closed_at"]) >= st:
                 run += float(r.get("pnl_usd") or 0)
                 out["today_curve"].append([r["closed_at"], round(run, 2)])
 
@@ -245,11 +286,10 @@ def call_results(desk, tz="America/Chicago"):
     if ai is None:
         return []
     try:
-        z = ZoneInfo(desk.cfg.get("timezone", tz))
-        today = clock.now().astimezone(z).date()
+        st = day_start(desk)
         g = {}
         for r in ai.state.get("closed") or []:
-            if clock.parse(r["closed_at"]).astimezone(z).date() != today:
+            if clock.parse(r["closed_at"]) < st:
                 continue
             k = ((r.get("src") or {}).get("signal") or "scan")
             x = g.setdefault(k, [k, 0, 0, 0.0])
@@ -276,7 +316,7 @@ def _m(x):
 def board_card(desk, title=None, open_rows=None):
     """Telegram version of the two scoreboards: two short blocks, nothing else."""
     b = board(desk, open_rows)
-    out = [title or f"⏱ <b>{clock.local_str(clock.iso(), desk.cfg, '%I:%M %p').lstrip('0')}</b> · paper · today"]
+    out = [title or f"⏱ <b>{clock.local_str(clock.iso(), desk.cfg, '%I:%M %p').lstrip('0')}</b> · paper · day started {day_start(desk).strftime('%I %p').lstrip('0')} CT"]
     for icon, side in (("🤖", b["ai"]), ("📐", b["rules"])):
         if not side:
             continue
@@ -286,7 +326,7 @@ def board_card(desk, title=None, open_rows=None):
             continue
         wr = f" · {side['today_win_rate']}% won" if side["today_win_rate"] is not None else ""
         lh, l10, p10 = side.get("last_hour"), side.get("last10"), side.get("prev10")
-        out.append(f"{icon} <b>{side['name'].upper()}</b>: <b>{_m(side['today_pnl_usd'])}</b> today · {side['today_trades']} trades{wr}")
+        out.append(f"{icon} <b>{side['name'].upper()}</b>: <b>{_m(side['today_pnl_usd'])}</b> since {day_start(desk).strftime('%I %p').lstrip('0')} · {side['today_trades']} trades{wr}")
         if lh is not None or l10:
             bits = []
             if lh is not None:
