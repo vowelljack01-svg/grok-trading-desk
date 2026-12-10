@@ -1028,6 +1028,24 @@ def test_big_old_coins_are_not_quick_flipped(desk, monkeypatch):
     assert "AIm1nt" in ai.state["open"]
 
 
+def test_big_old_coins_reach_the_ai_for_story_holds_only(desk, monkeypatch):
+    # Jack Dec 10 9:02 AM CT "Why are so few trades": big/old coins go to the AI again, conviction_hold buys only
+    flip = {"action": "BUY", "size_pct": 8, "watch_for": "", "rules_used": [], "value": 60, "exit_plan": "x", "reason": "x",
+            "mode": "flip", "story_score": 40, "setup": "floor"}
+    hold = dict(flip, mode="conviction_hold", story_score=80)
+    ai = _ai(desk, monkeypatch, [flip, hold])
+    ai.cfg["big_old_skip"] = "story"
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    big = dict(TOK, mcap=1_200_000, pair_age_min=30, _src={"signal": "scan", "call_score": 85})
+    ai._entry(dict(big), {"coin": {}})
+    assert ai.client.calls and not ai.state["open"]            # asked, but a flip on a big coin is refused
+    ai.asked.clear()
+    ai._entry(dict(big), {"coin": {}})
+    p = ai.state["open"]["AIm1nt"]
+    assert p["story"]["mode"] == "conviction_hold"
+
+
 def test_x_hot_lifts_a_borderline_call_over_the_bar(desk, monkeypatch):
     ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 8, "watch_for": "", "rules_used": [], "value": 60,
                                   "exit_plan": "x", "reason": "x"}])

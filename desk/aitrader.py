@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45, "min_value": 50, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 300, "normal_s": 60}, "big_old_skip": True, "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45, "min_value": 50, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 400, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -154,7 +154,10 @@ ENTRY_SCHEMA = {"type": "object", "properties": {
     "value": {"type": "integer", "description": "0-100: your value on the WHOLE picture at once (chart, live flow, holders, X talk, "
               "story/meme, how early we are). RUBRIC (Grok #8 14:38Z: values clumped at 45 like a habit): under 40 = flow only, no "
               "setup; 50 = a named setup with buyers stepping in on a floor/base; 60 = that plus real talk starting; 70 = "
-              "setup plus a live, un-run story; 80+ = rare A+ entry. Score honestly: buys need 50+."},
+              "setup plus a live, un-run story; 80+ = rare A+ entry. A floor that is holding with 5m buyers and SOL in "
+              "leading, plus a clear line that breaks the trade, IS a named setup (50) even while X is quiet: talk adds (60), "
+              "it is not required for a flip. Under 50 = a real problem: no floor, mid-spike/vertical, sellers leading, "
+              "caller-ring talk or rug signs. Score honestly: buys need 50+."},
     "exit_plan": {"type": "string", "description": "BUY only: decided now, at the buy, fitted to THIS coin (its size, age, "
                   "how it trades, how far it can run): where you sell into strength and what would break the reason you "
                   "bought. You judge the exit yourself later, so no stock template (not 'half at +15%, trail 7%' on every "
@@ -1012,7 +1015,15 @@ class AITrader:
                 ag_ = float(tok.get("pair_age_min") or 0)
             except (TypeError, ValueError):
                 mc_ = ag_ = 0.0
-            if mc_ >= float(ec_.get("big_mcap", 300000)) or ag_ >= float(ec_.get("old_min", 360)):
+            if (mc_ >= float(ec_.get("big_mcap", 300000)) or ag_ >= float(ec_.get("old_min", 360))) and bo_ == "story":
+                # STORY HOLDS ONLY (Jack Dec 10 7:48 AM CT: big coins "you got to hold for hours or days, sometimes weeks";
+                # 9:02 AM CT "Why are so few trades happening now?"): big/old coins reach the AI again, but only a
+                # conviction_hold buy on a live, un-run story is allowed (checked after the answer). No quick flips here.
+                tok["_big_old"] = True
+                snap["big_old"] = ("BIG/OLD COIN (mcap $300k+ or 6 h+ old): no quick flips on these, they move slowly. BUY only "
+                                   "as mode conviction_hold (story_score 70+, story alive and growing, holders/flow steady, "
+                                   "not already run) to hold for hours; otherwise WATCH or SKIP.")
+            elif mc_ >= float(ec_.get("big_mcap", 300000)) or ag_ >= float(ec_.get("old_min", 360)):
                 log.info("AI_SHADOW_PATH %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "why": "big_old",
                                                           "signal": (tok.get("_src") or {}).get("signal"), "price": tok.get("price_usd"),
                                                           "mcap": mc_, "age_min": ag_, "chg_5m": tok.get("chg_5m"), "chg_1h": tok.get("chg_1h")}))
@@ -1287,6 +1298,12 @@ class AITrader:
             # LATE STORY (Grok #8 14:31Z, 557 rules-desk trades: past half-life ran +20% 14.9% vs 22.6%): flip only, same size
             mode_ = "flip"
             tok["_story_late"] = True
+        if tok.get("_big_old") and mode_ != "conviction_hold" and not manual_:
+            log.info("AI_LOW_CONVICTION %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "value": val_, "why": "big_old_flip",
+                                                         "story_score": ss_, "mcap": tok.get("mcap"), "age_min": tok.get("pair_age_min"),
+                                                         "reason": out.get("reason", "")[:200]}))
+            self._nope("big_old_flip")
+            return
         if mode_ == "conviction_hold":
             size_pct = min(size_pct, int(st_cfg.get("max_size_pct", 10)))
         tok["_story"] = {"score": ss_, "mode": mode_, "asked": out.get("mode"), "why": str(out.get("story_why") or "")[:200],
