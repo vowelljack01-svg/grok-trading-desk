@@ -414,8 +414,9 @@ def rug_block(tv, soft=None, rb=None):
                 and float(aft.get("sol_bought") or 0) > float(aft.get("sol_sold") or 0)):
             # Dev is out (no bag left to dump) and the crowd kept buying after: not a rug in progress. The AI decides.
             tv["dev_exit_survivor"] = True
-        else:
-            return f"dev sold more than they bought ({sd:.2f} vs {b:.2f} SOL)"
+        # DEV SOLD IS A WEIGHT, NOT A GATE (Jack Dec 10 3:06-3:08 PM CT, Eisenkot: "why do you care about the dev stuff",
+        # "remember dynamic and nuanced"). The AI gets it as a risk next to story, flow and chart; only rug mechanics block.
+        tv["dev_sold_warn"] = f"dev sold more than they bought ({sd:.2f} vs {b:.2f} SOL)"
     if b >= float(rb["dev_bag_sol"]) and not tv.get("dev_exit_survivor"):
         return f"dev bought {b:.1f} SOL (dev holds a big bag)"
     f5 = tv.get("5m") if isinstance(tv.get("5m"), dict) else {}
@@ -1250,21 +1251,21 @@ class AITrader:
         why_rug = rug_block(snap.get("live_tape"), snap.get("soft_flags"), self.cfg.get("rug_screen"))
         if not why_rug and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call"):
             why_rug = launch_block(tok, self.cfg.get("rug_screen"))
-        if why_rug and why_rug.startswith("dev sold more") and self.cfg.get("news_override", True):
-            story_ = self._news_story(tok)
-            if story_:
-                # NEWS BEATS THE DEV (Jack Dec 10 3:06 PM CT, Eisenkot "it's huge news, Israel new prime, come on" / "why do you
-                # care about the dev stuff"): a coin riding real news is carried by the crowd, not the dev. A dev-sold coin
-                # with a news/meta story goes to the AI as a news coin; it decides. Hard checks (no tape, pool, launchpad,
-                # dev big bag, unloading) still block. Logged src.news_override for the net-$ grade.
-                why_rug = None
-                snap["news_override"] = story_
-                if isinstance(tok.get("_src"), dict):
+        lt0_ = snap.get("live_tape") if isinstance(snap.get("live_tape"), dict) else {}
+        if not why_rug and lt0_.get("dev_sold_warn"):
+            # Dev sold: the AI weighs it with the story (Jack "it's huge news Israel new prime come on"). A news/meta story
+            # is looked up so the AI sees both sides. Graded on src.dev_sold / src.news_override in net $.
+            story_ = self._news_story(tok) if self.cfg.get("news_override", True) else None
+            snap["dev_sold"] = lt0_["dev_sold_warn"]
+            if isinstance(tok.get("_src"), dict):
+                tok["_src"]["dev_sold"] = True
+                if story_:
                     tok["_src"]["news_override"] = story_
-                log.info("AI_NEWS_OVERRIDE %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"),
-                                                            "story": story_}))
-                if not (tok.get("_src") or {}).get("signal") in ("manual", "desk_call"):
-                    why_rug = launch_block(tok, self.cfg.get("rug_screen"))
+            if story_:
+                snap["news_override"] = story_
+            log.info("AI_DEV_SOLD_ASK %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"),
+                                                       "dev": lt0_.get("dev"), "story": story_,
+                                                       "survivor": bool(lt0_.get("dev_exit_survivor"))}))
         if why_rug:
             self._nope("rug_screen")
             with self.lock:
@@ -1519,11 +1520,14 @@ class AITrader:
         # DUST BUYERS (PQC Dec 10 20:25Z: "53 distinct buyers, 1.87 SOL in" = 0.035 SOL each, 1,476 buys vs 75 sells in 5m:
         # a volume bot, not demand; bought on flip_path, -19% in 2.5 min). 20+ buyers averaging under 0.1 SOL is not
         # "buyers leading": no flip path, and the AI is told what it is.
+        if snap.get("dev_sold"):
+            notes_.append(f"DEV SOLD: the {snap['dev_sold']}. Weigh it, it is not a veto: on our Dec 10 calls 4 of 30 "
+                          "dev-sold coins hit +15% first and 23 hit -15% first, so without a reason the crowd carries it "
+                          "anyway it leans toward SKIP or a small size.")
         if snap.get("news_override"):
-            notes_.append(f"NEWS COIN: the dev sold more than they bought, which normally blocks the buy, but this coin is "
-                          f"riding a story ({snap['news_override']}). A coin on real news is carried by the crowd, not the "
-                          "dev. Judge the story (how big, how new, has it already run) and the live flow; dev selling is a "
-                          "risk to weigh, not a veto.")
+            notes_.append(f"NEWS COIN: this coin is riding a story ({snap['news_override']}). A coin on real news is "
+                          "carried by the crowd, not the dev. Judge the story (how big, how new, has it already run) and "
+                          "the live flow.")
         lt_ = snap.get("live_tape") if isinstance(snap.get("live_tape"), dict) else {}
         if lt_.get("dev_exit_survivor"):
             # DEV EXIT SURVIVOR (Eisenkot Dec 10): the dev sold the whole bag and the crowd kept buying after. Logged on
