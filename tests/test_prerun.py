@@ -36,3 +36,12 @@ def test_reads_downsample_and_mcap_floor():
     coins, _ = prerun.reads(iter(rows), step_s=120)
     assert len(coins["a"]) == 3 and "tiny" not in coins
     assert coins["a"][0]["px"] == 1.0 and coins["a"][0].get("stage") == "graduated"
+
+
+def test_sim_exits():
+    from desk.prerun import R, sim
+    def path(ps):
+        return [R((i * 120.0, p, None, None, None, None, None, None, None, None, None, None, "")) for i, p in enumerate(ps)]
+    assert abs(sim(path([1.0, 0.8, 1.5]), 0) + 22.0) < 1e-9                # cut at the read that crossed -15 (gap counts)
+    assert abs(sim(path([1.0, 1.2, 2.0, 1.6]), 0) - (0.5 * 20 + 0.5 * 60 - 2)) < 1e-9  # half at +20, trail from 2.0 -> 1.7 floor hit at 1.6
+    assert abs(sim(path([1.0, 1.05]), 0) - 3.0) < 1e-9            # still open at the end
