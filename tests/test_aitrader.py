@@ -767,3 +767,15 @@ def test_green_watch_cuts_never_green_loser_when_sellers_lead(desk, monkeypatch)
     led.mints["AIm1nt"]["flow"].extend([(now - 1, False, 4.0, "c"), (now - 1, False, 2.0, "d")])
     assert _tick(ai, led, 0.88) == ["AIm1nt"] and "AIm1nt" not in ai.state["open"]
     assert "never went green" in ai.state["closed"][-1]["exit_reason"]
+
+
+def test_green_watch_caps_curve_loss(desk, monkeypatch):
+    ai = _bought(desk, monkeypatch)
+    led = _live(desk, 0.90)
+    p = ai.state["open"]["AIm1nt"]
+    p["stage0"] = "graduated"
+    assert _tick(ai, led, 0.84) == []                  # graduated, buyers not behind: left to the AI
+    p["stage0"] = "bonding_curve"
+    assert _tick(ai, led, 0.88) == []                  # curve at -12%: inside the cap
+    assert _tick(ai, led, 0.84) == ["AIm1nt"]          # curve at -16% on two prints: cut
+    assert "curve coin" in ai.state["closed"][-1]["exit_reason"]
