@@ -246,7 +246,7 @@ def test_paper_wallet_refills_once_per_ct_day_from_8am(desk, monkeypatch):
 
 def test_paper_cash_never_blocks_a_buy_and_pnl_is_wins_and_losses(desk, monkeypatch):
     # Jack Dec 10 1:02 PM CT: unlimited paper cash; only wins and losses matter
-    buy = {"action": "BUY", "value": 60, "setup": "higher low", "story_score": 30, "mode": "flip", "size_pct": 4,
+    buy = {"action": "BUY", "value": 55, "setup": "higher low", "story_score": 30, "mode": "flip", "size_pct": 4,
            "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x"}
     ai = _live_ai(desk, monkeypatch, [buy])
     ai.state.update(cash=5.0, start=500.0, open={})
@@ -260,7 +260,7 @@ def test_paper_cash_never_blocks_a_buy_and_pnl_is_wins_and_losses(desk, monkeypa
 def test_stream_outlier_21x_the_quote_never_marks_or_sells(desk, monkeypatch):
     # 'call' Dec 10 19:26Z: stream px 21x the quote 6 s after the buy -> mark took it -> green watch booked +2056%
     import time as _t
-    buy = {"action": "BUY", "value": 60, "setup": "floor", "story_score": 25, "mode": "flip", "size_pct": 5,
+    buy = {"action": "BUY", "value": 55, "setup": "floor", "story_score": 25, "mode": "flip", "size_pct": 5,
            "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x"}
     ai = _live_ai(desk, monkeypatch, [buy])
     desk.smart = None
@@ -356,12 +356,12 @@ def test_two_sided_watch_look_gets_the_confidence_note(desk, monkeypatch):
     assert "TWO-SIDED ENTRY IS ON" in json.dumps(ai.client.calls[0]) and tok["_src"]["two_sided"]
 
 
-def test_buy_at_45_to_49_opens_small_and_44_does_not(desk, monkeypatch):
-    # Jack Dec 10 4:47 PM CT "Need to be trading more": 45-49 with a named setup = smallest size; under 45 = low conviction
+def test_buy_at_40_to_49_opens_small_and_39_does_not(desk, monkeypatch):
+    # Jack Dec 10 4:47 / 5:09 PM CT "more trades ... take risk with confidence": 40-49 + setup = smallest size; under 40 = low conviction
     ai = _live_ai(desk, monkeypatch, [
         {"action": "BUY", "value": 46, "setup": "floor holding, buyers back", "story_score": 30, "mode": "flip",
          "size_pct": 10, "exit_plan": "sell all into the first push", "watch_for": "", "rules_used": [], "reason": "ok"},
-        {"action": "BUY", "value": 44, "setup": "floor holding", "story_score": 30, "mode": "flip",
+        {"action": "BUY", "value": 39, "setup": "floor holding", "story_score": 30, "mode": "flip",
          "size_pct": 8, "exit_plan": "sell all into the first push", "watch_for": "", "rules_used": [], "reason": "meh"}])
     tok = dict(COIN, _src={"signal": "watch_entry"})
     ai._entry(tok, {"coin": {}, "note": "watched"})
@@ -370,3 +370,17 @@ def test_buy_at_45_to_49_opens_small_and_44_does_not(desk, monkeypatch):
     tok2 = dict(COIN, mint="E2Ecoin2222pump", _src={"signal": "watch_entry"})
     ai._entry(tok2, {"coin": {}, "note": "watched"})
     assert "E2Ecoin2222pump" not in ai.state["open"] and ai.pipe.get("out:low_conviction") == 1
+
+
+def test_confident_value_sizes_up(desk, monkeypatch):
+    # Jack Dec 10 5:09 PM CT "Don't be scared to take risk with confidence": value 60+ -> 10%, 70+ -> 12% at least
+    ai = _live_ai(desk, monkeypatch, [
+        {"action": "BUY", "value": 63, "setup": "floor holding, two-sided tape", "story_score": 40, "mode": "flip",
+         "size_pct": 6, "exit_plan": "sell all into the first push", "watch_for": "", "rules_used": [], "reason": "good"},
+        {"action": "BUY", "value": 72, "setup": "floor holding, talk building", "story_score": 50, "mode": "flip",
+         "size_pct": 6, "exit_plan": "sell all into the first push", "watch_for": "", "rules_used": [], "reason": "strong"}])
+    ai._entry(dict(COIN, _src={"signal": "watch_entry"}), {"coin": {}, "note": "watched"})
+    p = ai.state["open"][COIN["mint"]]
+    assert p["size_pct"] == 10 and p["src"]["conf_size"] == 63
+    ai._entry(dict(COIN, mint="E2Ecoin3333pump", _src={"signal": "watch_entry"}), {"coin": {}, "note": "watched"})
+    assert ai.state["open"]["E2Ecoin3333pump"]["size_pct"] == 12
