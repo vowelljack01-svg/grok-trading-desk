@@ -29,9 +29,18 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0}, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 75}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 300, "normal_s": 60}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0}, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 75}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 300, "normal_s": 60}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
+
+JUDGE_NOTE = ("EXIT JUDGE (Jack Dec 10 7:38 AM CT: no one-dimensional, arbitrary trade rules). The code no longer sells on "
+              "fixed percents. Only rug safety is automatic (price under half of entry, pool pulled, dump into the pool, dev "
+              "dumping, no price data). Every other sell, trim or hold is YOUR read of the whole picture right now: live flow, "
+              "chart, holders, pool, X, coin size and age, how it has traded since the buy, and the exit_plan you wrote at the "
+              "buy. 'moment' says why you are being asked; a 'code signal' in it is a hint, not an order. Small young coins "
+              "swing 10-30% in seconds and still run (ETHPAD: bought $6k mcap, dipped to entry 2 s after +17%, then doubled); "
+              "big old coins move slowly, judge them on the bigger picture. Sell into strength when buyers stop paying up, "
+              "sell when the reason you bought is gone, hold while it is intact. TRIM = sell half once.\n")
 
 HOLD_NOTE = ("This note overrides any playbook rule about percent stops. Early dips are normal on meme coins: in the first 20 minutes a 10-30% dip while the pool is intact and buyers "
              "are still trading is NOT a reason to sell (Dec 9: about 20 AI sells at minute 5 at -5..-25% were nearly all red "
@@ -1355,7 +1364,9 @@ class AITrader:
             # still waits on the queue and the model while launches dump in 1-3 min). At the first +10% mark, code sells 75%
             # with no AI call; the last 25% rides a trail 15% off the high with a floor at entry (keeps a STRKFUN runner).
             ft = self.cfg.get("first_take_pct")
-            if px and ft is not None:
+            if tok:
+                p["last_coin"] = coin_view(tok)
+            if px and ft is not None and not (self._judge_on() and self.ready() and not self.over_cap()):
                 pct_now = (px / p["entry_px"] - 1) * 100
                 if not p.get("first_take") and pct_now >= float(ft):
                     p["first_take"] = True
@@ -1396,6 +1407,17 @@ class AITrader:
             elif mins >= self.cfg.get("first_check_min", 0) and mins >= self.cfg["every_min"] and (
                     last is None or mins - last >= self.cfg["every_min"]):
                 moment = "check-in"
+            if self._judge_on():
+                # EXIT JUDGE CADENCE: the coin's own clock (small/young every 2 min, big/old every 10 min) plus events
+                ej = self.cfg.get("exit_judge") or {}
+                every_s = float(ej.get("big_check_s", 600)) if self._exit_clock(p) >= 300 else float(ej.get("small_check_s", 120))
+                if not moment and now - float(p.get("judge_ts") or p["opened_ts"]) >= every_s:
+                    moment = "check-in on the coin's clock"
+                if moment:
+                    with self.lock:
+                        if self._judge_ask(m, p, moment, coin=coin_view(tok)):
+                            p.update(mark_sent)
+                continue
             if moment and (p.get("src") or {}).get("lane") == "fresh":
                 moment = None   # fresh lane runs the tested plan only (no AI sells; 白色雄鹰 was AI-sold -16% at 2 min)
             if moment and not p.get("pending"):
@@ -1625,10 +1647,54 @@ class AITrader:
                                f"(high +{(p['high'] / p['entry_px'] - 1) * 100:.0f}%, {clk // 60:.0f}-min check)", 1.0)
                 if ck_ok:
                     p["exit_ck"] = k_
+                hard = False
+                cf = (self.cfg.get("exit_judge") or {}).get("hard_floor_pct", -35.0)
+                if cf is not None and (down / p["entry_px"] - 1) * 100 <= float(cf):
+                    # CATASTROPHE FLOOR, CODE ONLY (Grok #8 13:39Z, 767 trades: past -35% MAE n46 -$161, 0 of 46 went green
+                    # again; 31 got there by gapping through a stop). Two prints at -35%: out now, no AI round trip.
+                    p["last_px"] = live
+                    act, hard = (f"safety: catastrophe floor {(down / p['entry_px'] - 1) * 100:.0f}% on the live tape", 1.0), True
+                if act and not hard and self._judge_on() and self.ready() and not self.over_cap():
+                    # (over the AI spend cap or no key: the code signal acts as before, so no position is left unmanaged)
+                    # the code signal becomes a question to the AI with the whole picture (Jack 7:38 AM CT)
+                    self._judge_ask(m, p, "code signal: " + act[0])
+                    act = None
             if act:
                 self.close(m, act[0], frac=act[1])
                 out.append(m)
         return out
+
+    def _judge_on(self):
+        return bool((self.cfg.get("exit_judge") or {}).get("on"))
+
+    def _judge_ask(self, m, p, moment, coin=None, force=False):
+        """Queue an AI exit-judge ask for an open position (call under self.lock). Rate-limited per position."""
+        ej = self.cfg.get("exit_judge") or {}
+        now = time.time()
+        if p.get("pending") or (not force and now - float(p.get("judge_ts") or 0) < float(ej.get("gap_s", 30))):
+            return False
+        if not self.ready() or self.over_cap():
+            return False
+        px = p.get("last_px") or p["entry_px"]
+        snap = {"position": {"symbol": p["symbol"], "plan": p["plan"], "why_bought": p["why"],
+                             "exit_plan_at_buy": p.get("exit_plan"), "value_at_buy": p.get("value"),
+                             "minutes_held": round((now - p["opened_ts"]) / 60, 1),
+                             "pnl_pct": round((px / p["entry_px"] - 1) * 100, 1),
+                             "high_since_buy_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1),
+                             "pool_now_vs_entry": _r((p.get("last_liq") or 0) / p["liq0"], 2) if p.get("liq0") else None,
+                             "mcap_at_buy": p.get("mcap0"), "age_at_buy_min": p.get("age0"), "stage": p.get("stage0"),
+                             "moment": moment, "trimmed": p["realized_usd"] > 0},
+                "coin_now": coin or p.get("last_coin") or {}}
+        if p.get("x"):
+            snap["x_talk_at_buy"] = p["x"]
+        p["pending"], p["judge_ts"] = True, now
+        p["asks"].append(round((now - p["opened_ts"]) / 60, 1))
+        if not self._put(("hold", m, snap)):
+            p["pending"] = False
+            p["asks"].pop()
+            return False
+        log.info("AI_JUDGE_ASK %s", json.dumps({"mint": m, "symbol": p["symbol"], "moment": moment[:120]}))
+        return True
 
     def _exit_clock(self, p):
         """Seconds between down-move exit checks for this position: big/old coins move slowly (Jack Dec 10 7:34 AM CT)."""
@@ -1688,7 +1754,7 @@ class AITrader:
         # rug floor -28%: new launches dump from the top in 1-3 min, faster than the next hold ask.
         ga = c.get("young_trim_guard_min")
         if (ga and px and p.get("realized_usd", 0) > 0 and p.get("age0") is not None and float(p["age0"]) < float(ga)
-                and px <= p["entry_px"] and (p.get("src") or {}).get("lane") != "fresh"):   # fresh: 2-min floor (ETHPAD)
+                and px <= p["entry_px"] and (p.get("src") or {}).get("lane") != "fresh" and not self._judge_on()):   # fresh: 2-min floor (ETHPAD)
             return "safety: trimmed new launch fell back to entry (keep the house money)"
         liq, l0 = tok.get("liq_usd"), p.get("liq0")
         if liq is not None and l0 and liq < l0 * c["rug_liq_keep"]:
@@ -1716,7 +1782,8 @@ class AITrader:
             if p0.get("dev_seller") and d1.get("sold_sol") is not None and d1["sold_sol"] > (p0.get("dev_sold0") or 0) + 0.01:
                 self.close(m, f"dev sold again ({d1['sold_sol']:.2f} SOL sold, was {p0.get('dev_sold0') or 0:.2f} at buy)", frac=1.0)
                 return
-            out = self._call("Open position (JSON). HOLD, SELL, or TRIM (sell half)?\n" + HOLD_NOTE + json.dumps(snap, default=str), HOLD_SCHEMA)
+            note = JUDGE_NOTE if self._judge_on() else HOLD_NOTE
+            out = self._call("Open position (JSON). HOLD, SELL, or TRIM (sell half)?\n" + note + json.dumps(snap, default=str), HOLD_SCHEMA)
         finally:
             with self.lock:
                 p = self.state["open"].get(m)

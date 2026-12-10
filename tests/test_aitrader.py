@@ -41,7 +41,9 @@ def _ai(desk, monkeypatch, bodies):
                                        "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200,
                                                       "reread_s": 1800, "only": False},
                                        # exits act on every tick in tests; the per-coin clock has its own test
-                                       "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 1e-6, "normal_s": 1e-6}}})
+                                       "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 1e-6, "normal_s": 1e-6},
+                                       # legacy code-exit tests; the exit judge has its own tests
+                                       "exit_judge": {"on": False}}})
     ai.client = _Client(bodies)
     ai._start = lambda: None   # run jobs inline in tests
     return ai
@@ -404,7 +406,7 @@ def test_asleep_follow_up_costs_no_chart_fetch(desk, monkeypatch):
 def test_no_routine_check_in_before_15_min_and_dip_ask_at_minus_25(desk, monkeypatch):
     # Jack Dec 9 ~2:57 PM CT: the AI sold ~20 trades at the 5-min check-in / -15% dip, nearly all red
     monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
-    ai = AITrader(desk, {"ai_trader": {"followup_gap_s": 0}})
+    ai = AITrader(desk, {"ai_trader": {"followup_gap_s": 0, "exit_judge": {"on": False}}})
     ai.client = _Client([])
     ai._start = lambda: None
     ai.open(dict(TOK), 5, "day_hold", "test")   # scalps ask at -15 (#179)
@@ -1046,3 +1048,29 @@ def test_big_old_coin_exits_on_a_slow_clock(desk, monkeypatch):
     assert _tick(ai, led, 0.99) == []                         # back at entry in the first 5 min: no quick dump
     p["opened_ts"] = time.time() - 310
     assert _tick(ai, led, 0.99) == ["AIm1nt"]                 # still there at the 5-min check: protect closes it
+
+
+def test_exit_judge_turns_code_signals_into_ai_asks(desk, monkeypatch):
+    # Jack Dec 10 7:38 AM CT: no one-dimensional rules; only rug safety is automatic
+    ai = _bought(desk, monkeypatch)
+    ai.cfg["exit_judge"] = {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600}
+    p = ai.state["open"]["AIm1nt"]
+    led = _live(desk, 1.20)
+    assert _tick(ai, led, 1.20) == [] and "AIm1nt" in ai.state["open"] and p["realized_usd"] == 0   # +20%: no code sale
+    job = ai.q.get_nowait()
+    assert job[0] == "hold" and "code signal: first green" in job[2]["position"]["moment"]
+    assert "exit_plan_at_buy" in job[2]["position"]
+    # the AI's answer decides
+    ai.client.bodies.append({"verdict": "TRIM", "reason": "push still bought, lock half"})
+    ai._hold(*job[1:])
+    assert p["realized_usd"] > 0 and "AIm1nt" in ai.state["open"]
+    # rug safety stays automatic
+    p["last_px"] = p["entry_px"] * 0.4
+    assert ai._safety(p, {"liq_usd": None}, time.time()).startswith("safety: rug floor")
+
+
+def test_catastrophe_floor_is_code_not_judged(desk, monkeypatch):
+    ai = _bought(desk, monkeypatch)
+    ai.cfg["exit_judge"] = {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}
+    led = _live(desk, 0.60)
+    assert _tick(ai, led, 0.60) == ["AIm1nt"] and "catastrophe floor" in ai.state["closed"][-1]["exit_reason"]
