@@ -1105,3 +1105,14 @@ def test_dead_coin_books_as_rug_at_minus_99(desk, monkeypatch):
     ai2 = _bought(desk, monkeypatch)
     ai2.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.0, "mcap": 46}})
     assert not ai2.state["open"] and "dead coin" in ai2.state["closed"][-1]["exit_reason"]
+
+
+def test_fresh_call_needs_the_ais_own_conviction(desk, monkeypatch):
+    # Jack Dec 10 8:16 AM CT: 1-2 min old $2-3k coins bought at value 38-45 on "buyers arriving, no rug signs"
+    from desk import xread
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "watch_for": "", "rules_used": [], "value": 40,
+                                  "exit_plan": "x", "reason": "buyers arriving"}])
+    monkeypatch.setattr(xread, "enabled", lambda: True)
+    monkeypatch.setattr(xread, "early_authors", lambda m, since, cfg=None, **kw: {"authors": 0, "posts": 0, "heat": "none"})
+    ai._entry(dict(TOK, stage="bonding_curve", pair_age_min=2, liq_usd=0), {"coin": {}})
+    assert not ai.state["open"] and ai.why_not.get("low_conviction") == 1
