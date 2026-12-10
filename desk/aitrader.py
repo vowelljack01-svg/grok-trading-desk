@@ -285,12 +285,16 @@ def rug_block(tv, soft=None, rb=None):
       many small buyers but 1.5x more SOL sold (a few wallets unloading into them): Every -80%
       copycat flag: Every.
     Returns the reason to block, or None. Missing tape blocks nothing."""
-    rb = {**{"dev_bag_sol": 10.0, "dump_ratio": 1.5}, **(rb or {})}
+    rb = {**{"dev_bag_sol": 10.0, "dump_ratio": 1.5, "need_tape": True}, **(rb or {})}
     for f in soft or []:
         if "copycat" in str(f).lower():
             return "copycat flag"
-    if not isinstance(tv, dict):
-        return None
+    if not isinstance(tv, dict) or not tv or (tv.get("live") is False and not tv.get("stale")):
+        # BLIND BUYS (Jack Dec 9 8:14 PM CT "NO MORE RUGS!!!"): coins the pump.fun stream never sees (other launchpads,
+        # Raydium/Meteora pools) reach the AI with no tape, so this screen had nothing to check. Dec 9: non-pump mints were
+        # 23 trades, -$64.20, 6 rugs at -30% or worse (Crack -50, BALLS -55, QEPE -52, Every -80, STRKFUN -53, Patchup -53),
+        # vs 8 of 66 on pump.fun mints. No dev or seller view = no buy. A stream that is only lagging still passes.
+        return "no live tape: can't see the dev or who is selling (rug risk)" if rb.get("need_tape") else None
     dv = tv.get("dev") if isinstance(tv.get("dev"), dict) else {}
     b, sd = float(dv.get("bought_sol") or 0), float(dv.get("sold_sol") or 0)
     if sd > 0.05 and sd > b:

@@ -35,7 +35,9 @@ TOK = {"mint": "AIm1nt", "symbol": "AIC", "stage": "graduated", "price_usd": 1.0
 
 def _ai(desk, monkeypatch, bodies):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
-    ai = AITrader(desk, {"ai_trader": {"every_min": 0.0, "first_check_min": 0.0, "followup_gap_s": 0}})
+    # most tests have no stream tape for their coin; the blind-buy block has its own test below
+    ai = AITrader(desk, {"ai_trader": {"every_min": 0.0, "first_check_min": 0.0, "followup_gap_s": 0,
+                                       "rug_screen": {"need_tape": False}}})
     ai.client = _Client(bodies)
     ai._start = lambda: None   # run jobs inline in tests
     return ai
@@ -585,7 +587,10 @@ def test_rug_screen_blocks_dec9_rug_shapes():
     # winners from the same day pass: STRKFUN +56% (dev 0.28 bought), PROGENY +12% (dev 4.88)
     assert rug_block({"dev": {"bought_sol": 0.28, "sold_sol": 0.0}, "5m": {"buyers": 67, "sellers": 39, "sol_bought": 30.4, "sol_sold": 27.5}}) is None
     assert rug_block({"dev": {"bought_sol": 4.88, "sold_sol": 0.0}}) is None
-    assert rug_block(None) is None and rug_block({"dev": "no dev buy seen"}) is None
+    assert rug_block({"dev": "no dev buy seen"}) is None
+    assert "no live tape" in rug_block(None) and "no live tape" in rug_block({"live": False})   # Crack, BALLS: blind
+    assert rug_block({"live": False, "stale": True, "note": "lagging"}) is None                       # lagging stream passes
+    assert rug_block(None, rb={"need_tape": False}) is None
 
 
 def test_ai_instant_rug_exit_from_stream(desk, monkeypatch):
@@ -779,3 +784,19 @@ def test_green_watch_caps_curve_loss(desk, monkeypatch):
     assert _tick(ai, led, 0.88) == []                  # curve at -12%: inside the cap
     assert _tick(ai, led, 0.84) == ["AIm1nt"]          # curve at -16% on two prints: cut
     assert "curve coin" in ai.state["closed"][-1]["exit_reason"]
+
+
+def test_blind_buy_is_blocked_by_default(desk, monkeypatch):
+    # Jack Dec 9 8:14 PM CT "NO MORE RUGS!!!": a coin the stream never saw has no tape to screen -> no buy, no AI call
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
+    ai = AITrader(desk, {"ai_trader": {"every_min": 0.0, "first_check_min": 0.0, "followup_gap_s": 0}})
+    ai.client = _Client([{"action": "BUY", "size_pct": 4, "watch_for": "", "rules_used": [], "reason": "x"}])
+    ai._start = lambda: None
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    import collections
+    led = type("L", (), {})()
+    led.mints, led.pos = {}, {}
+    desk.smart = type("S", (), {"led": led, "sol_usd": 150.0})()
+    ai._entry(dict(TOK), {"coin": {}})
+    assert "AIm1nt" not in ai.state["open"] and not ai.client.calls
