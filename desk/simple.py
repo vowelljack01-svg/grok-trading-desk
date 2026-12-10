@@ -137,20 +137,19 @@ def board(desk, open_rows=None):
     rules = {"name": "Call bot" if calls_only else "Rules bot", "calls_only": calls_only, "today_pnl_usd": T["pnl_usd"], "today_trades": T["trades"], "today_win_rate": T["win_rate"],
              "total_pnl_usd": round(total, 2) if total is not None else None,
              "open": [{"symbol": o.get("symbol"), "url": o.get("url"), "pnl_pct": o.get("pnl_pct"), "pnl_usd": o.get("pnl_usd"),
-                       "size_usd": o.get("size_usd")} for o in open_rows],
+                       "size_usd": o.get("size_usd"), "links": _links(o.get("mint"), o.get("url"))} for o in open_rows],
              "recent": [{"symbol": t.get("symbol"), "url": t.get("url"), "pnl_pct": t.get("pnl_pct"), "pnl_usd": t.get("pnl_usd"),
-                         "why": short_reason(t.get("exit_reason"))} for t in tod_rows[:6]]}
+                         "why": short_reason(t.get("exit_reason")), "links": _links(t.get("mint"), t.get("url"))} for t in tod_rows[:6]]}
     ai = None
+    tz = desk.cfg.get("timezone", "America/Chicago")
     A = s.get("ai")
     if A:
         AT = A.get("today") or {}
         n = AT.get("trades") or 0
         ai = {"name": "AI trader", "today_pnl_usd": AT.get("pnl_usd", 0.0), "today_trades": n,
               "today_win_rate": round((AT.get("wins") or 0) / n * 100) if n else None, "total_pnl_usd": A.get("pnl_usd"),
-              "open": [{"symbol": o.get("symbol"), "pnl_pct": o.get("pnl_pct"), "size_usd": o.get("size_usd"), "half_sold": o.get("half_sold")}
-                       for o in A.get("open") or []],
-              "recent": [{"symbol": r.get("symbol"), "pnl_pct": r.get("pnl_pct"), "pnl_usd": r.get("pnl_usd"),
-                          "why": short_reason(r.get("exit_reason"))} for r in (A.get("recent") or [])[:6]],
+              "open": [_ai_open_row(o, tz) for o in A.get("open") or []],
+              "recent": [_ai_closed_row(r, tz) for r in (A.get("recent") or [])[:8]],
               "playbook": A.get("playbook") or {}, "curve": A.get("curve") or [], "watch": A.get("watch") or [], "hourly": A.get("hourly") or [],
               "note": ("AI budget used up for today" if A.get("capped") else ("waiting for the API key" if A.get("ready") is False else ""))}
     if calls_only:
@@ -168,6 +167,45 @@ def board(desk, open_rows=None):
                           "hits": sorted(([k, v.get("n", 0), v.get("win", 0), v.get("loss", 0)] for k, v in (C.get("hits") or {}).items()),
                                          key=lambda x: -x[1])}
     return {"label": T["label"], "ai": ai, "rules": rules}
+
+
+def _links(mint, url=None):
+    from .telegram import chart_urls
+    return [{"name": n.replace("📈 ", ""), "url": u} for n, u in chart_urls(mint, url)]
+
+
+def _mc(mcap0, entry_px, px):
+    from .telegram import _mcap_at
+    m = _mcap_at(mcap0, entry_px, px)
+    return round(m) if m else None
+
+
+def _ai_open_row(o, tz):
+    """AI open trade for the dashboard (Jack Dec 10): coin, $ and %, market cap at the buy and now, chart links."""
+    mins = None
+    try:
+        mins = round((clock.now() - clock.parse(o["opened_at"])).total_seconds() / 60)
+    except Exception:
+        pass
+    return {"symbol": o.get("symbol"), "pnl_pct": o.get("pnl_pct"), "pnl_usd": o.get("pnl_usd"), "size_usd": o.get("size_usd"),
+            "half_sold": o.get("half_sold"), "plan": o.get("plan"), "why": short_reason(o.get("why")), "minutes": mins,
+            "value": o.get("value"), "exit_plan": o.get("exit_plan"),
+            "mcap_buy": round(o["mcap0"]) if o.get("mcap0") else None, "mcap_now": _mc(o.get("mcap0"), o.get("entry_px"), o.get("last_px")),
+            "url": _links(o.get("mint"), o.get("url"))[0]["url"] if o.get("mint") or o.get("url") else None,
+            "links": _links(o.get("mint"), o.get("url"))}
+
+
+def _ai_closed_row(r, tz):
+    when = None
+    try:
+        when = clock.parse(r["closed_at"]).astimezone(ZoneInfo(tz)).strftime("%I:%M %p").lstrip("0")
+    except Exception:
+        pass
+    lk = _links(r.get("mint"), r.get("url"))
+    return {"symbol": r.get("symbol"), "pnl_pct": r.get("pnl_pct"), "pnl_usd": r.get("pnl_usd"), "size_usd": r.get("size_usd"),
+            "why": short_reason(r.get("exit_reason")), "held_min": r.get("held_min"), "closed_local": when,
+            "mcap_buy": round(r["mcap0"]) if r.get("mcap0") else None, "mcap_sell": _mc(r.get("mcap0"), r.get("entry_px"), r.get("exit_px")),
+            "url": lk[0]["url"] if lk else None, "links": lk}
 
 
 def call_results(desk, tz="America/Chicago"):

@@ -1298,7 +1298,7 @@ class AITrader:
                                            "x": x, "tape0": p["tape0"], "dev_net_sol": p["dev_net_sol"],
                                            "dev_seller": p["dev_seller"], "reoffer": p.get("reoffer", 0), "half": p["half"],
                                            "value": p.get("value"), "exit_plan": p.get("exit_plan")}))
-        self._notify(f"🤖 AI 🟢 BUY {p['symbol']} ${size:.2f} · {p['why'][:120]}")
+        self._notify(f"🤖 AI 🟢 BUY {p['symbol']} ${size:.2f} · {p['why'][:120]}", rich=("buy", p))
         return p
 
     # ---------------------------------------------------------------- holding
@@ -1717,7 +1717,8 @@ class AITrader:
             if frac < 0.999:
                 self._save()
                 log.info("AI_TRIM %s", json.dumps({"id": p["id"], "symbol": p["symbol"], "proceeds": round(proceeds, 2), "reason": reason}))
-                self._notify(f"🤖 AI ✂️ SOLD {'HALF' if abs(frac - 0.5) < 0.01 else str(int(round(frac * 100))) + '%'} {p['symbol']} · {reason.replace('AI trim: ', '')[:110]}")
+                self._notify(f"🤖 AI ✂️ SOLD {'HALF' if abs(frac - 0.5) < 0.01 else str(int(round(frac * 100))) + '%'} {p['symbol']} · {reason.replace('AI trim: ', '')[:110]}",
+                             rich=("trim", p, frac, proceeds, reason))
                 return p
             pnl = round(p["realized_usd"] - p["size_usd"], 2)
             row = {"id": p["id"], "symbol": p["symbol"], "mint": m, "opened_at": p["opened_at"], "closed_at": clock.iso(),
@@ -1729,6 +1730,7 @@ class AITrader:
                    "dev_net_sol": p.get("dev_net_sol"), "dev_seller": p.get("dev_seller"),
                    "rules_used": p.get("rules_used") or [], "pair_age_min": p.get("age0"), "stage": p.get("stage0"), "activity": p.get("act0"),
                    "reoffer": p.get("reoffer", 0), "chg1h_0": p.get("chg1h_0"), "mcap0": p.get("mcap0"), "tape0": p.get("tape0") or {}, "chg5_0": p.get("chg5_0"),
+                   "entry_px": p.get("entry_px"), "exit_px": px, "url": p.get("url"), "pair": p.get("pair"),
                    "x": p.get("x"), "hold_shadow": p.get("hold_shadow"), "liq0": p.get("liq0"), "value": p.get("value"), "exit_plan": p.get("exit_plan"), "mfe_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1)}
             # grading (Grok #8): rugs count at -99% on the part still held, same as the rules bot's scorecard
             if reason.startswith("safety: rug") or reason.startswith("safety: pool drained"):
@@ -1744,7 +1746,7 @@ class AITrader:
             del self.exit_log[:-500]
         self._learn_from(row, p)
         self._notify(f"🤖 AI {'✅' if pnl > 0 else '🔻'} SELL {row['symbol']} {row['pnl_pct']:+.1f}% "
-                     f"({'+' if pnl >= 0 else '-'}${abs(pnl):.2f}) · {reason.replace('AI sell: ', '')[:110]}")
+                     f"({'+' if pnl >= 0 else '-'}${abs(pnl):.2f}) · {reason.replace('AI sell: ', '')[:110]}", rich=("sell", row, p, px))
         return row
 
     # ---------------------------------------------------------------- learning (Jack, Dec 9 11:07 AM CT: "Can the AI not make
@@ -1929,7 +1931,10 @@ class AITrader:
                 # half-sell + what's left at the last price, vs what we put in. Price-only % showed trimmed winners at -40%.
                 "open": [{"symbol": p["symbol"], "size_usd": p["size_usd"], "plan": p["plan"], "why": p["why"],
                           "pnl_pct": self.open_pct(p), "price_pct": round(((p.get("last_px") or p["entry_px"]) / p["entry_px"] - 1) * 100, 1),
-                          "banked_usd": round(p.get("realized_usd", 0.0), 2), "half_sold": p.get("realized_usd", 0.0) > 0}
+                          "banked_usd": round(p.get("realized_usd", 0.0), 2), "half_sold": p.get("realized_usd", 0.0) > 0,
+                          "mint": p.get("mint"), "url": p.get("url"), "mcap0": p.get("mcap0"), "entry_px": p.get("entry_px"),
+                          "last_px": p.get("last_px"), "opened_at": p.get("opened_at"), "value": p.get("value"), "exit_plan": p.get("exit_plan"),
+                          "pnl_usd": round(p.get("realized_usd", 0.0) + p.get("qty", 0.0) * (p.get("last_px") or p["entry_px"]) - p["size_usd"], 2)}
                          for p in self.state["open"].values()],
                 "recent": rows[-10:][::-1], "spend": {k: self.spend.get(k) for k in ("day_usd", "day_calls", "usd")},
                 "ready": self.ready(), "capped": self.over_cap(), "playbook": self.playbook_view(),
@@ -1959,11 +1964,23 @@ class AITrader:
             out = [out[int(i * step)] for i in range(300)] + [out[-1]]
         return out
 
-    def _notify(self, text):
+    def _notify(self, text, rich=None):
+        """rich = ("buy", p) / ("trim", p, frac, proceeds, reason) / ("sell", row, p, exit_px): the phone-friendly card with
+        market cap and chart links (Jack Dec 10). Display only; falls back to the plain line."""
         tg = getattr(self.desk, "telegram", None)
         try:
             if tg is not None and hasattr(tg, "send"):
-                from .telegram import esc
-                tg.send(esc(text))
+                from . import telegram as T
+                msg = None
+                try:
+                    if rich and rich[0] == "buy":
+                        msg = T.ai_buy_text(rich[1])
+                    elif rich and rich[0] == "trim":
+                        msg = T.ai_trim_text(*rich[1:])
+                    elif rich and rich[0] == "sell":
+                        msg = T.ai_sell_text(rich[1], rich[2], rich[3], self.equity())
+                except Exception:
+                    log.exception("ai notify format failed")
+                tg.send(msg or T.esc(text))
         except Exception:
             pass

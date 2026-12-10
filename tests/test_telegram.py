@@ -219,3 +219,20 @@ def test_data_source_hiccups_are_not_sent(desk):
         e["first_bad"] -= 600   # 10 minutes of 429s: still quiet
     f._debounce_health({"scanerr:gecko": "gecko scan errors", "src:api.dexscreener.com": "dex failing"})
     assert drain(f) == []
+
+
+def test_ai_trade_cards_have_mcap_pnl_and_links():
+    from desk.telegram import ai_buy_text, ai_trim_text, ai_sell_text, mcap_str
+    assert mcap_str(52100) == "$52.1K" and mcap_str(1234567) == "$1.23M" and mcap_str(None) == "?"
+    p = {"symbol": "PEPE", "mint": "Mint1111pump", "size_usd": 40, "mcap0": 52100, "entry_px": 0.001, "last_px": 0.0013,
+         "plan": "flip", "why": "buyers piling in <fast>", "value": 72, "exit_plan": "sell into the first spike", "src": {"lane": "fresh"}}
+    b = ai_buy_text(p)
+    assert "BOUGHT $PEPE" in b and "$40.00" in b and "$52.1K" in b and "Quick flip" in b and "score <b>72</b>" in b
+    assert "https://dexscreener.com/solana/Mint1111pump" in b and "gmgn.ai/sol/token/Mint1111pump" in b and "&lt;fast&gt;" in b
+    t = ai_trim_text(p, 0.5, 25.5, "AI trim: buy pressure fading")
+    assert "SOLD HALF $PEPE" in t and "$25.50 banked" in t and "$67.7K" in t and "+30.0%" in t
+    row = {"symbol": "PEPE", "mint": "Mint1111pump", "pnl_usd": 8.4, "pnl_pct": 21.0, "held_min": 14, "size_usd": 40,
+           "mcap0": 52100, "exit_reason": "AI sell: sellers took over"}
+    s = ai_sell_text(row, p, 0.0012, 512.3)
+    assert "SOLD $PEPE" in s and "+$8.40" in s and "+21.0%" in s and "$62.5K" in s and "held 14m" in s
+    assert "AI wallet $512.30" in s and "dexscreener.com/solana/Mint1111pump" in s and "AI sell:" not in s

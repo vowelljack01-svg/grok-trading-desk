@@ -94,6 +94,117 @@ def coin_link(symbol, url=None, mint=None):
     return f'<a href="{html.escape(u, quote=True)}">{name}</a>' if u else name
 
 
+def mcap_str(x):
+    """52100 -> '$52.1K', 1234567 -> '$1.23M'."""
+    try:
+        x = float(x)
+    except (TypeError, ValueError):
+        return "?"
+    if x <= 0:
+        return "?"
+    if x >= 1e9:
+        return f"${x / 1e9:.2f}B"
+    if x >= 1e6:
+        return f"${x / 1e6:.2f}M"
+    if x >= 1e3:
+        return f"${x / 1e3:.1f}K"
+    return f"${x:.0f}"
+
+
+def chart_urls(mint, url=None, chain="solana"):
+    """Tappable pages for a coin (Jack, Dec 10: "click it and go to DexScreener"). Built from the mint, so they work even
+    when the stored url points at GeckoTerminal."""
+    if not mint:
+        return [("📈 Chart", url)] if url else []
+    m = urllib.parse.quote(str(mint), safe="")
+    out = [("📈 Chart", f"https://dexscreener.com/{chain}/{m}")]
+    if chain == "solana":
+        out += [("GMGN", f"https://gmgn.ai/sol/token/{m}"), ("RugCheck", f"https://rugcheck.xyz/tokens/{m}")]
+    return out
+
+
+def links_line(mint, url=None):
+    return " · ".join(f'<a href="{html.escape(u, quote=True)}">{esc(n)}</a>' for n, u in chart_urls(mint, url))
+
+
+def _mcap_at(mcap0, entry_px, px_now):
+    """Market cap now, scaled from the mcap at the buy by the price move (same supply)."""
+    try:
+        if mcap0 and entry_px and px_now:
+            return float(mcap0) * float(px_now) / float(entry_px)
+    except (TypeError, ValueError, ZeroDivisionError):
+        pass
+    return None
+
+
+def _sym(s):
+    s = (s or "?").strip() or "?"
+    return esc(s if s.startswith("$") else "$" + s)
+
+
+def _short_why(reason, n=110):
+    r = str(reason or "")
+    for p in ("AI sell: ", "AI trim: "):
+        if r.startswith(p):
+            r = r[len(p):]
+    return esc(r[:n])
+
+
+def ai_buy_text(p):
+    """AI trader buy, phone friendly: coin, size, market cap, plan, why, chart links."""
+    plan = ({"flip": "Quick flip"}.get(p.get("plan")) or PLAN_LABEL.get(p.get("plan"), p.get("plan"))) if p.get("plan") else None
+    lines = [f"🤖 🟢 <b>BOUGHT {_sym(p.get('symbol'))}</b> · {usd(p.get('size_usd'))}",
+             f"Market cap <b>{mcap_str(p.get('mcap0'))}</b>" + (f" · {esc(plan)}" if plan else "")]
+    if p.get("value") is not None:
+        try:
+            lines[1] += f" · AI score <b>{float(p['value']):.0f}</b>/100"
+        except (TypeError, ValueError):
+            pass
+    if ((p.get("src") or {}).get("lane")) == "fresh":
+        lines[1] += " · fresh coin"
+    if p.get("why"):
+        lines.append(f"Why: {_short_why(p.get('why'), 140)}")
+    if p.get("exit_plan"):
+        lines.append(f"Exit plan: {esc(str(p['exit_plan'])[:120])}")
+    lk = links_line(p.get("mint"), p.get("url"))
+    if lk:
+        lines.append(lk)
+    return "\n".join(lines)
+
+
+def ai_trim_text(p, frac, proceeds, reason):
+    part = "HALF" if abs(frac - 0.5) < 0.01 else f"{int(round(frac * 100))}%"
+    mc_now = _mcap_at(p.get("mcap0"), p.get("entry_px"), p.get("last_px"))
+    move = ((float(p["last_px"]) / float(p["entry_px"]) - 1) * 100) if p.get("last_px") and p.get("entry_px") else None
+    lines = [f"🤖 ✂️ <b>SOLD {part} {_sym(p.get('symbol'))}</b> · {usd(proceeds)} banked",
+             f"Market cap {mcap_str(p.get('mcap0'))} → <b>{mcap_str(mc_now)}</b>" + (f" ({pct(move)})" if move is not None else "")
+             + " · still holding the rest"]
+    if reason:
+        lines.append(f"Why: {_short_why(reason)}")
+    lk = links_line(p.get("mint"), p.get("url"))
+    if lk:
+        lines.append(lk)
+    return "\n".join(lines)
+
+
+def ai_sell_text(row, p=None, exit_px=None, equity=None):
+    p = p or {}
+    pnl = float(row.get("pnl_usd") or 0)
+    mc0 = row.get("mcap0") or p.get("mcap0")
+    mc1 = _mcap_at(mc0, p.get("entry_px") or row.get("entry_px"), exit_px or row.get("exit_px"))
+    lines = [f"🤖 {'✅' if pnl > 0 else '🔻'} <b>SOLD {_sym(row.get('symbol'))}</b> <b>{money(pnl, True)}</b> ({pct(row.get('pnl_pct'))})",
+             f"Market cap {mcap_str(mc0)} → <b>{mcap_str(mc1)}</b> · held {dur(row.get('held_min'))}"
+             + (f" · {usd(row.get('size_usd'))} in" if row.get("size_usd") else "")]
+    if row.get("exit_reason"):
+        lines.append(f"Why: {_short_why(row.get('exit_reason'))}")
+    if equity is not None:
+        lines.append(f"AI wallet {usd(equity)}")
+    lk = links_line(row.get("mint") or p.get("mint"), p.get("url"))
+    if lk:
+        lines.append(lk)
+    return "\n".join(lines)
+
+
 def dur(minutes):
     if minutes is None:
         return "?"
