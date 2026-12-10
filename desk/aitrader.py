@@ -1356,7 +1356,8 @@ class AITrader:
                    "x_heat": (p.get("x") or {}).get("heat"), "size_pct": p.get("size_pct"),
                    "dev_net_sol": p.get("dev_net_sol"), "dev_seller": p.get("dev_seller"),
                    "rules_used": p.get("rules_used") or [], "pair_age_min": p.get("age0"), "stage": p.get("stage0"), "activity": p.get("act0"),
-                   "reoffer": p.get("reoffer", 0)}
+                   "reoffer": p.get("reoffer", 0), "tape0": p.get("tape0") or {}, "chg5_0": p.get("chg5_0"),
+                   "x": p.get("x"), "liq0": p.get("liq0"), "mfe_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1)}
             # grading (Grok #8): rugs count at -99% on the part still held, same as the rules bot's scorecard
             if reason.startswith("safety: rug") or reason.startswith("safety: pool drained"):
                 row["rug"] = True
