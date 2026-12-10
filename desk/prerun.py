@@ -19,7 +19,7 @@ from .coinstudy import _stream, _ts, bucket
 
 log = logging.getLogger("desk.prerun")
 
-FLAG = "prerun_study_dec10_v4"   # v2: + $ EV per bucket from a simulated trade at each read
+FLAG = "prerun_study_dec10_v5"   # v2: + $ EV per bucket from a simulated trade at each read
 COLS = ["mint", "symbol", "ts", "stage", "price", "mcap", "liq", "vol_5m", "vol_1h", "chg_5m", "chg_1h",
         "buys_5m", "sells_5m", "pair_age_min"]
 
@@ -215,10 +215,22 @@ COMBOS = {
 }
 
 
+def robust(evs):
+    """Outlier-proof views of the per-read sim results: a few bad price prints (1000x ticks) can swamp a mean."""
+    if not evs:
+        return {}
+    e = sorted(evs)
+    n = len(e)
+    cap = [min(x, 300.0) for x in e]
+    trim = e[int(n * 0.02): max(int(n * 0.98), int(n * 0.02) + 1)]
+    return {"ev_cap300": round(sum(cap) / n, 2), "ev_trim2": round(sum(trim) / len(trim), 2), "ev_median": round(e[n // 2], 2),
+            "win_pct": round(100 * sum(1 for x in e if x > 0) / n, 1), "top5_share": round(sum(e[-5:]) / (sum(x for x in e if x > 0) or 1), 2)}
+
+
 def combos(rows, split_t):
     out = {}
     for name, fn in COMBOS.items():
-        g = {"H1": [0, 0, 0, 0, 0.0, 0.0], "H2": [0, 0, 0, 0, 0.0, 0.0]}
+        g = {"H1": [0, 0, 0, 0, 0.0, 0.0, []], "H2": [0, 0, 0, 0, 0.0, 0.0, []]}
         for r in rows:
             try:
                 if not fn(r["f"]):
@@ -232,7 +244,8 @@ def combos(rows, split_t):
             s[3] += r["o"]["rug"]
             s[4] += r["o"].get("ev", 0.0)
             s[5] += r["o"].get("ev_wide", 0.0)
-        out[name] = {h: {"n": v[0], "x4": v[1], "x2": v[2], "rug": v[3],
+            s[6].append(r["o"].get("ev", 0.0))
+        out[name] = {h: {"n": v[0], "x4": v[1], "x2": v[2], "rug": v[3], **robust(v[6]),
                          "x4_pct": round(100 * v[1] / v[0], 2) if v[0] else None,
                          "ev_pct": round(v[4] / v[0], 2) if v[0] else None,
                          "ev_wide_pct": round(v[5] / v[0], 2) if v[0] else None} for h, v in g.items()}

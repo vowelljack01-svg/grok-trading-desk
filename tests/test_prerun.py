@@ -49,3 +49,9 @@ def test_sim_exits():
     # wide trail after +100%: the -20% dip at 2.4 holds under a 30% trail and the runner goes on to 4.0
     pth = path([1.0, 1.2, 3.0, 2.4, 4.0, 3.5])
     assert abs(sim(pth, 0, cost=0.0) - 77.5) < 1e-9 and abs(sim(pth, 0, cost=0.0, wide_after=100.0) - 132.5) < 1e-9
+
+
+def test_robust_views():
+    from desk.prerun import robust
+    r = robust([-20.0] * 98 + [10.0, 5000.0])
+    assert r["ev_cap300"] < 0 < sum([-20.0] * 98 + [10.0, 5000.0]) / 100 and r["ev_median"] == -20.0 and r["win_pct"] == 2.0
