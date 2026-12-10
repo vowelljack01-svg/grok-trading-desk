@@ -248,3 +248,19 @@ def test_board_momentum_today_line_last_hour_last10(desk):
     m = simple._ai_momentum(desk, "America/Chicago")
     assert m["last10"] == {"trades": 10, "wins": 10, "pnl_usd": 10.0} and m["prev10"]["pnl_usd"] == -10.0
     assert m["last_hour"]["trades"] == 12 and all(v > -100 for _, v in m["today_curve"])   # old -$800 day not on today's line
+
+
+def test_board_card_leads_with_today_not_all_time(desk, monkeypatch):
+    from desk import simple
+    real = simple.board
+    def fake(d, open_rows=None):
+        b = real(d, open_rows)
+        b["ai"] = {"name": "AI trader", "today_pnl_usd": 12.4, "today_trades": 9, "today_win_rate": 56, "total_pnl_usd": -880.12, "open": [],
+                   "last_hour": {"trades": 5, "wins": 3, "pnl_usd": 6.1}, "last10": {"trades": 10, "wins": 6, "pnl_usd": 9.3},
+                   "prev10": {"trades": 10, "wins": 2, "pnl_usd": -14.2}}
+        return b
+    monkeypatch.setattr(simple, "board", fake)
+    c = simple.board_card(desk, open_rows=[])
+    lines = c.split("\n")
+    assert "+$12.40" in lines[1] and "-$880" not in lines[1] and "last hour <b>+$6.10</b>" in c and "getting better" in c
+    assert lines[-1] == "<i>all-time AI wallet -$880.12</i>"
