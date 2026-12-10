@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 3.00, "monthly_usd": 60.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 120.0, "watch_looks": 6, "watch_gap_s": 180, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "watch_x_daily": 100, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45, "min_value": 50, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "old_mcap_min": 50000, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 1.0, "first_take_frac_hold": 0.5, "runner_trail_pct": 15.0, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "rebuy_win_block_min": 15.0, "watch_min": 120.0, "watch_looks": 6, "watch_gap_s": 180, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "watch_x_daily": 100, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45, "min_value": 50, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "old_mcap_min": 50000, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 1.0, "first_take_frac_hold": 0.5, "runner_trail_pct": 15.0, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 400, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -723,9 +723,16 @@ class AITrader:
             # coin awake (checked in _entry before any AI call). A vertical skip also waits for a price under the skip price.
             sv = None if watch_note else self.skipped_vertical.get(m)
             # NO QUICK RE-BUYS (Jack Dec 9: "buy once"; 5:12 PM CT Cupsey sold 4:25 PM -12.8%, bought again 4:34 PM, now ~-28%)
+            # AFTER A WIN (Jack Dec 10 2:12 PM CT "Just need more trades"): with sell-all flips a coin we sold green often
+            # keeps going (QOGE blocked 57x, then +149%). The 60 min block stays after a LOSS (Dec 9: re-buys of a losing
+            # mint 20 trades -$63.58; Cupsey); after a WIN the coin can be asked again after rebuy_win_block_min (the AI
+            # gate, value 50 + a named setup, and the no-chasing pullback rule still apply).
             rb = float(self.cfg.get("rebuy_block_min", 60))
+            rbw = float(self.cfg.get("rebuy_win_block_min", 15))
+            now_ts = clock.now().timestamp()
             if rb and any(r.get("mint") == m and r.get("closed_at") and
-                          clock.now().timestamp() - clock.parse(r["closed_at"]).timestamp() < rb * 60 for r in (self.state.get("closed") or [])[-60:]):
+                          now_ts - clock.parse(r["closed_at"]).timestamp() < (rbw if float(r.get("pnl_usd") or 0) > 0 else rb) * 60
+                          for r in (self.state.get("closed") or [])[-60:]):
                 self._nope("sold_recently")
                 return False
             if m in self.state["watch"] and not watch_note:
