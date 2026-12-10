@@ -19,7 +19,7 @@ from .coinstudy import _stream, _ts, bucket
 
 log = logging.getLogger("desk.prerun")
 
-FLAG = "prerun_study_dec10_v2"   # v2: + $ EV per bucket from a simulated trade at each read
+FLAG = "prerun_study_dec10_v3"   # v2: + $ EV per bucket from a simulated trade at each read
 COLS = ["mint", "symbol", "ts", "stage", "price", "mcap", "liq", "vol_5m", "vol_1h", "chg_5m", "chg_1h",
         "buys_5m", "sells_5m", "pair_age_min"]
 
@@ -104,9 +104,12 @@ def label(L, i, fwd_min=120.0):
             "peak_min": round((t_hi - t0) / 60, 1)}
 
 
-def sim(L, i, cut=-15.0, take=15.0, trail=15.0, max_min=120.0, cost=2.0):
-    """Our exits, played on the 2-min reads from read i: cut at -15% before the take (filled at the read that crossed it,
-    so gaps count), half at +15%, the rest trails 15% off the high with a floor at entry, out at max_min. % net of cost."""
+def sim(L, i, cut=-15.0, take=15.0, trail=15.0, max_min=120.0, cost=4.3, wide_after=None, wide_trail=30.0, end_t=None):
+    """Our exits, played in time order on the 2-min reads from read i (Grok #8 Dec 10 12:23Z: no hindsight exits).
+    Cut at -15% before the take, filled at the read that crossed it (gaps count); half at +15%; the rest trails
+    `trail`% off the high (floor at entry), or `wide_trail`% once the high is `wide_after`% up; out at max_min.
+    A coin that stops being scanned before the horizon (and before the study's end) is booked -99% on what is held.
+    Cost 4.3 pts = 2.81% average young-coin slippage + 0.5% fee each side + fixed fee (Grok)."""
     p0, t0 = L[i]["px"], L[i]["t"]
     hi, half = p0, False
     got = 0.0
@@ -123,15 +126,20 @@ def sim(L, i, cut=-15.0, take=15.0, trail=15.0, max_min=120.0, cost=2.0):
                 half, got = True, 0.5 * r
                 continue
         else:
-            stop = max(p0, hi * (1 - trail / 100))
+            tr = wide_trail if (wide_after is not None and (hi / p0 - 1) * 100 >= wide_after) else trail
+            stop = max(p0, hi * (1 - tr / 100))
             if p <= stop:
                 return got + 0.5 * r - cost
+    last_t = L[-1]["t"]
+    if end_t is not None and last_t - t0 < max_min * 60 and end_t - last_t > 900:
+        return got + (0.5 if half else 1.0) * -99.0 - cost   # vanished from the scan: treat as a rug
     r = (L[-1]["px"] / p0 - 1) * 100
     return (got + (0.5 if half else 1.0) * r) - cost
 
 
 def study(coins, gap_min=10.0, fwd_min=120.0, sym=None):
     rows, runners = [], []
+    end_t = max((L[-1]["t"] for L in coins.values() if L), default=None)
     for m, L in coins.items():
         if len(L) < 5:
             continue
@@ -145,7 +153,8 @@ def study(coins, gap_min=10.0, fwd_min=120.0, sym=None):
                 first_run = i
             if r["t"] >= nxt:
                 nxt = r["t"] + gap_min * 60
-                lab = dict(lab, ev=round(sim(L, i), 2))
+                lab = dict(lab, ev=round(sim(L, i, end_t=end_t), 2),
+                           ev_wide=round(sim(L, i, wide_after=100.0, end_t=end_t), 2))
                 rows.append({"t": r["t"], "f": feats(L, i), "o": lab})
         if first_run is not None:
             i = first_run
@@ -207,7 +216,7 @@ COMBOS = {
 def combos(rows, split_t):
     out = {}
     for name, fn in COMBOS.items():
-        g = {"H1": [0, 0, 0, 0, 0.0], "H2": [0, 0, 0, 0, 0.0]}
+        g = {"H1": [0, 0, 0, 0, 0.0, 0.0], "H2": [0, 0, 0, 0, 0.0, 0.0]}
         for r in rows:
             try:
                 if not fn(r["f"]):
@@ -220,9 +229,11 @@ def combos(rows, split_t):
             s[2] += r["o"]["x2"]
             s[3] += r["o"]["rug"]
             s[4] += r["o"].get("ev", 0.0)
+            s[5] += r["o"].get("ev_wide", 0.0)
         out[name] = {h: {"n": v[0], "x4": v[1], "x2": v[2], "rug": v[3],
                          "x4_pct": round(100 * v[1] / v[0], 2) if v[0] else None,
-                         "ev_pct": round(v[4] / v[0], 2) if v[0] else None} for h, v in g.items()}
+                         "ev_pct": round(v[4] / v[0], 2) if v[0] else None,
+                         "ev_wide_pct": round(v[5] / v[0], 2) if v[0] else None} for h, v in g.items()}
     return out
 
 
