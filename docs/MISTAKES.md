@@ -7,3 +7,25 @@ A running list of mistakes the bot has made more than once: the coins, what happ
 - **What happened:** we read that sell as a false rug and shipped #134 to require a 15% price drop or a pool drain. That was wrong. Cupsey fell 78% within 6 minutes, and the pool went from $26.8k to $1.5k (-99%). Grok replayed all 16 rug-dump closes. The #134 gate would have held all 9 coins that then fell 26-99%, and it would still have sold the 3 that rebounded (LDR 08:23Z, BITCAT, AMEP).
 - **Lesson:** a flat price under heavy selling is the dev distributing into a crowd of small buyers, so it is a rug tell, not a reason to hold. Busy-looking buyer counts don't cancel it. #134 was reverted, and gross selling of 1.0 SOL or more per $1k of pool in 20 s still closes the trade.
 - **Grade:** the rug-dump reason now logs SOL bought as well as sold. At day end, check whether net selling would have caught the same rugs while letting the 3 rebounders ride. Change the rule only if it holds up on both halves of the day.
+
+## Buying rugs the screen couldn't see (Dec 9 replay)
+- **Day:** Dec 9 CT, 111 AI trades, -$181.00 net (-$288.48 with rugs counted at -99%). By half: -$140.84 on 55 trades, then -$40.16 on 56.
+- **Count:** 20 trades closed at -30% or worse or on a rug exit, for -$141.96. Split by half: 11 trades -$92.76, then 9 trades -$49.20. This is mistake #1.
+- **Coins:** Crack, BALLS x2, QEPE, Every and STRKFUN were non-pump.fun mints with no live tape, so the screen checked nothing. TOGI, HIVE, Bridge and Every were curve coins that dumped 40-80% in 1-2 min. Cupsey was bought 5 times.
+- **Fixes (Dec 9 evening):**
+  - #205: no buy without a live tape.
+  - #204: curve coins are cut at -15% on two live prints.
+  - #206: half size on re-buys of a coin that lost and on hot_unverified X.
+  - #203: two-print confirm on live exits.
+  - #207: buys fill at the live price.
+- **Grade on Dec 10 (rug99):** rug/-30 count per half (goal 0). Check whether `need_tape` blocks cost winners, from the AI_RUG_BLOCK "no live tape" names and their 30-min move.
+
+## Green, then red (Dec 9 replay)
+- **Count:** 25 trades peaked +2..15% then closed red, -$56.16 (h1 11 / -$30.63, h2 14 / -$25.53); 5 peaked 15%+ and closed red (-$6.70, all before #185).
+- **Fix:** #200 sells half into a fading push on the 1 s tape (sellers ahead on SOL in 30 s, or buyers quiet while price gives back a third), keeping +15% as the fixed take (Jack rejected +8%).
+- **Grade on Dec 10:** "push fading" exits vs the 30-min after-exit price.
+
+## Never went green (Dec 9 replay)
+- **Count:** 23 trades never above +2%, -$58.57 (h1 15 / -$39.76, h2 8 / -$18.81).
+- **Fix:** #201 cuts at -10% on the live tape when sellers lead (graduated); #204 caps curve coins at -15%.
+- **Still open:** no entry tell separates these yet (Grok: split on tape0 once Dec 10 has ~40 closes).
