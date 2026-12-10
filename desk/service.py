@@ -368,6 +368,11 @@ class Desk:
         log.info("cycle %s: %s mints, %s usable (grad %s / curve %s), %s candidates, %s opened%s, %s errors", self.cycle_no, len(mints),
                  len(toks), stages.get("graduated", 0), stages.get("bonding_curve", 0), len(cands), len(opened),
                  (" [" + ", ".join(f"{t['symbol']}:{t['stage']}" for t in opened) + "]") if opened else "", len(errs))
+        if self.cycle_no % 5 == 0:   # CALL FUNNEL: calls held back in _ai_call since the last line
+            log.info("CALL_FUNNEL %s", json.dumps({k[12:]: getattr(self, k, 0) for k in (
+                "stats_calls_cooling", "stats_calls_swarm", "stats_calls_lowscore", "stats_calls_pace")}))
+            for k in ("stats_calls_cooling", "stats_calls_swarm", "stats_calls_lowscore", "stats_calls_pace"):
+                setattr(self, k, 0)
         if self.cycle_no % 50 == 0:
             days = self.cfg["timing"]["snapshot_retention_days"]
             self.db.prune_snapshots(clock.iso(clock.now() - datetime.timedelta(days=days)))
@@ -448,6 +453,9 @@ class Desk:
             sc, parts = cs_.score(tok, hold if isinstance(hold, dict) else {})
             src["call_score"], src["score_parts"] = sc, parts
             exempt = src["signal"] in ("manual", "desk_call")
+            if src["signal"] == "awake" and ai.pace_ahead():
+                self.stats_calls_pace = getattr(self, "stats_calls_pace", 0) + 1
+                return
             if not exempt:
                 sw = getattr(self, "call_swarm", None) or cs_.Swarm()
                 self.call_swarm = sw

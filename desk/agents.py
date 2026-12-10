@@ -7,7 +7,7 @@
   EXECUTOR accepts only Risk-sealed tickets and makes SIMULATED fills (slippage + fees). No real orders exist.
   LOGGER   (logger.AuditLog) append-only hash-chained audit of every decision.
 """
-import datetime, re, time
+import collections, datetime, re, time
 from dataclasses import dataclass, field
 from . import clock, copycat, costs, exits, strategy
 
@@ -81,6 +81,14 @@ class Scout(_Agent):
     """Ranks the universe. Returns (candidates, snapshot_rows). Bonding-curve coins are watched + logged, never proposed."""
     name = "SCOUT"
 
+    def _awake(self, tok):
+        w = (self.cfg.get("scout") or {}).get("wide_calls") or {}
+        if not w.get("on", True):
+            return False
+        b, s = tok.get("buys_5m") or 0, tok.get("sells_5m") or 0
+        return ((tok.get("vol_5m") or 0) >= float(w.get("min_vol_5m", 1500)) and b + s >= int(w.get("min_txns_5m", 20))
+                and b >= s * float(w.get("min_buy_ratio", 0.9)) and (tok.get("liq_usd") or 0) >= float(w.get("min_liq", 8000)))
+
     def scan(self, tokens, held_mints, recent_mints):
         rows, cands = [], []
         cr = getattr(self.desk, "convrun", None)
@@ -118,6 +126,13 @@ class Scout(_Agent):
                 sig = {"strength": 0.0, "source": "graduation", "text": f"just graduated from pump.fun "
                                                                          f"({float(tok.get('pair_age_min') or 0):.0f}m ago)"}
                 verdict, reasons = "candidate", [sig["text"]]
+            elif not sig and self._awake(tok):
+                # WIDE CALLS (Jack Dec 9 6:45 PM CT "we need way more calls"): an awake coin with buyers in front goes to
+                # the AI even when the 1h/5m momentum lines say no; dips and bases were never called before.
+                sig = {"strength": -1.0, "source": "awake", "text": f"awake: 5m vol ${tok.get('vol_5m') or 0:,.0f}, "
+                       f"5m buys {tok.get('buys_5m')} / sells {tok.get('sells_5m')}, 1h {tok.get('chg_1h') or 0:+.0f}%, "
+                       f"5m {tok.get('chg_5m') or 0:+.1f}% ({why})"}
+                verdict, reasons = "candidate", [sig["text"]]
             elif not sig:
                 verdict, reasons = "waiting", [why]
             else:
@@ -128,6 +143,17 @@ class Scout(_Agent):
                     Candidate(tok["mint"], tok["symbol"], tok["stage"], tok, sig, clock.iso()))
         cands.sort(key=lambda c: -c.signal["strength"])
         cands = cands[: self.cfg["scout"]["max_candidates_per_cycle"]] + smart_cands[:4]
+        try:   # FUNNEL + MOVERS: what the scout saw and why the biggest movers were or weren't called
+            import json as _j, logging as _lg
+            fun = collections.Counter(r["verdict"] for r in rows)
+            fun["called"] = len(cands)
+            mv = sorted(rows, key=lambda r: -(r["tok"].get("chg_1h") or 0))[:8]
+            _lg.getLogger("desk.scout").info("SCOUT_FUNNEL %s", _j.dumps({"n": len(rows), **fun, "movers": [
+                {"sym": r["tok"].get("symbol"), "c1h": r["tok"].get("chg_1h"), "c5": r["tok"].get("chg_5m"),
+                 "v": r["verdict"], "why": str((r["reasons"] or [""])[0])[:60],
+                 "called": any(c.mint == r["tok"]["mint"] for c in cands)} for r in mv]}))
+        except Exception:
+            pass
         for c in cands:
             self.log(c.mint, c.symbol, "PROPOSE", [c.signal["text"]], {"signal": c.signal})
         return cands, rows
