@@ -1226,3 +1226,24 @@ def test_passed_coin_comes_back_when_the_story_builds_on_x(desk, monkeypatch):
     ai.consider = lambda t, src=None, watch_note=None: seen.append(watch_note) or True
     ai.watch_tick({"AIm1nt": dict(TOK, buys_5m=30, sells_5m=10)})
     assert seen and "story building on X: 4 authors" in seen[0] and w["x_authors0"] == 4
+
+
+def test_watch_x_reads_have_their_own_cap_and_a_missing_baseline_is_set_first(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [])
+    ai.cfg["watch_pass_min"] = 30
+    assert ai._watch_pass(dict(TOK), {"value": 42}, "skip")          # no X read at the pass
+    w = ai.state["watch"]["AIm1nt"]
+    assert w["x_authors0"] is None
+    w["x_ck"] = w["last_look"] = 0
+    ai.watch_trigger = lambda *a, **k: None
+    ai._x_heat = lambda t: {"authors": 5, "news_domains": []}
+    seen = []
+    ai.consider = lambda t, src=None, watch_note=None: seen.append(watch_note) or True
+    hot = {"AIm1nt": dict(TOK, buys_5m=30, sells_5m=10)}
+    ai.watch_tick(hot)
+    assert not seen and w["x_authors0"] == 5                          # first read only sets the baseline
+    w["x_ck"] = 0
+    ai.x_reads = {"day": time.strftime("%Y-%m-%d", time.gmtime()), "n": 390}
+    ai._x_heat = lambda t: {"authors": 9, "news_domains": []}
+    ai.watch_tick(hot)
+    assert not seen                                                   # day's X reads past 75%: entries keep the rest
