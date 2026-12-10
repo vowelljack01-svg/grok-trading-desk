@@ -1117,18 +1117,29 @@ def test_exit_judge_turns_code_signals_into_ai_asks(desk, monkeypatch):
     assert _tick(ai, led, 1.20) == ["AIm1nt"] and "AIm1nt" in ai.state["open"] and p["realized_usd"] > 0
     assert ai.q.empty()
     r0 = p["realized_usd"]
-    # the rest's trail back to entry is a question to the AI, worded as not done yet
+    # once half is banked, the rest's trail / entry floor fills at once (Hybrid, Netunyehu, QGUY Dec 10 went red on
+    # the judge round trip after a +15-42% high)
     p["opened_ts"] = time.time() - 70
     led = _live(desk, 0.99)
-    assert _tick(ai, led, 0.99) == [] and "AIm1nt" in ai.state["open"]
-    job = ai.q.get_nowait()
+    assert _tick(ai, led, 0.99) == ["AIm1nt"] and "AIm1nt" not in ai.state["open"] and ai.q.empty()
+    assert "runner trail" in ai.state["closed"][-1]["exit_reason"] and r0 > 0
+    # an untrimmed code signal is still a question to the AI, worded as not done yet
+    ai2 = _bought(desk, monkeypatch)
+    ai2.cfg["exit_judge"] = {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600}
+    p2 = ai2.state["open"]["AIm1nt"]
+    p2["opened_ts"] = time.time() - 70
+    led = _live(desk, 1.10)
+    _tick(ai2, led, 1.10)
+    led = _live(desk, 0.99)
+    assert _tick(ai2, led, 0.99) == [] and "AIm1nt" in ai2.state["open"]
+    job = ai2.q.get_nowait()
     mo = job[2]["position"]["moment"]
-    assert job[0] == "hold" and "nothing sold yet" in mo and "runner trail" in mo
+    assert job[0] == "hold" and "nothing sold yet" in mo and "protect" in mo
     assert "exit_plan_at_buy" in job[2]["position"]
     # the AI's answer decides
-    ai.client.bodies.append({"verdict": "SELL", "reason": "push over"})
-    ai._hold(*job[1:])
-    assert "AIm1nt" not in ai.state["open"] and ai.state["closed"][-1]["pnl_usd"] is not None and r0 > 0
+    ai2.client.bodies.append({"verdict": "SELL", "reason": "push over"})
+    ai2._hold(*job[1:])
+    assert "AIm1nt" not in ai2.state["open"] and ai2.state["closed"][-1]["pnl_usd"] is not None
     # rug safety stays automatic
     p["last_px"] = p["entry_px"] * 0.4
     assert ai._safety(p, {"liq_usd": None}, time.time()).startswith("safety: rug floor")
