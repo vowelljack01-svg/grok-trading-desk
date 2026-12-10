@@ -201,14 +201,17 @@ def early_authors(mint, since_ts, cfg=None, fetch=None, now=None, until_ts=None)
         if len(texts) >= int(c.get("texts_max", 6)):
             break
     # NEWS TELL (Grok #8 14:31Z): links in the coin's posts to non-crypto domains (news, YouTube, TikTok, gov) = riding news.
-    skip_ = ("dexscreener", "pump.fun", "t.me", "x.com", "twitter.com", "birdeye", "solscan", "gmgn", "photon", "axiom",
-             "bullx", "jup.ag", "raydium", "t.co", "dextools", "geckoterminal", "coingecko", "telegram")
+    # whole-domain or dot-suffix match (Grok #8 14:35Z: a substring 't.co' dropped nypost.com, washingtonpost.com, reddit.com)
+    skip_ = ("dexscreener.com", "pump.fun", "t.me", "x.com", "twitter.com", "birdeye.so", "solscan.io", "gmgn.ai",
+             "photon-sol.tinyastro.io", "axiom.trade", "bullx.io", "jup.ag", "raydium.io", "t.co", "dextools.io",
+             "geckoterminal.com", "coingecko.com", "telegram.org", "telegram.me", "coinmarketcap.com", "rugcheck.xyz",
+             "linktr.ee", "pump.fun", "solana.com", "phantom.app", "bonk.fun", "letsbonk.fun")
     news = set()
     for tw in tweets:
         for u in ((tw.get("entities") or {}).get("urls") or []):
             url = str(u.get("expanded_url") or u.get("url") or "").lower()
             dom = url.split("//", 1)[-1].split("/", 1)[0].removeprefix("www.")
-            if dom and not any(k in dom for k in skip_):
+            if dom and not any(dom == k or dom.endswith("." + k) for k in skip_):
                 news.add(dom)
     first_ts = min(first.values()) if first else None
     out = {"texts": texts, "news_domains": sorted(news)[:5],

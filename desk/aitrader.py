@@ -1111,6 +1111,10 @@ class AITrader:
         # STORY AT THE ENTRY (Jack Dec 10 7:53 AM CT, TOEVID19 sold -23% on flow numbers alone): the AI reads the coin's name
         # and the actual X posts before it decides, not only after a buy. One cached read (2-10 min) per coin.
         xs_ = self._x_heat(tok) if self.cfg.get("story_read", True) else None
+        if xs_ and xs_.get("news_domains") and isinstance(tok.get("website"), str):
+            # the coin's own website is not news (Grok #8 14:35Z)
+            wd_ = tok["website"].lower().split("//", 1)[-1].split("/", 1)[0].removeprefix("www.")
+            xs_ = dict(xs_, news_domains=[d for d in xs_["news_domains"] if d != wd_])
         snap["story"] = {"name": tok.get("name"), "symbol": tok.get("symbol"), "socials": tok.get("socials"),
                          "website": tok.get("website"), "dex_paid": bool(tok.get("dex_paid")), "boosts": tok.get("boosts"),
                          "x": ({k: xs_.get(k) for k in ("heat", "authors", "posts", "texts", "news_domains", "first_post_min_ago")}
