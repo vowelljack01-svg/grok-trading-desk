@@ -55,3 +55,12 @@ def test_robust_views():
     from desk.prerun import robust
     r = robust([-20.0] * 98 + [10.0, 5000.0])
     assert r["ev_cap300"] < 0 < sum([-20.0] * 98 + [10.0, 5000.0]) / 100 and r["ev_median"] == -20.0 and r["win_pct"] == 2.0
+
+
+def test_x_table_buckets_young_curve_reads():
+    from desk import prerun
+    rows = [{"t": i, "m": f"m{i}", "f": {"x_auth": a}, "o": {"x4": (a or 0) >= 6, "x2": (a or 0) >= 3, "rug": a == 0, "ev": 10.0 if (a or 0) >= 3 else -20.0}}
+            for i, a in enumerate([0, 0, 1, 4, 7, 9, None])]
+    tab = prerun.x_table(rows, split_t=3)
+    assert set(tab) == {"0", "1-2", "3-5", "6+", "na"}
+    assert tab["6+"]["H2"]["x4"] == 2 and tab["0"]["H1"]["rug"] == 2

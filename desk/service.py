@@ -73,6 +73,7 @@ class Desk:
                 coinstudy.start_x_once(self)   # + early X authors per coin once the twitterapi.io key is set
                 from . import prerun
                 prerun.start_once(self)   # one-time "what did coins look like BEFORE a 300% run" study (Jack, Dec 10)
+                prerun.start_x_once(self)   # + early X authors on young curve coins vs outcome (Jack 6:34 AM CT Dec 10)
             except Exception as e:
                 log.warning("hold check start failed: %s", e)
         from .roundguard import RoundGuard

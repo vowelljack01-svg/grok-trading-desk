@@ -157,7 +157,7 @@ def study(coins, gap_min=10.0, fwd_min=120.0, sym=None):
                 nxt = r["t"] + gap_min * 60
                 lab = dict(lab, ev=round(sim(L, i, end_t=end_t), 2),
                            ev_wide=round(sim(L, i, wide_after=100.0, end_t=end_t), 2))
-                rows.append({"t": r["t"], "f": feats(L, i), "o": lab})
+                rows.append({"t": r["t"], "m": m, "f": feats(L, i), "o": lab})
         if first_run is not None:
             i = first_run
             back = {}
@@ -292,5 +292,87 @@ def start_once(desk, delay_s=90.0):
             log.warning("prerun study failed: %s", e)
 
     th = threading.Thread(target=go, name="prerun", daemon=True)
+    th.start()
+    return th
+
+
+FLAG_X = "prerun_x_dec10_v1"
+
+
+def x_bucket(a):
+    return "na" if a is None else "0" if a == 0 else "1-2" if a <= 2 else "3-5" if a <= 5 else "6+"
+
+
+def x_table(rows, split_t):
+    out = {}
+    for r in rows:
+        b = x_bucket(r["f"].get("x_auth"))
+        g = out.setdefault(b, {"H1": [0, 0, 0, 0, []], "H2": [0, 0, 0, 0, []]})["H1" if r["t"] < split_t else "H2"]
+        g[0] += 1
+        g[1] += r["o"]["x4"]
+        g[2] += r["o"]["x2"]
+        g[3] += r["o"]["rug"]
+        g[4].append(r["o"].get("ev", 0.0))
+    return {b: {h: {"n": v[0], "x4": v[1], "x2": v[2], "rug": v[3], **robust(v[4])} for h, v in hv.items()}
+            for b, hv in out.items()}
+
+
+def run_x(desk, since="2026-12-08T00:00:00+00:00", max_coins=250, age_max=45.0, fetch=None):
+    """X SENTIMENT ON YOUNG COINS (Jack Dec 10 6:34 AM CT "keep running the numbers and add x sentiment into that"):
+    for each young (<45 min) bonding-curve coin, its first young read; distinct X authors posting the CA from 30 min
+    before launch up to that read (no look-ahead), then outcome and sim EV by author bucket, both halves.
+    twitterapi.io spend is capped by xread's monthly budget."""
+    from . import xread
+    if fetch is None and not xread.enabled():
+        log.info("PRERUN_X %s", json.dumps({"skipped": "no TWITTERAPI_KEY"}))
+        return None
+    coins, sym = reads(_stream(desk, since))
+    rows, _ = study(coins, sym=sym)
+    rows.sort(key=lambda r: r["t"])
+    seen, pick = set(), []
+    for r in rows:
+        f = r["f"]
+        if r["m"] in seen or f.get("stage") != "bonding_curve" or (f.get("age_min") is None) or f["age_min"] >= age_max:
+            continue
+        seen.add(r["m"])
+        pick.append(r)
+    pick = pick[-max_coins:]
+    split_t = pick[len(pick) // 2]["t"] if pick else 0
+    done = 0
+    for r in pick:
+        age = float(r["f"].get("age_min") or 0)
+        try:
+            xr = xread.early_authors(r["m"], r["t"] - (age + 30) * 60, desk.cfg, until_ts=r["t"], fetch=fetch)
+        except Exception:
+            xr = None
+        r["f"]["x_auth"] = xr.get("authors") if xr else None
+        done += 1
+        if fetch is None:
+            time.sleep(1.0)
+    tab = x_table(pick, split_t)
+    log.info("PRERUN_X %s", json.dumps({"coins": len(pick), "checked": done, "split": split_t, "by_authors": tab}))
+    try:
+        desk.db.set_meta("prerun_x", {"tab": tab, "n": len(pick)})
+        desk.db.set_meta(FLAG_X, {"at": time.time(), "n": len(pick)})
+    except Exception as e:
+        log.warning("prerun x save failed: %s", e)
+    return tab
+
+
+def start_x_once(desk, delay_s=240.0):
+    try:
+        if desk.db.get_meta(FLAG_X):
+            return None
+    except Exception:
+        return None
+
+    def go():
+        time.sleep(delay_s)
+        try:
+            run_x(desk)
+        except Exception as e:
+            log.warning("prerun x study failed: %s", e)
+
+    th = threading.Thread(target=go, name="prerun_x", daemon=True)
     th.start()
     return th
