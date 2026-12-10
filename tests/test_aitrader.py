@@ -1432,3 +1432,30 @@ def test_first_take_logs_take_pct(desk, monkeypatch):
     led = _live(desk, 1.20)
     assert _tick(ai, led, 1.20) == ["AIm1nt"]
     assert ai.state["closed"][-1]["take_pct"] is not None and ai.state["closed"][-1]["take_pct"] > 0
+
+
+def test_young_curve_steady_climb_re_looks_and_a_spike_is_flagged(desk, monkeypatch):
+    # Grok #8 23:04Z: price 1.2x+ since the call with buys_5m up <150 = steady climb (bob/Caesar/FREEMAP); +150 = pop
+    ai = _ai(desk, monkeypatch, [])
+    ai.cfg["watch_pass_min"] = 30
+    young = dict(TOK, stage="bonding_curve", pair_age_min=12, buys_5m=40, sells_5m=10)
+    assert ai._watch_pass(dict(young), {"value": 30, "reason": "asleep"}, "skip")
+    w = ai.state["watch"]["AIm1nt"]
+    ai.watch_trigger = lambda *a, **k: None
+    ai._x_heat = lambda t: None
+    seen = []
+    ai.consider = lambda t, src=None, watch_note=None: seen.append((src, watch_note)) or True
+    w["last_look"] = 0
+    ai.watch_tick({"AIm1nt": dict(young)})                       # flat: baseline only, no look
+    assert not seen and w["b5_0"] == 40
+    w["last_look"] = 0
+    ai.watch_tick({"AIm1nt": dict(young, price_usd=young["price_usd"] * 1.3, buys_5m=90)})
+    assert seen and seen[0][0]["climb"] == "steady" and "STEADY CLIMB" in seen[0][1]
+    w["last_look"] = 0
+    ai.watch_tick({"AIm1nt": dict(young, price_usd=young["price_usd"] * 1.4, buys_5m=95)})
+    assert len(seen) == 1                                          # the steady re-look fires once
+    # a buys_5m spike is a pop, never a steady re-look
+    w["last_look"] = 0
+    ai.watch_trigger = lambda *a, **k: "buying speeding up"
+    ai.watch_tick({"AIm1nt": dict(young, price_usd=young["price_usd"] * 2, buys_5m=260)})
+    assert seen[-1][0]["climb"] == "pop" and "SPIKE WARNING" in seen[-1][1]
