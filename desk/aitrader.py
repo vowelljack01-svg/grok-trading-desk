@@ -1475,13 +1475,24 @@ class AITrader:
         # 20:16Z on 277 AI trades): a watched reset holding a higher low (47/41% hit +15% vs 36/32%), buyers leading the 5m
         # SOL flow (42% vs 16%) and a pool for a clean fill (liq >= $15k: 39% vs 21%). All three = a clean +15% path: the
         # AI is told so (score lift to a small-size 50, never a gate). Logged on src.flip_path for the net-$ grade.
+        # DUST BUYERS (PQC Dec 10 20:25Z: "53 distinct buyers, 1.87 SOL in" = 0.035 SOL each, 1,476 buys vs 75 sells in 5m:
+        # a volume bot, not demand; bought on flip_path, -19% in 2.5 min). 20+ buyers averaging under 0.1 SOL is not
+        # "buyers leading": no flip path, and the AI is told what it is.
         try:
             t5_ = ((snap.get("live_tape") or {}).get("5m") or {})
-            fp_ = ((tok.get("_src") or {}).get("signal") == "watch_entry"
-                   and float(t5_.get("sol_bought") or 0) > float(t5_.get("sol_sold") or 0)
+            nb_, sb_ = int(t5_.get("buyers") or 0), float(t5_.get("sol_bought") or 0)
+            dust_ = nb_ >= 20 and sb_ / max(nb_, 1) < float(self.cfg.get("dust_buy_sol", 0.1))
+            fp_ = ((tok.get("_src") or {}).get("signal") == "watch_entry" and not dust_
+                   and sb_ > float(t5_.get("sol_sold") or 0)
                    and float(tok.get("liq_usd") or 0) >= 15000)
         except (TypeError, ValueError):
-            fp_ = False
+            dust_, fp_ = False, False
+        if dust_:
+            if isinstance(tok.get("_src"), dict):
+                tok["_src"]["dust_buyers"] = True
+            notes_.append(f"DUST BUYERS: {nb_} buyers in 5m averaging {sb_ / max(nb_, 1):.3f} SOL each looks like a volume "
+                          "bot spraying tiny buys, not real demand. Do not count these as buyers leading; judge the coin "
+                          "on the real-size flow only.")
         if fp_:
             if isinstance(tok.get("_src"), dict):
                 tok["_src"]["flip_path"] = True
