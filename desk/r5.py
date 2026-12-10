@@ -391,6 +391,10 @@ class R5:
                         ai.rug_watch()
                     except Exception:
                         log.exception("ai rug watch failed")
+                    try:   # first green + runner trail on the live tick (Jack Dec 9 7:39 PM CT "quit losing green")
+                        ai.green_watch()
+                    except Exception:
+                        log.exception("ai green watch failed")
                 if self._eval_round is not None:
                     rnd, self._eval_round = self._eval_round, None
                     self.evaluate_round(rnd)

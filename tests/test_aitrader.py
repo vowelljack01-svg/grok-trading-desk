@@ -526,9 +526,9 @@ def test_first_green_sells_75_then_runner_trails(desk, monkeypatch):
     ai = _ai(desk, monkeypatch, [])
     ai.open({**TOK, "pair_age_min": 60.0}, 4, "day_hold", "test")
     q0 = ai.state["open"]["AIm1nt"]["qty"]
-    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.11}})   # +11%: under the +15% lock, nothing
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.05}})   # +5%: under the +8% lock, nothing
     assert not ai.state["open"]["AIm1nt"].get("first_take")
-    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.16}})
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.09}})
     p = ai.state["open"]["AIm1nt"]
     assert p["first_take"] and abs(p["qty"] - q0 * 0.5) < 1e-9
     ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 2.0}})    # runner rides to +100%
@@ -691,3 +691,24 @@ def test_spike_goes_to_watch_and_buys_on_cooled_push(desk, monkeypatch):
     assert ai.watch_tick({"AIm1nt": cooled}) == ["AIm1nt"]
     ai._entry(*jobs[-1][1:])
     assert "AIm1nt" in ai.state["open"]
+
+
+def test_green_watch_takes_first_green_on_live_tick(desk, monkeypatch):
+    import collections
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "watch_for": "", "rules_used": [], "reason": "x"}])
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    ai._entry(dict(TOK), {"coin": {}})
+    led = type("L", (), {})()
+    led.mints = {"AIm1nt": {"flow": collections.deque(), "px": 1.10 / 150}}
+    desk.smart = type("S", (), {"led": led, "sol_usd": 150.0})()
+    assert ai.green_watch() == ["AIm1nt"]
+    p = ai.state["open"]["AIm1nt"]
+    assert p["first_take"] and abs(p["qty"] * 1.0 - 10.0) < 0.6   # half of $20 sold at +10%
+    led.mints["AIm1nt"]["px"] = 1.20 / 150
+    assert ai.green_watch() == []                                   # new high, trail moves up
+    led.mints["AIm1nt"]["px"] = 0.99 / 150                          # back under entry: rest closes at entry floor
+    assert ai.green_watch() == ["AIm1nt"] and "AIm1nt" not in ai.state["open"]
+    assert ai.state["closed"][-1]["pnl_usd"] > -0.5   # half banked at +10% covers costs; never a real loss
+    led.mints["AIm1nt"] = {"px": 9.0 / 150}                          # no position: nothing
+    assert ai.green_watch() == []
