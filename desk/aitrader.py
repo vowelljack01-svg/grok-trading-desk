@@ -1152,7 +1152,8 @@ class AITrader:
                 "of them winners, because we are in before the crowd and the X talk. Your job is ONLY the entry: read the "
                 "chart and the live flow. BUY if it is basing, early, or the first leg with real buyers. WATCH (say exactly "
                 "what entry you want) if it is mid-spike or sellers are dumping. SKIP only for a real problem (rug signs, "
-                "dev dumping, one wallet doing all the buying).")
+                "dev dumping, one wallet doing all the buying). On a coin this young the 5m/1h change is its whole life since "
+                "launch, so playbook rules about 5m change or vertical candles (R2) do NOT apply to fresh calls.")
         else:
             snap["fresh_call"] = (
                 f"CAUTION: young curve coin, but {n_auth} X account(s) already posting the CA this early. On Dec 8-10 that "
@@ -1597,6 +1598,18 @@ class AITrader:
                     # sellers are clearly ahead, instead of waiting for the AI's next look or the -50% rug floor.
                     p["last_px"] = live
                     act = (f"cut: never went green, down {(down / p['entry_px'] - 1) * 100:.0f}% with sellers in control on the live tape", 1.0)
+                elif p.get("first_take") and (p.get("src") or {}).get("lane") == "fresh":
+                    # FRESH RUNNERS GET ROOM (Jack Dec 10 7:33 AM CT: ETHPAD bought at $6k mcap, half sold at +17%, the
+                    # rest sold 2 s later at entry by a 1 s dip, then it doubled). The tested plan judged the trail and
+                    # the entry floor on 2-min reads, so the rest is checked every 2 min, not on every tick.
+                    k = int((now_ - float(p.get("opened_ts") or now_)) // 120)
+                    if k > int(p.get("fresh_ck") or 0):
+                        p["fresh_ck"] = k
+                        trail = max(p["entry_px"], p["high"] * (1 - float(self.cfg["runner_trail_pct"]) / 100))
+                        if down <= trail:
+                            p["last_px"] = live
+                            act = (f"runner trail: {self.cfg['runner_trail_pct']:.0f}% off the high or back to entry "
+                                   f"(high +{(p['high'] / p['entry_px'] - 1) * 100:.0f}%, {2 * k}-min check)", 1.0)
                 elif p.get("first_take"):
                     trail = max(p["entry_px"], p["high"] * (1 - float(self.cfg["runner_trail_pct"]) / 100))
                     if down <= trail:
@@ -1654,7 +1667,7 @@ class AITrader:
         # rug floor -28%: new launches dump from the top in 1-3 min, faster than the next hold ask.
         ga = c.get("young_trim_guard_min")
         if (ga and px and p.get("realized_usd", 0) > 0 and p.get("age0") is not None and float(p["age0"]) < float(ga)
-                and px <= p["entry_px"]):
+                and px <= p["entry_px"] and (p.get("src") or {}).get("lane") != "fresh"):   # fresh: 2-min floor (ETHPAD)
             return "safety: trimmed new launch fell back to entry (keep the house money)"
         liq, l0 = tok.get("liq_usd"), p.get("liq0")
         if liq is not None and l0 and liq < l0 * c["rug_liq_keep"]:

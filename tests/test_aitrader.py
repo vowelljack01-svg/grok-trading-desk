@@ -1016,3 +1016,18 @@ def test_x_hot_lifts_a_borderline_call_over_the_bar(desk, monkeypatch):
     ai._entry(dict(TOK, _src={"signal": "scan", "call_score": 70}), {"coin": {}})
     p = ai.state["open"]["AIm1nt"]
     assert p["src"]["x_hot"] == 10 and p["src"]["x_hot_heat"] == "hot_unverified" and "hot_unverified X" in p["half"]
+
+
+def test_fresh_runner_rest_gets_room_after_first_take(desk, monkeypatch):
+    # ETHPAD Dec 10: half sold at +17%, rest sold at entry 2 s later on a 1 s dip, then the coin doubled
+    ai = _bought(desk, monkeypatch)
+    p = ai.state["open"]["AIm1nt"]
+    p["src"] = {"lane": "fresh"}
+    p["stage0"], p["age0"] = "bonding_curve", 3.0
+    led = _live(desk, 1.18)
+    _tick(ai, led, 1.18)
+    assert p["first_take"] and "AIm1nt" in ai.state["open"]
+    assert _tick(ai, led, 0.99) == []                                 # back at entry on a tick: rest keeps riding
+    assert ai._safety(p, {"liq_usd": None}, time.time()) is None      # no house-money guard on fresh coins
+    p["opened_ts"] = time.time() - 130
+    assert _tick(ai, led, 0.99) == ["AIm1nt"]                          # still at entry at the 2-min check: out
