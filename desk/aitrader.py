@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0}, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 300, "normal_s": 60}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0}, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200, "reread_s": 1800, "only": True, "best_min": 45}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 300, "normal_s": 60}, "big_old_skip": True, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -85,7 +85,7 @@ SYSTEM = (
     "(Dec 9 1:22-2:35 PM CT you skipped every call and Jack asked why the AI buys nothing). When a setup is decent but "
     "not perfect, BUY SMALL (4%) instead of skipping - a small loss teaches more than a skip. Jack Dec 9 6:18 PM CT: "
     "'trade way more' - you skipped about 5 of every 6 calls this evening; aim to buy at least 1 in 3 calls that reach "
-    "you (rugs are already screened out by code, and every trade sells half at +15% automatically). Skip only real problems: "
+    "you (rugs are already screened out by code; after the buy YOU judge the exit, on the exit_plan you write now). Skip only real problems: "
     "asleep, the vertical candle itself, sellers clearly in control, a dumping dev, an obvious rug. "
     "Missing data (unknown stage or age, no live tape) is never on its own a reason to buy or to skip. "
     "THREE CHOICES (Jack Dec 9 5:09 PM CT, how the old bot found its best entries): BUY = the entry is here now. WATCH = a "
@@ -129,8 +129,10 @@ ENTRY_SCHEMA = {"type": "object", "properties": {
     "rules_used": {"type": "array", "items": {"type": "string"}, "description": "ids of your playbook rules behind this call"},
     "value": {"type": "integer", "description": "0-100: your value on the WHOLE picture at once (chart, live flow, holders, X talk, "
               "story/meme, how early we are). 80+ = rare A+ entry"},
-    "exit_plan": {"type": "string", "description": "BUY only: decided now, at the buy: what makes you sell (target, what would "
-                  "break the reason you bought), one short line; empty otherwise"},
+    "exit_plan": {"type": "string", "description": "BUY only: decided now, at the buy, fitted to THIS coin (its size, age, "
+                  "how it trades, how far it can run): where you sell into strength and what would break the reason you "
+                  "bought. You judge the exit yourself later, so no stock template (not 'half at +15%, trail 7%' on every "
+                  "coin): a $6k fresh launch can double, a $1M old coin moves slowly. One short line; empty otherwise"},
     "reason": {"type": "string"}},
     "required": ["action", "size_pct", "watch_for", "rules_used", "value", "exit_plan", "reason"], "additionalProperties": False}
 
@@ -921,6 +923,24 @@ class AITrader:
                                                       "chg_5m": tok.get("chg_5m"), "chg_1h": tok.get("chg_1h")}))
             self._nope("fresh_only")
             return
+        # NO QUICK FLIPS ON BIG/OLD COINS (Jack Dec 10 7:48 AM CT: "quick flipping these big coins like Quantum Pepe and
+        # Pois, you're not going to be able to do that. That's coins you got to hold for hours or days"). The bot's edge is
+        # quick flips on fresh coins; big/old coins (same line as the slow exit clock) log AI_SHADOW_PATH until a
+        # sentiment-backed hold brain is proven. Dec 10 AM: QEPE ($724k, 14 h) -$2.36, Pois ($1.2M) -$0.93.
+        bo_ = self.cfg.get("big_old_skip", True)
+        if (bo_ and not fresh_call and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
+            ec_ = self.cfg.get("exit_clock") or {}
+            try:
+                mc_ = float(tok.get("mcap") or 0)
+                ag_ = float(tok.get("pair_age_min") or 0)
+            except (TypeError, ValueError):
+                mc_ = ag_ = 0.0
+            if mc_ >= float(ec_.get("big_mcap", 300000)) or ag_ >= float(ec_.get("old_min", 360)):
+                log.info("AI_SHADOW_PATH %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "why": "big_old",
+                                                          "signal": (tok.get("_src") or {}).get("signal"), "price": tok.get("price_usd"),
+                                                          "mcap": mc_, "age_min": ag_, "chg_5m": tok.get("chg_5m"), "chg_1h": tok.get("chg_1h")}))
+                self._nope("big_old")
+                return
         # NO CHASING PUMPS (Jack Dec 10 6:04 AM CT "Why would you buy coins that have already pumped"). Dec 10 overnight:
         # coins already +300% in 1h at entry were -$2.76/trade, and watch re-offers of coins first called on a +25% 5m
         # candle were 38 trades -$91.69. A coin already up 100%+ in 1h or 25%+ in 5m is never bought on the call: it goes
@@ -1950,8 +1970,8 @@ class AITrader:
             "dips, sell when the reason you bought is gone or into strength; Dec 9: ROY and DeTards were cut at -29% "
             "by an 'exit a losing scalp at -10%' rule). Exit rules must be about the tape, the pool, the dev or the crowd. "
             "Profit-taking rule you MUST keep (Jack Dec 9 4:39 PM CT): most coins today are quick flips that rarely go green "
-            "twice (12 of 18 trades that reached +10% closed red), so take profit on the first green push (code sells half at "
-            "+15% or into a fading green push, trails the rest) and never hold for a second green.\n"
+            "twice (12 of 18 trades that reached +10% closed red), so take profit into the first strong green push and never "
+            "hold for a second green. Write profit rules about the tape and the coin, not fixed percents (Jack Dec 10).\n"
             + json.dumps(body, default=str))
         out = self._call(prompt, PLAYBOOK_SCHEMA)
         if not out or not isinstance(out.get("rules"), list):
