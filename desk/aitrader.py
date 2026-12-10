@@ -866,8 +866,22 @@ class AITrader:
             c1h, c5m = float(tok.get("chg_1h") or 0), float(tok.get("chg_5m") or 0)
         except (TypeError, ValueError):
             c1h = c5m = 0.0
-        if (pw and sig not in ("manual", "desk_call", "watch_entry")
-                and (c1h >= float(pw.get("chg_1h", 1e9)) or c5m >= float(pw.get("chg_5m", 1e9)))):
+        pumped_now = c1h >= float(pw.get("chg_1h", 1e9)) or c5m >= float(pw.get("chg_5m", 1e9))
+        if pw and pumped_now and sig == "watch_entry":
+            # WATCH PATH HOLE (Jack 6:14 AM CT "YALL are buying TOPS!!!": LOSS bought 06:11 CT at 1h +422% as a
+            # watch re-offer; coins put on watch before #218 had no 'pumped' mark). A pumped coin from the watchlist is
+            # bought only after the 25% pullback, and never on a +25% 5m candle.
+            with self.lock:
+                w = self.state["watch"].get(tok["mint"]) or {}
+                if w:
+                    w["pumped"] = True
+                    w.setdefault("pullback_pct", float(pw.get("pullback_pct", -25.0)))
+            if c5m >= float(pw.get("chg_5m", 1e9)) or float(w.get("lo", 0)) > float(w.get("pullback_pct", pw.get("pullback_pct", -25.0))):
+                log.info("AI_PUMP_WATCH %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok["mint"], "chg_1h": c1h,
+                                                         "chg_5m": c5m, "path": "watch_entry", "lo": w.get("lo")}))
+                self._nope("pump_watch")
+                return
+        if (pw and sig not in ("manual", "desk_call", "watch_entry") and pumped_now):
             m_ = tok["mint"]
             with self.lock:
                 w = self.state["watch"].get(m_)
