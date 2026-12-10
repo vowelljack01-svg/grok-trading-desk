@@ -197,3 +197,17 @@ def test_sellers_ahead_unknown_without_fresh_flow(desk, monkeypatch):
     desk.smart = type("S", (), {"features": lambda self, tok: {"sm_n": 0}})()
     ai._entry(dict(COIN, stage="bonding_curve", _src={"signal": "scan", "call_score": 60}), {"coin": {}})
     assert ai.state["open"][COIN["mint"]]["sellers_ahead"]["flow"] is None
+
+
+def test_small_old_coin_is_a_normal_flip_not_big_old(desk, monkeypatch):
+    # SUKI Dec 10 ~17:50Z: $16.8k curve coin, 7.7 h old, AI said BUY value 50 as a flip -> refused big_old_flip
+    buy = {"action": "BUY", "value": 55, "setup": "base held, buyers back", "story_score": 30, "mode": "flip",
+           "size_pct": 4, "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x"}
+    ai = _live_ai(desk, monkeypatch, [buy, buy])
+    small_old = dict(COIN, mint="SmallOld111pump", mcap=16800, pair_age_min=462.0)
+    ai._entry(dict(small_old, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    assert "SmallOld111pump" in ai.state["open"] and not ai.pipe.get("out:big_old_flip")
+    # a $120k coin 7.7 h old is still big/old: flips refused
+    big_old = dict(COIN, mint="BigOld1111pump", mcap=120000, pair_age_min=462.0)
+    ai._entry(dict(big_old, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    assert "BigOld1111pump" not in ai.state["open"] and ai.pipe.get("out:big_old_flip") == 1
