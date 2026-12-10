@@ -12,6 +12,11 @@ CHAINS = {
     "bsc": ("bsc", "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c", "BNB"),
     "eth": ("ethereum", "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", "ETH"),
     "arb": ("arbitrum", "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1", "ETH"),
+    # more chains (Jack Dec 9 10:44 PM CT "add as many chains"): KyberSwap slugs, wrapped native for the USD price
+    "polygon": ("polygon", "0x0d500B1d8E8eF31E21C99d1Db9A6444d3ADf1270", "POL"),
+    "avax": ("avalanche", "0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7", "AVAX"),
+    "op": ("optimism", "0x4200000000000000000000000000000000000006", "ETH"),
+    "sonic": ("sonic", "0x039e2fB66102314Ce7b64Ce5Ce3E5183bc94aD38", "S"),
 }
 _LIM = Limiter(0.4)   # public limit is 3 req/s across all chains: share one limiter
 

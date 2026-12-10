@@ -3,7 +3,8 @@ import urllib.parse
 
 from .net import Limiter, http_get
 
-DS_CHAIN = {"sol": "solana", "base": "base", "bsc": "bsc", "eth": "ethereum", "arb": "arbitrum"}
+DS_CHAIN = {"sol": "solana", "base": "base", "bsc": "bsc", "eth": "ethereum", "arb": "arbitrum", "polygon": "polygon",
+            "avax": "avalanche", "op": "optimism", "sonic": "sonic"}
 _LIM = Limiter(0.25)   # 300 req/min public limit
 
 

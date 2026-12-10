@@ -16,7 +16,10 @@ log = logging.getLogger("desk.multichain")
 
 # PAPER entries on other chains through the trader engine (Jack, Dec 8 12:55 PM CT: "incorporate some of that into paper").
 # Tag mc_runner so its dollars stay separate from the Solana desk. First-pass rule, graded daily like everything else.
-CHAIN_MAP = {"base": "base", "bsc": "bsc", "ethereum": "eth", "arbitrum": "arb"}
+CHAIN_MAP = {"base": "base", "bsc": "bsc", "ethereum": "eth", "arbitrum": "arb",
+             # Jack Dec 9 10:44 PM CT "add as many chains... I want all the opportunities": every chain KyberSwap can
+             # route AND GoPlus can rug-check (no check = no buy).
+             "polygon": "polygon", "avalanche": "avax", "optimism": "op", "sonic": "sonic"}
 PAPER = {"enabled": True, "size_usd": 10.0, "min_liq": 15000, "min_vol_1h": 20000, "buy_ratio": 1.3, "min_chg_1h": 15.0,
          "max_chg_1h": 500.0, "min_age_h": 0.25, "min_avg_trade_usd": 20.0, "max_mcap": 5_000_000, "max_open": 5,
          "exits": {"tp": [[30, 0.5]], "sl_pct": 15, "trail_pct": 20, "trail_arm_pct": 20, "max_minutes": 240}}
@@ -26,13 +29,17 @@ COPY_WALLETS = [["0x6859da14835424957a1e6b397d8026b1d9ff7e1e", "hl_6859 20/32 gr
                 ["0x7a6d5fc57f6906f337c48fe2763c3a501304f79c", "hl_7a6d calm book 17/25"],
                 ["0xfeec88b13fc0be31695069f02bac18538a154e9c", "hl_feec BTC 13/17"]]
 HP_CHAIN = {"eth": 1, "bsc": 56, "base": 8453}   # honeypot.is has no Arbitrum (400 Invalid chain, Grok 19:02Z)
+# GoPlus token security (free, no key) covers the chains honeypot.is doesn't. NO RUGS (Jack Dec 9 8:14 PM CT): a token
+# that no checker covers is not bought (Arbitrum used to trade "unchecked").
+GP_CHAIN = {"arb": 42161, "polygon": 137, "avax": 43114, "op": 10, "sonic": 146}
 DEFAULTS = {"enabled": True, "copy_wallets": COPY_WALLETS, "copy_usd": 10.0, "copy_max_lev": 5.0, "max_tax_pct": 10.0, "interval_s": 600, "follow_h": 3.0, "max_follow": 400, "top_n": 5, "paper": PAPER,
             "feeds": ["token-profiles/latest/v1", "token-boosts/latest/v1", "token-boosts/top/v1"],
             # organic volume leaders the promo feeds miss (Grok, Dec 8 19:25Z): GeckoTerminal free API, paced
             "gecko": True, "gecko_per_cycle": 2, "gecko_pause_s": 6.0}
 GECKO = "https://api.geckoterminal.com/api/v2/networks"
 # (gecko network id, DexScreener chainId)
-GECKO_NETS = [("base", "base"), ("bsc", "bsc"), ("eth", "ethereum"), ("arbitrum", "arbitrum")]
+GECKO_NETS = [("base", "base"), ("bsc", "bsc"), ("eth", "ethereum"), ("arbitrum", "arbitrum"), ("polygon_pos", "polygon"),
+              ("avax", "avalanche"), ("optimism", "optimism"), ("sonic", "sonic")]
 GECKO_KINDS = ["trending_pools?duration=1h", "new_pools"]
 STABLES = {"USDC", "USDT", "DAI", "USDE", "FDUSD", "USD1", "USDS", "PYUSD", "TUSD", "WETH", "WBNB", "ETH", "BNB", "WBTC", "CBBTC"}
 META_KEY = "multichain_follow"
@@ -111,7 +118,9 @@ def honeypot(chain, token, timeout=10):
     import urllib.request
     cid = HP_CHAIN.get(chain)
     if not cid:
-        return True, {"unchecked": True}
+        if chain in GP_CHAIN:
+            return goplus(chain, token, timeout=timeout)
+        return False, {"unchecked": True}
     url = f"https://api.honeypot.is/v2/IsHoneypot?address={token}&chainID={cid}"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (desk)"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -121,6 +130,32 @@ def honeypot(chain, token, timeout=10):
     info = {"honeypot": hp, "sim_ok": bool(d.get("simulationSuccess", bool(sim))), "buy_tax": sim.get("buyTax"),
             "sell_tax": sim.get("sellTax")}
     return (not hp and info["sim_ok"]), info
+
+
+def goplus_verdict(d, token, max_sell_tax_pct=10.0):
+    """(ok, info) from a GoPlus token_security response. Missing data fails closed."""
+    res = ((d or {}).get("result") or {})
+    t = res.get((token or "").lower()) or res.get(token or "")
+    if not isinstance(t, dict) or not t:
+        return False, {"goplus": "no data"}
+    def f(k):
+        try:
+            return float(t.get(k) or 0) * 100
+        except (TypeError, ValueError):
+            return 0.0
+    flags = [k for k in ("is_honeypot", "cannot_sell_all", "transfer_pausable", "owner_change_balance", "hidden_owner",
+                         "can_take_back_ownership", "is_blacklisted") if str(t.get(k)) == "1"]
+    info = {"goplus": "ok", "flags": flags, "buy_tax": round(f("buy_tax"), 2), "sell_tax": round(f("sell_tax"), 2)}
+    return (not flags and info["sell_tax"] <= max_sell_tax_pct), info
+
+
+def goplus(chain, token, timeout=10):
+    import urllib.request
+    url = f"https://api.gopluslabs.io/api/v1/token_security/{GP_CHAIN[chain]}?contract_addresses={token}"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (desk)"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        d = json.loads(r.read().decode("utf-8", "replace"))
+    return goplus_verdict(d, token)
 
 
 def not_a_meme(sym):
@@ -299,7 +334,7 @@ class MultiChain:
                               "exits": pc["exits"], "symbol": (r.get("symbol") or "").strip(), "source": "brain:mc_runner",
                               # the engine books the tax in the fills (fewer tokens, smaller proceeds); tag keeps it for grading
                               "buy_tax_pct": float(hpi.get("buy_tax") or 0), "sell_tax_pct": float(hpi.get("sell_tax") or 0),
-                              "tag": f"mc_runner;tax={tax:g};hp={'unchecked' if hpi.get('unchecked') else 'ok'}"})
+                              "tag": f"mc_runner;tax={tax:g};hp={'goplus' if hpi.get('goplus') else 'ok'}"})
             log.info("MULTICHAIN_BUY %s", json.dumps({"row": r, "result": res}, default=str))
             if res and res.get("ok"):
                 open_n += 1
