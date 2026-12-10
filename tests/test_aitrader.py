@@ -1094,3 +1094,14 @@ def test_catastrophe_floor_is_code_not_judged(desk, monkeypatch):
     ai.cfg["exit_judge"] = {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}
     led = _live(desk, 0.60)
     assert _tick(ai, led, 0.60) == ["AIm1nt"] and "catastrophe floor" in ai.state["closed"][-1]["exit_reason"]
+
+
+def test_dead_coin_books_as_rug_at_minus_99(desk, monkeypatch):
+    # ATT Dec 10: price data vanished after migration and it booked -4.9% at the stale price
+    ai = _bought(desk, monkeypatch)
+    ai.close("AIm1nt", "safety: price data gone for 5 min")
+    r = ai.state["closed"][-1]
+    assert r["rug"] and r["pnl_pct"] < -95
+    ai2 = _bought(desk, monkeypatch)
+    ai2.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.0, "mcap": 46}})
+    assert not ai2.state["open"] and "dead coin" in ai2.state["closed"][-1]["exit_reason"]
