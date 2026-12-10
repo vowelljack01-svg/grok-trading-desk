@@ -1539,7 +1539,11 @@ class AITrader:
             notes_.append(f"NEWS COIN: this coin is riding a story ({snap['news_override']}). A coin on real news is "
                           "carried by the crowd, not the dev. Judge the story (how big, how new, has it already run, is "
                           "this the main ticker or a late copy) and the live flow. Big political/world-news names can run "
-                          "for days (BODEN ran for weeks on one name); early dumps on these are normal.")
+                          "for days (BODEN ran for weeks on one name); early dumps on these are normal. Main-ticker tells (Grok): "
+                          "the earliest news/caller posts carry its CA, it has the most distinct X authors and the deepest "
+                          "pool; copies come minutes later with fewer authors and often a dev bag. Runs that last hours keep "
+                          "adding NEW authors after 15-30 min; a 20-min pop peaks in authors in the first 10. These add size "
+                          "or hold time to the main ticker; they never make a copy a skip on their own.")
         lt_ = snap.get("live_tape") if isinstance(snap.get("live_tape"), dict) else {}
         if lt_.get("dev_exit_survivor"):
             # DEV EXIT SURVIVOR (Eisenkot Dec 10): the dev sold the whole bag and the crowd kept buying after. Logged on
