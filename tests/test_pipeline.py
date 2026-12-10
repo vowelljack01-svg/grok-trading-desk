@@ -255,3 +255,33 @@ def test_paper_cash_never_blocks_a_buy_and_pnl_is_wins_and_losses(desk, monkeypa
     p = ai.state["open"][COIN["mint"]]
     assert p["size_usd"] == 20.0                           # 4% of the $500 start, not of a shrunken wallet
     assert abs((ai.equity() - ai.state["start"]) - pnl0) < 1.0     # only fee/slippage, no $500 jump
+
+
+def test_stream_outlier_21x_the_quote_never_marks_or_sells(desk, monkeypatch):
+    # 'call' Dec 10 19:26Z: stream px 21x the quote 6 s after the buy -> mark took it -> green watch booked +2056%
+    import time as _t
+    buy = {"action": "BUY", "value": 60, "setup": "floor", "story_score": 25, "mode": "flip", "size_pct": 5,
+           "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x"}
+    ai = _live_ai(desk, monkeypatch, [buy])
+    desk.smart = None
+    ai._entry(dict(COIN, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    p = ai.state["open"][COIN["mint"]]
+    st = {"px": 21.0, "last": _t.time()}
+    desk.smart = type("S", (), {"led": type("L", (), {"mints": {COIN["mint"]: st}})(), "sol_usd": 1.0})()
+    ai.mark(lookup=lambda ms: {COIN["mint"]: dict(COIN, price_usd=1.0)})
+    assert p["last_px"] == 1.0 and p["high"] <= 1.01
+    for _ in range(3):
+        st["last"] += 0.01
+        assert ai.green_watch() == []
+    assert COIN["mint"] in ai.state["open"]
+
+
+def test_known_fake_close_is_voided_once(desk, monkeypatch):
+    ai = _live_ai(desk, monkeypatch, [])
+    ai.state["closed"].append({"id": "AI-call-8H6a-1796930770", "symbol": "call", "pnl_usd": 487.7, "pnl_pct": 1950.8,
+                               "exit_reason": "first green: sold 100% at +2056% (live tick)"})
+    c0 = ai.state["cash"]
+    ai._void_fake_closes()
+    ai._void_fake_closes()
+    r = ai.state["closed"][-1]
+    assert r["voided"] and r["pnl_usd"] == 0.0 and r["fake_pnl_usd"] == 487.7 and abs(ai.state["cash"] - (c0 - 487.7)) < 1e-6

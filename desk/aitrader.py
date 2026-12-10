@@ -443,6 +443,7 @@ class AITrader:
             self.state = {"start": self.cfg["start_usd"], "cash": self.cfg["start_usd"], "open": {}, "closed": [],
                           "since": clock.iso()}
         self.state.setdefault("open", {})
+        self._void_fake_closes()
         self.state.setdefault("closed", [])
         self.state.setdefault("watch", {})   # WATCHLIST: mint -> what the AI is waiting for (Jack Dec 9 5:09 PM CT)
         self.spend = self._load("aitrader_spend") or {}
@@ -2015,6 +2016,15 @@ class AITrader:
             tok = toks.get(m) or {}
             px = tok.get("price_usd")
             lv = self._live_px(m) if self.cfg.get("mark_live", True) else None
+            if lv and px and not (px * 0.5 <= lv <= px * 3):
+                # STREAM OUTLIER (Dec 10 19:26Z, 'call': stream px 21x the DexScreener quote 6 s after the buy; mark took it,
+                # the green watch's 0.5-3x band then compared against that fake mark and booked "+2056%" = +$487.70 fake).
+                # A stream price more than 3x off the quote (or under half) never marks a position: the quote does.
+                log.info("AI_PRICE_OUTLIER %s", json.dumps({"symbol": p.get("symbol"), "mint": m, "live": lv, "quote": px,
+                                                            "x": round(lv / px, 2)}))
+                lv = None
+            if px:
+                p["last_quote"], p["last_quote_ts"] = px, now
             if lv and tok:
                 # ONE PRICE SOURCE PER POSITION (Grok #8 16:34Z, Amy -40% in 3 s: bought on the live tick, then marked and
                 # judged on the lagging quote). A fresh stream price (<= 15 s) marks the position; the quote is the
@@ -2173,6 +2183,8 @@ class AITrader:
             return []
         with self.lock:
             P = {m: p.get("last_px") for m, p in self.state["open"].items()}
+            # the band is checked against the last QUOTE too (never only against a mark the stream itself set)
+            Q = {m: (p.get("last_quote") or p.get("entry_px")) for m, p in self.state["open"].items()}
         lock = getattr(sm, "lock", None)
         out = []
         now_ = now or time.time()
@@ -2217,6 +2229,9 @@ class AITrader:
         for m, lpx in P.items():
             live = fresh.get(m)
             if not lpx or not live or not (lpx * 0.5 <= live <= lpx * 3):
+                continue
+            qx = Q.get(m)
+            if qx and not (qx * 0.5 <= live <= qx * 3):
                 continue
             with (lock if lock is not None else threading.RLock()):
                 tick_id = (led.mints.get(m) or {}).get("last") if m not in stale else ("dex", getattr(self, "_gw_lookup_ts", 0))
@@ -2745,6 +2760,18 @@ class AITrader:
                 "lessons": (self.state.get("lessons") or [])[-5:][::-1], "lessons_n": len(self.state.get("lessons") or [])}
 
     # ---------------------------------------------------------------- reporting
+    FAKE_CLOSES = {"AI-call-8H6a-1796930770"}   # Dec 10 19:26Z: "+2056%" in 6 s on a stream outlier (stream 21x the quote)
+
+    def _void_fake_closes(self):
+        """Book known fake-print closes at entry (0 $) once, so the scoreboard only counts real wins and losses."""
+        for r in self.state.get("closed") or []:
+            if r.get("id") in self.FAKE_CLOSES and not r.get("voided"):
+                fake = float(r.get("pnl_usd") or 0)
+                r.update(voided=True, fake_pnl_usd=fake, pnl_usd=0.0, pnl_pct=0.0,
+                         exit_reason="VOID fake print: " + str(r.get("exit_reason") or "")[:150])
+                self.state["cash"] = round(float(self.state.get("cash") or 0) - fake, 4)
+                log.info("AI_CLOSE_VOID %s", json.dumps({"id": r["id"], "symbol": r.get("symbol"), "fake_pnl_usd": fake}))
+
     def wallet_refill(self, now_dt=None):
         """DAILY PAPER WALLET (Dec 10 12:31 PM CT loop): the AI wallet never reset, so after Dec 9-10 losses it held $19
         cash; every size was forced to the $20 floor, one position at a time, and FOMOCAT's AI BUY failed to open (cash
