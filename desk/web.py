@@ -264,6 +264,13 @@ def make_handler(desk):
                     return self._send(200, _cached("board", lambda: json.dumps(simple.board(desk), default=str)))
                 if path == "/full":
                     return self._send(200, PAGE, "text/html; charset=utf-8")
+                if path == "/api/ai_trades":   # read-only AI book for Grok's per-trade studies (Grok #8 Dec 10 01:51Z)
+                    ai = getattr(desk, "aitrader", None)
+                    st = getattr(ai, "state", None) or {}
+                    return self._send(200, _cached("ai_trades", lambda: json.dumps(
+                        {"closed": list(st.get("closed") or [])[-500:],
+                         "open": [{k: v for k, v in p.items() if k not in ("asks",)} for p in (st.get("open") or {}).values()]},
+                        default=str), 30.0))
                 if path == "/api/iq":
                     from . import iq
                     return self._send(200, _cached("iq", lambda: json.dumps(iq.build(desk), default=str), 60.0))
