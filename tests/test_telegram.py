@@ -236,3 +236,15 @@ def test_ai_trade_cards_have_mcap_pnl_and_links():
     s = ai_sell_text(row, p, 0.0012, 512.3)
     assert "SOLD $PEPE" in s and "+$8.40" in s and "+21.0%" in s and "$62.5K" in s and "held 14m" in s
     assert "AI wallet $512.30" in s and "dexscreener.com/solana/Mint1111pump" in s and "AI sell:" not in s
+
+
+def test_board_momentum_today_line_last_hour_last10(desk):
+    import datetime, types
+    from desk import simple, clock
+    now = clock.now()
+    rows = [{"closed_at": clock.iso(now - datetime.timedelta(minutes=5 * (25 - i))), "pnl_usd": (1.0 if i >= 15 else -1.0)} for i in range(25)]
+    rows.append({"closed_at": clock.iso(now - datetime.timedelta(days=3)), "pnl_usd": -800.0})
+    desk.aitrader = types.SimpleNamespace(state={"closed": rows})
+    m = simple._ai_momentum(desk, "America/Chicago")
+    assert m["last10"] == {"trades": 10, "wins": 10, "pnl_usd": 10.0} and m["prev10"]["pnl_usd"] == -10.0
+    assert m["last_hour"]["trades"] == 12 and all(v > -100 for _, v in m["today_curve"])   # old -$800 day not on today's line
