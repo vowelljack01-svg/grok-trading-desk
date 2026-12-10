@@ -607,6 +607,13 @@ class AITrader:
         momentum starting = coin awake, 5m green but not vertical (+3..+20%), buyers 55%+; or a bounce off the watch low."""
         if w.get("pumped") and float(w.get("lo", 0)) > float(w.get("pullback_pct", -25.0)):
             return None   # already-pumped coin: no re-offer until it has pulled back (Jack Dec 10 6:04 AM CT)
+        if isinstance(tv, dict) and tv.get("live") and isinstance(tv.get("5m"), dict):
+            # 5M MONEY MUST BE COMING IN (Grok #8 Dec 10 12:04Z): watch_entry overnight with 5m SOL net out -$2.73/trade
+            # (16) vs net in -$1.90 (49); the 30 s tape did not separate (-$2.16 strong vs -$2.03 weak). Not a skip: the
+            # coin stays on the watchlist until the 5m flow turns net in.
+            b5s, s5s = float(tv["5m"].get("sol_bought") or 0), float(tv["5m"].get("sol_sold") or 0)
+            if b5s <= s5s:
+                return None
         # BUY ACCELERATION (Grok #8 23:24Z): the flow comes before the candle. Last 30 s of buying >= 2x the 5-min pace,
         # 1+ SOL, buyers at least matching sellers, and the pool no smaller than when the watch started.
         if isinstance(tv, dict) and tv.get("live") and isinstance(tv.get("30s"), dict) and isinstance(tv.get("5m"), dict):
@@ -967,7 +974,9 @@ class AITrader:
             # CALLER-RING TALK (Grok #8 Dec 10 02:23Z): hot_unverified X = 9 trades -$57.56 on rug99 (Cupsey x3, DEKO, QEPE,
             # UPDUCK), the worst X bucket. Not a skip: half size.
             half.append("hot_unverified X")
-        elif xh and str(xh.get("heat", "")).startswith("hot"):
+        elif (xh and str(xh.get("heat", "")).startswith("hot")) or (xh and int(xh.get("authors") or 0) >= 5):
+            # X size-up: "hot" talk, or 5+ distinct authors (Grok #8 Dec 10 12:04Z: 5+ authors -$0.91/trade n73 vs 0-4
+            # -$2.36 n38). Size-up only; zero X is never a penalty (Jack).
             size_pct = min(int(self.cfg["max_size_pct"]), max(size_pct + 1, int(round(size_pct * self.cfg["x_size_mult"]))))
         lt = snap.get("live_tape") if isinstance(snap.get("live_tape"), dict) else {}
         b30 = int(((lt.get("30s") or {}).get("buyers")) or 0)
@@ -1335,9 +1344,16 @@ class AITrader:
                 live = up
                 act = None
                 fade = None
+                sh = p.get("hold_shadow")
+                if sh and sh.get("on") and sh.get("exit_pct") is None:
+                    sh["hi"] = max(sh["hi"], round(pct, 1))
+                    dpct = (down / p["entry_px"] - 1) * 100
+                    if dpct <= max(5.0, sh["hi"] - 10.0):
+                        sh["exit_pct"] = round(dpct, 1)
                 if not p.get("first_take") and float(self.cfg.get("fade_min_pct") or 0) <= pct < float(ft):
                     fade = self._fade(m, led, lock, now_, pct, (p["high"] / p["entry_px"] - 1) * 100)
                 if not p.get("first_take") and pct >= float(ft):
+                    self._hold_shadow_arm(p, m, led, lock, now_, pct)
                     p["first_take"], p["last_px"] = True, live
                     act = (f"first green: sold {int(self.cfg['first_take_frac'] * 100)}% at +{pct:.0f}% (live tick)",
                            float(self.cfg["first_take_frac"]))
@@ -1384,6 +1400,24 @@ class AITrader:
                 self.close(m, act[0], frac=act[1])
                 out.append(m)
         return out
+
+    def _hold_shadow_arm(self, p, m, led, lock, now, pct):
+        """CONVICTION AT +15% (Grok #8 Dec 10 12:04Z), SHADOW: at the first take, would the brain switch flip -> hold?
+        Hold = X talk steady (last5 >= half of peak5) AND live 30 s buyers lead. Shadow exit = trail at high - 10 pts,
+        floor +5%. Logged as hold_shadow on AI_CLOSE and graded in $ against the real flip exit; no trading change."""
+        try:
+            x = p.get("x") or {}
+            steady = bool(x.get("peak5")) and float(x.get("last5") or 0) >= 0.5 * float(x.get("peak5") or 0)
+            with (lock if lock is not None else threading.RLock()):
+                flow = list((led.mints.get(m) or {}).get("flow") or ())
+            cut = now - 30
+            buyers = {w for t, b, _, w in flow if t >= cut and b}
+            sellers = {w for t, b, _, w in flow if t >= cut and not b}
+            lead = len(buyers) > len(sellers)
+            p["hold_shadow"] = {"on": steady and lead, "x_steady": steady, "buyers_lead": lead,
+                                "at_pct": round(pct, 1), "hi": round(pct, 1), "exit_pct": None}
+        except Exception:
+            p["hold_shadow"] = {"on": False, "error": True}
 
     def _fade(self, m, led, lock, now, pct, hi_pct, sellers_only=False):
         """Is the green push fading on the live tape? Sellers clearly ahead in the last fade_window_s (SOL), or buyers gone
@@ -1488,7 +1522,7 @@ class AITrader:
                    "dev_net_sol": p.get("dev_net_sol"), "dev_seller": p.get("dev_seller"),
                    "rules_used": p.get("rules_used") or [], "pair_age_min": p.get("age0"), "stage": p.get("stage0"), "activity": p.get("act0"),
                    "reoffer": p.get("reoffer", 0), "chg1h_0": p.get("chg1h_0"), "mcap0": p.get("mcap0"), "tape0": p.get("tape0") or {}, "chg5_0": p.get("chg5_0"),
-                   "x": p.get("x"), "liq0": p.get("liq0"), "mfe_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1)}
+                   "x": p.get("x"), "hold_shadow": p.get("hold_shadow"), "liq0": p.get("liq0"), "mfe_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1)}
             # grading (Grok #8): rugs count at -99% on the part still held, same as the rules bot's scorecard
             if reason.startswith("safety: rug") or reason.startswith("safety: pool drained"):
                 row["rug"] = True
