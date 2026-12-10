@@ -152,7 +152,9 @@ ENTRY_SCHEMA = {"type": "object", "properties": {
     "watch_for": {"type": "string", "description": "WATCH only: the entry you are waiting for, one short line; empty otherwise"},
     "rules_used": {"type": "array", "items": {"type": "string"}, "description": "ids of your playbook rules behind this call"},
     "value": {"type": "integer", "description": "0-100: your value on the WHOLE picture at once (chart, live flow, holders, X talk, "
-              "story/meme, how early we are). 80+ = rare A+ entry"},
+              "story/meme, how early we are). RUBRIC (Grok #8 14:38Z: values clumped at 45 like a habit): under 40 = flow only, no "
+              "setup; 50 = a named setup with buyers stepping in on a floor/base; 60 = that plus real talk starting; 70 = "
+              "setup plus a live, un-run story; 80+ = rare A+ entry. Score honestly: buys need 50+."},
     "exit_plan": {"type": "string", "description": "BUY only: decided now, at the buy, fitted to THIS coin (its size, age, "
                   "how it trades, how far it can run): where you sell into strength and what would break the reason you "
                   "bought. You judge the exit yourself later, so no stock template (not 'half at +15%, trail 7%' on every "
@@ -1192,6 +1194,7 @@ class AITrader:
                     if len(self.skipped_vertical) > 2000:
                         self.skipped_vertical.clear()
             log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "src": tok.get("_src"),
+                                               "value": out.get("value"), "story_score": out.get("story_score"),
                                                "reoffer": int(reoffer),
                                                "dev_net_sol": _dev_net(snap.get("live_tape")),
                                                "reason": out.get("reason", "")[:240]}))
