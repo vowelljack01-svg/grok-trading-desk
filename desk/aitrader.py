@@ -429,6 +429,7 @@ class AITrader:
         self._pipe_t = time.time()
         self._pipe_alert_t = {}
         self._open_fail = None
+        self._mm_check = []       # price-mismatch skips re-checked 60 s later: quote caught up (missed) or live fell (dodged)
         self.exit_log = []        # AI sells waiting for their 30-min after-exit price (did the sell help?)
         self.x_reads = {"day": None, "n": 0}
         self.skipped_vertical = {}   # mint -> (time, price) when skipped as too vertical (re-offer on a pullback)
@@ -1787,13 +1788,20 @@ class AITrader:
                 lp = float(st["px"]) * float(su)
                 q = float(tok.get("price_usd") or 0)
                 mm = float(c.get("fill_mismatch_pct", 25))
-                if (q > 0 and lp > q * (1 + mm / 100) and mm > 0
+                n15 = sum(1 for f in list(st.get("flow") or ()) if f and float(f[0] or 0) >= time.time() - 15)
+                if (q > 0 and lp > q * (1 + mm / 100) and mm > 0 and n15 < int(c.get("fill_real_swaps", 2))
                         and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
                     # PRICES DISAGREE, DON'T BUY (Amy Dec 10 16:22Z: filled on a live tick 59% over the DexScreener quote,
                     # sold 3 s later at the quote = -40% booked on a price gap, not a move). Wait until the two agree (OSCAR Dec 9 lag of ~20% still fills at the live price).
                     self._open_fail = "price_mismatch"
                     log.info("AI_PRICE_MISMATCH %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"),
-                                                                 "quote": q, "live": lp, "gap_pct": round((lp / q - 1) * 100, 1)}))
+                                                                 "quote": q, "live": lp, "swaps_15s": n15,
+                                                                 "gap_pct": round((lp / q - 1) * 100, 1)}))
+                    # Grok #8 16:34Z: a curve swap is a real print; a 25%+ gap backed by 2+ swaps in 15 s is the quote
+                    # lagging a real move (fills at live, marked on live). Only an isolated swap is treated as an outlier.
+                    self._mm_check.append({"mint": tok.get("mint"), "symbol": tok.get("symbol"), "quote": q, "live": lp,
+                                           "due": time.time() + 60})
+                    del self._mm_check[:-50]
                     return None
                 if q > 0 and q < lp <= q * 3:
                     tok = dict(tok, price_usd=lp, quote_px=q)
@@ -1839,6 +1847,34 @@ class AITrader:
         return p
 
     # ---------------------------------------------------------------- holding
+    def _live_px(self, m, max_age_s=15.0):
+        """Fresh stream price in USD for a mint (<= max_age_s old), else None."""
+        try:
+            sm = getattr(self.desk, "smart", None)
+            st = (getattr(getattr(sm, "led", None), "mints", {}) or {}).get(m) or {}
+            su = getattr(sm, "sol_usd", None)
+            if st.get("px") and su and time.time() - float(st.get("last") or 0) <= max_age_s:
+                return float(st["px"]) * float(su)
+        except Exception:
+            pass
+        return None
+
+    def _mismatch_sweep(self, lookup=None, now=None):
+        now = time.time() if now is None else now
+        due = [r for r in self._mm_check if r["due"] <= now]
+        if not due:
+            return
+        self._mm_check = [r for r in self._mm_check if r["due"] > now]
+        try:
+            toks = (lookup or self.desk.md.lookup)([r["mint"] for r in due]) or {}
+        except Exception:
+            toks = {}
+        for r in due:
+            q1 = (toks.get(r["mint"]) or {}).get("price_usd")
+            log.info("AI_PRICE_MISMATCH_60S %s", json.dumps({**{k: r[k] for k in ("symbol", "mint", "quote", "live")},
+                                                             "quote_60s": q1, "live_60s": self._live_px(r["mint"], 60),
+                                                             "caught_up": bool(q1 and q1 >= r["live"] * 0.9)}))
+
     def mark(self, lookup=None):
         """Called from the desk's mark loop: price the AI positions, run the code safety exits, queue AI hold checks."""
         with self.lock:
@@ -1865,6 +1901,10 @@ class AITrader:
             self.fresh_reread_sweep()
         except Exception:
             log.exception("fresh reread sweep failed")
+        try:
+            self._mismatch_sweep(lookup)
+        except Exception:
+            log.exception("price mismatch sweep failed")
         if not mints:
             return
         try:
@@ -1879,7 +1919,18 @@ class AITrader:
                 continue
             tok = toks.get(m) or {}
             px = tok.get("price_usd")
-            if px:
+            lv = self._live_px(m) if self.cfg.get("mark_live", True) else None
+            if lv and tok:
+                # ONE PRICE SOURCE PER POSITION (Grok #8 16:34Z, Amy -40% in 3 s: bought on the live tick, then marked and
+                # judged on the lagging quote). A fresh stream price (<= 15 s) marks the position; the quote is the
+                # fallback. The high only moves where both sources agree (min), so one outlier swap can't fake a top.
+                hi_px = min(lv, px) if px else lv
+                tok = dict(tok, price_usd=lv, quote_px=px)
+                px = lv
+                p["last_px"], p["last_seen"], p["high"] = px, now, max(p.get("high") or hi_px, hi_px)
+                if tok.get("liq_usd") is not None:
+                    p["last_liq"] = tok["liq_usd"]
+            elif px:
                 p["last_px"], p["last_seen"], p["high"] = px, now, max(p.get("high") or px, px)
                 if tok.get("liq_usd") is not None:
                     p["last_liq"] = tok["liq_usd"]
