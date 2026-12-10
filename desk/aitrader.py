@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 3.00, "monthly_usd": 60.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 6.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "rebuy_win_block_min": 15.0, "watch_min": 120.0, "watch_looks": 16, "watch_gap_s": 60, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "watch_x_daily": 250, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 500, "reread_s": 1800, "only": True, "best_min": 45, "min_value": 45, "small_value": 50, "small_size_pct": 4, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "old_mcap_min": 50000, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 1.0, "first_take_frac_hold": 0.5, "runner_trail_pct": 15.0, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "rebuy_win_block_min": 15.0, "watch_min": 120.0, "watch_looks": 16, "watch_gap_s": 60, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "watch_x_daily": 250, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 500, "reread_s": 1800, "only": True, "best_min": 45, "min_value": 40, "small_value": 50, "small_size_pct": 4, "confident_value": 60, "confident_size_pct": 10, "strong_value": 70, "strong_size_pct": 12, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "old_mcap_min": 50000, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 1.0, "first_take_frac_hold": 0.5, "runner_trail_pct": 15.0, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 1000, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -126,6 +126,13 @@ SYSTEM = (
     "two-sided look instead; (5) graduated coins going quiet within ~10-15% of their 1 h high with buyers still leading are "
     "a strong setup. CONFIDENCE: when the setup is there (held higher low, two-sided tape absorbing sells, buyers leading), "
     "take it at small size instead of waiting for a perfect look - a missed entry teaches nothing. "
+    "TRADE WITH CONFIDENCE (Jack Dec 10 5:09 PM CT: \"more trades and more confidence, growing the sentiment, growing the "
+    "nuance, growing the dynamic trader. Don't be scared to take risk with confidence\"): you are a dynamic trader, not a "
+    "checklist. A good read that is not perfect is a BUY: 40-49 = small buy with a named setup, 50-59 = normal size, 60+ "
+    "= SIZE UP (code sizes value 60+ at 10% and 70+ at 12% or more). Weigh the WHOLE picture and let the pieces trade off: "
+    "a strong story/meta or real X build can carry a so-so chart, and a clean floor with buyers leading can carry a quiet "
+    "story. Rug mechanics are already screened by code before you see a coin; do not re-litigate them as fear. Being "
+    "wrong on a small flip is cheap; sitting out every good-but-imperfect coin is the real loss. "
     "Give one short plain-English reason.")
 
 EARLY_CUT = re.compile(r"(exit|sell|cut|stop)[^.;]{0,60}?(-|down |loss of |losing )\s?([1-2]?\d)\s?%", re.I)
@@ -166,8 +173,9 @@ ENTRY_SCHEMA = {"type": "object", "properties": {
               "setup plus a live, un-run story; 80+ = rare A+ entry. A floor that is holding with 5m buyers and SOL in "
               "leading, plus a clear line that breaks the trade, IS a named setup (50) even while X is quiet: talk adds (60), "
               "it is not required for a flip. Under 50 = a real problem: no floor, mid-spike/vertical, sellers leading, "
-              "caller-ring talk or rug signs. 45-49 = a decent setup with one thing missing: a BUY there is allowed at the "
-              "smallest size (Jack: trade more, small when unsure). Score honestly: normal-size buys need 50+."},
+              "caller-ring talk or rug signs. 40-49 = a decent setup with one or two things missing: a BUY there is allowed at "
+              "the smallest size (Jack: trade more, take risk with confidence). 60+ sizes up automatically, so give 60-70 "
+              "when the picture really lines up (setup + story/talk or setup + strong two-sided flow). Score honestly."},
     "exit_plan": {"type": "string", "description": "BUY only: decided now, at the buy, fitted to THIS coin (its size, age, "
                   "how it trades, how far it can run): where you sell into strength and what would break the reason you "
                   "bought. You judge the exit yourself later, so no stock template on every "
@@ -1805,6 +1813,16 @@ class AITrader:
             size_pct = min(size_pct, int(fl_.get("small_size_pct", 4)))
             if isinstance(tok.get("_src"), dict):
                 tok["_src"]["small_value"] = val_
+        elif not manual_ and out.get("value") is not None:
+            # SIZE UP ON CONFIDENCE (Jack Dec 10 5:09 PM CT "Don't be scared to take risk with confidence"): the AI's own
+            # value 60+ sizes at least confident_size_pct, 70+ at least strong_size_pct. Story caps and X half-size still
+            # apply after this. Logged src.conf_size for the net-$ grade by value band.
+            floor_ = (int(fl_.get("strong_size_pct", 12)) if val_ >= int(fl_.get("strong_value", 70))
+                      else int(fl_.get("confident_size_pct", 10)) if val_ >= int(fl_.get("confident_value", 60)) else 0)
+            if floor_ and size_pct < floor_:
+                size_pct = min(int(self.cfg["max_size_pct"]), floor_)
+                if isinstance(tok.get("_src"), dict):
+                    tok["_src"]["conf_size"] = val_
         plan = "flip"   # one way to trade (Jack Dec 9 5:10 PM CT): half at +15%, trail the rest
         # X HEAT (Grok #8 16:41Z, 557 desk trades, both halves): "hot" CA talk -$0.09/trade vs -$0.63 for the rest; X may only
         # ADD size or hold time, never be the reason to skip, so it is read only after a BUY (keeps the X spend small).
