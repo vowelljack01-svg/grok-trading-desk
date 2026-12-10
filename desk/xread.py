@@ -200,7 +200,19 @@ def early_authors(mint, since_ts, cfg=None, fetch=None, now=None, until_ts=None)
         texts.append(f"@{a}: {t[:160]}")
         if len(texts) >= int(c.get("texts_max", 6)):
             break
-    out = {"texts": texts, "heat": heat, "heat_complete": bool(window_covered), "last5": last5, "peak5": peak5, "authors": len(handles), "posts": len(tweets), "more": bool(d.get("has_next_page")), "sample": handles[:8],
+    # NEWS TELL (Grok #8 14:31Z): links in the coin's posts to non-crypto domains (news, YouTube, TikTok, gov) = riding news.
+    skip_ = ("dexscreener", "pump.fun", "t.me", "x.com", "twitter.com", "birdeye", "solscan", "gmgn", "photon", "axiom",
+             "bullx", "jup.ag", "raydium", "t.co", "dextools", "geckoterminal", "coingecko", "telegram")
+    news = set()
+    for tw in tweets:
+        for u in ((tw.get("entities") or {}).get("urls") or []):
+            url = str(u.get("expanded_url") or u.get("url") or "").lower()
+            dom = url.split("//", 1)[-1].split("/", 1)[0].removeprefix("www.")
+            if dom and not any(k in dom for k in skip_):
+                news.add(dom)
+    first_ts = min(first.values()) if first else None
+    out = {"texts": texts, "news_domains": sorted(news)[:5],
+           "first_post_min_ago": round((end - first_ts) / 60, 1) if first_ts else None, "heat": heat, "heat_complete": bool(window_covered), "last5": last5, "peak5": peak5, "authors": len(handles), "posts": len(tweets), "more": bool(d.get("has_next_page")), "sample": handles[:8],
            "new_10m": new10, "retweets": sum(1 for tw in tweets if tw.get("retweeted_tweet")), "rt_origs": len(orig - {None}), "growth_ok": bool(window_covered), "pages": pages}
     with _LOCK:
         _CACHE[mint] = (now, out)

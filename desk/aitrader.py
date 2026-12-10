@@ -113,7 +113,8 @@ SYSTEM = (
     "new coin is normal: judge the name and idea then. dex_paid = someone paid for the DexScreener profile (commitment). "
     "Conviction first: a strong story is the reason to own it; then your job is a good entry, not reacting to % swings. "
     "Score story_score on the story alone: new idea or done before (copies of a running coin score low), on today's news or "
-    "meta, funny and easy for people to meme, and NOT run yet (a great story already up 10x is late). A strong story that "
+    "meta (story.x.news_domains = posts linking news/YouTube/TikTok, or several people quoting the same headline), "
+    "funny and easy for people to meme, and NOT run yet (a great story already up 10x is late). A strong story that "
     "hasn't run is mode conviction_hold (Jack: 'you can get 2, 3, 4x out of that ... that's where you really win'); "
     "otherwise flip. "
     "Give one short plain-English reason.")
@@ -1112,7 +1113,8 @@ class AITrader:
         xs_ = self._x_heat(tok) if self.cfg.get("story_read", True) else None
         snap["story"] = {"name": tok.get("name"), "symbol": tok.get("symbol"), "socials": tok.get("socials"),
                          "website": tok.get("website"), "dex_paid": bool(tok.get("dex_paid")), "boosts": tok.get("boosts"),
-                         "x": ({k: xs_.get(k) for k in ("heat", "authors", "posts", "texts")} if xs_ else "no X read")}
+                         "x": ({k: xs_.get(k) for k in ("heat", "authors", "posts", "texts", "news_domains", "first_post_min_ago")}
+                               if xs_ else "no X read")}
         try:
             c1_ = float(tok.get("chg_1h") or 0)
         except (TypeError, ValueError):
@@ -1272,9 +1274,15 @@ class AITrader:
             ss_ = 0
         st_cfg = self.cfg.get("story") or {}
         mode_ = "conviction_hold" if (out.get("mode") == "conviction_hold" and ss_ >= int(st_cfg.get("hold_min", 70))) else "flip"
+        if mode_ == "conviction_hold" and xs_ and xs_.get("heat") == "past_half_life":
+            # LATE STORY (Grok #8 14:31Z, 557 rules-desk trades: past half-life ran +20% 14.9% vs 22.6%): flip only, same size
+            mode_ = "flip"
+            tok["_story_late"] = True
         if mode_ == "conviction_hold":
             size_pct = min(size_pct, int(st_cfg.get("max_size_pct", 10)))
-        tok["_story"] = {"score": ss_, "mode": mode_, "asked": out.get("mode"), "why": str(out.get("story_why") or "")[:200]}
+        tok["_story"] = {"score": ss_, "mode": mode_, "asked": out.get("mode"), "why": str(out.get("story_why") or "")[:200],
+                         "late": bool(tok.get("_story_late")), "news": (xs_ or {}).get("news_domains"),
+                         "first_post_min_ago": (xs_ or {}).get("first_post_min_ago"), "mcap0": tok.get("mcap")}
         tok["_exit_plan"] = str(out.get("exit_plan") or "")[:200]
         tok["_reoffer"] = int(reoffer)
         if self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"), dev_seller=dev_seller,
@@ -1468,7 +1476,8 @@ class AITrader:
             xr = xread.early_authors(tok["mint"], time.time() - (age + 120) * 60, cfg)
             if not xr:
                 return None
-            return {k: xr.get(k) for k in ("heat", "last5", "peak5", "posts", "authors", "new_10m", "texts")}
+            return {k: xr.get(k) for k in ("heat", "last5", "peak5", "posts", "authors", "new_10m", "texts", "news_domains",
+                                           "first_post_min_ago")}
         except Exception:
             log.exception("ai x read failed")
             return None

@@ -46,3 +46,11 @@ def test_launch_block_passes_pump_graduate_with_bigger_meteora_pool():
     assert launch_block(ok) is None
     vanity = dict(ok, origin=["mint suffix 'pump'"])
     assert launch_block(vanity)
+
+
+def test_xread_news_domains_and_first_post_age():
+    tw = [{"author": {"userName": "a"}, "text": "Fauci lol", "createdAt": "Thu Dec 10 13:50:00 +0000 2026",
+           "entities": {"urls": [{"expanded_url": "https://www.nytimes.com/2026/12/10/fauci"},
+                                 {"expanded_url": "https://dexscreener.com/solana/x"}]}}]
+    out = xread.early_authors("MINTnews1", 0, {}, fetch=lambda q, *a: {"tweets": tw}, now=1796911800 + 600)
+    assert out["news_domains"] == ["nytimes.com"] and out["first_post_min_ago"] is not None
