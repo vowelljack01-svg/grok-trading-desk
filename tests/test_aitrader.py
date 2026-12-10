@@ -1012,6 +1012,7 @@ def test_x_hot_lifts_a_borderline_call_over_the_bar(desk, monkeypatch):
     ai._x_heat = lambda tok: {"heat": "ordinary"}
     ai._entry(dict(TOK, _src={"signal": "scan", "call_score": 70}), {"coin": {}})
     assert not ai.state["open"]                                   # 70 < 75, X not hot: shadow only
-    ai._x_heat = lambda tok: {"heat": "hot"}
+    ai._x_heat = lambda tok: {"heat": "hot_unverified"}
     ai._entry(dict(TOK, _src={"signal": "scan", "call_score": 70}), {"coin": {}})
-    assert "AIm1nt" in ai.state["open"] and ai.state["open"]["AIm1nt"]["src"]["x_hot"] == 10
+    p = ai.state["open"]["AIm1nt"]
+    assert p["src"]["x_hot"] == 10 and p["src"]["x_hot_heat"] == "hot_unverified" and "hot_unverified X" in p["half"]
