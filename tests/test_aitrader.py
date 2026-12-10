@@ -37,7 +37,7 @@ def _ai(desk, monkeypatch, bodies):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
     # most tests have no stream tape for their coin; the blind-buy block has its own test below
     ai = AITrader(desk, {"ai_trader": {"every_min": 0.0, "first_check_min": 0.0, "followup_gap_s": 0,
-                                       "rug_screen": {"need_tape": False},
+                                       "rug_screen": {"need_tape": False, "pump_only": False},
                                        "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 200,
                                                       "reread_s": 1800, "only": False},
                                        # exits act on every tick in tests; the per-coin clock has its own test
@@ -45,7 +45,11 @@ def _ai(desk, monkeypatch, bodies):
                                        # legacy code-exit tests; the exit judge has its own tests
                                        "exit_judge": {"on": False},
                                        # entry-path tests use generic coins; the big/old skip has its own test
-                                       "big_old_skip": False}})
+                                       "big_old_skip": False,
+                                       # legacy % gates keep their own tests; live default hands them to the AI as notes
+                                       "size_code_soft": True,
+                                       "pump_watch": {"on": True, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0,
+                                                      "micro_mcap": 30000}}})
     ai.client = _Client(bodies)
     ai._start = lambda: None   # run jobs inline in tests
     return ai

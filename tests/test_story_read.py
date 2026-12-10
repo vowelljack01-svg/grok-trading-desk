@@ -16,3 +16,18 @@ def test_micro_cap_run_is_not_late_and_dex_paid_scores():
     _, p_big = callscore.score(dict(base, mcap=500000))
     assert "late" not in p_small and p_small.get("dex_paid") == 10
     assert p_big.get("late") == -10
+
+
+def test_soft_cautions_go_to_the_ai_not_a_code_halving():
+    from desk.aitrader import DEFAULTS
+    assert DEFAULTS["size_code_soft"] is False and DEFAULTS["pump_watch"]["on"] is False
+
+
+def test_launch_block_pump_fun_only():
+    from desk.aitrader import launch_block
+    assert launch_block({"mint": "A5uLjxNRJEJeR7gUGYGJJePXkFC6Wijq7neJnh3s5AaL"})            # not a pump.fun mint
+    assert launch_block({"mint": "2Bt4xxpump", "stage": "bonding_curve",
+                         "_src": {"found_by": "pumpportal:migration"}})                       # ATT: dead curve price
+    assert launch_block({"mint": "Xpump", "stage": "graduated", "liq_usd": 40})              # no liquidity
+    assert launch_block({"mint": "Xpump", "stage": "graduated", "liq_usd": 40000}) is None
+    assert launch_block({"mint": "Xpump", "stage": "bonding_curve", "_src": {"found_by": "dexscreener:search"}}) is None
