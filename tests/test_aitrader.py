@@ -43,7 +43,9 @@ def _ai(desk, monkeypatch, bodies):
                                        # exits act on every tick in tests; the per-coin clock has its own test
                                        "exit_clock": {"big_mcap": 300000, "old_min": 360, "slow_s": 1e-6, "normal_s": 1e-6},
                                        # legacy code-exit tests; the exit judge has its own tests
-                                       "exit_judge": {"on": False}}})
+                                       "exit_judge": {"on": False},
+                                       # entry-path tests use generic coins; the big/old skip has its own test
+                                       "big_old_skip": False}})
     ai.client = _Client(bodies)
     ai._start = lambda: None   # run jobs inline in tests
     return ai
@@ -1006,6 +1008,20 @@ def test_fresh_only_mode_shadows_old_paths(desk, monkeypatch):
     assert not ai.state["open"] and not ai.client.calls      # old path: logged only, no AI call, no buy
     ai._entry(dict(TOK, _src={"signal": "manual"}), {"coin": {}})
     assert "AIm1nt" in ai.state["open"]                        # Jack's manual buys still go through
+
+
+def test_big_old_coins_are_not_quick_flipped(desk, monkeypatch):
+    # Jack Dec 10 7:48 AM CT: Quantum Pepe / Pois are holds for hours or days, not quick flips
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 8, "watch_for": "", "rules_used": [], "value": 60,
+                                  "exit_plan": "x", "reason": "x"}])
+    ai.cfg["big_old_skip"] = True
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    ai._entry(dict(TOK, mcap=1_200_000, pair_age_min=30, _src={"signal": "scan", "call_score": 85}), {"coin": {}})
+    ai._entry(dict(TOK, mcap=50_000, pair_age_min=900, _src={"signal": "scan", "call_score": 85}), {"coin": {}})
+    assert not ai.state["open"] and not ai.client.calls       # big or old: logged only, no AI call
+    ai._entry(dict(TOK, mcap=50_000, pair_age_min=30, _src={"signal": "scan", "call_score": 85}), {"coin": {}})
+    assert "AIm1nt" in ai.state["open"]
 
 
 def test_x_hot_lifts_a_borderline_call_over_the_bar(desk, monkeypatch):
