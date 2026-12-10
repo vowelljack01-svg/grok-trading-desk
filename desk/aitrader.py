@@ -1119,7 +1119,12 @@ class AITrader:
                 tok["_src"] = dict(tok.get("_src") or {}, call_score=sc_, x_hot=10, x_hot_heat=xh_.get("heat"))
         # VOLUME (Jack Dec 10 7:43 AM CT "we should never not be trading"): the bar was 75 and the AI saw 4 calls in 23 min
         # (65 shadowed). At 45 the AI sees most vetted calls and judges each from the whole picture; shadow logs the rest.
-        if (fl_.get("only") and not fresh_call and not (sc_ is not None and sc_ >= best)
+        # WATCHED COINS GET ASKED (Jack Dec 10 10:07 AM CT "Come on": durio ran +221% while its 6 watch looks, momentum
+        # triggers like "29 SOL bought in 30 s, pool holding", all died here as AI_SHADOW_PATH: a watch re-offer carries no
+        # call_score. 48 watch looks shadowed 14:15-16:07Z incl. durio, QTC +52%, Calypso). A watch look is the momentum
+        # moment we watched for: the AI judges it; rug screen, big/old and the value>=50 + setup gate still apply.
+        watch_ok = fl_.get("watch_asks", True) and (tok.get("_src") or {}).get("signal") == "watch_entry"
+        if (fl_.get("only") and not fresh_call and not watch_ok and not (sc_ is not None and sc_ >= best)
                 and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
             log.info("AI_SHADOW_PATH %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"),
                                                       "signal": (tok.get("_src") or {}).get("signal"), "price": tok.get("price_usd"),
