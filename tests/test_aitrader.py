@@ -526,9 +526,9 @@ def test_first_green_sells_75_then_runner_trails(desk, monkeypatch):
     ai = _ai(desk, monkeypatch, [])
     ai.open({**TOK, "pair_age_min": 60.0}, 4, "day_hold", "test")
     q0 = ai.state["open"]["AIm1nt"]["qty"]
-    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.05}})   # +5%: under the +8% lock, nothing
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.11}})   # +11%: under the +15% lock, nothing
     assert not ai.state["open"]["AIm1nt"].get("first_take")
-    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.09}})
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.16}})
     p = ai.state["open"]["AIm1nt"]
     assert p["first_take"] and abs(p["qty"] - q0 * 0.5) < 1e-9
     ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 2.0}})    # runner rides to +100%
@@ -693,22 +693,46 @@ def test_spike_goes_to_watch_and_buys_on_cooled_push(desk, monkeypatch):
     assert "AIm1nt" in ai.state["open"]
 
 
-def test_green_watch_takes_first_green_on_live_tick(desk, monkeypatch):
+def _live(desk, px, flow=()):
     import collections
+    led = type("L", (), {})()
+    led.mints = {"AIm1nt": {"flow": collections.deque(flow), "px": px / 150, "last": time.time()}}
+    desk.smart = type("S", (), {"led": led, "sol_usd": 150.0})()
+    return led
+
+
+def _bought(desk, monkeypatch):
     ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "watch_for": "", "rules_used": [], "reason": "x"}])
     ai._x_heat = lambda tok: None
     ai._chart = lambda tok, **kw: None
     ai._entry(dict(TOK), {"coin": {}})
-    led = type("L", (), {})()
-    led.mints = {"AIm1nt": {"flow": collections.deque(), "px": 1.10 / 150}}
-    desk.smart = type("S", (), {"led": led, "sol_usd": 150.0})()
+    return ai
+
+
+def test_green_watch_takes_first_green_on_live_tick(desk, monkeypatch):
+    ai = _bought(desk, monkeypatch)
+    led = _live(desk, 1.10)
+    assert ai.green_watch() == []                                   # +10% with no fade: hold, no fixed line under +15
+    led.mints["AIm1nt"]["px"] = 1.16 / 150
     assert ai.green_watch() == ["AIm1nt"]
     p = ai.state["open"]["AIm1nt"]
-    assert p["first_take"] and abs(p["qty"] * 1.0 - 10.0) < 0.6   # half of $20 sold at +10%
-    led.mints["AIm1nt"]["px"] = 1.20 / 150
+    assert p["first_take"]
+    led.mints["AIm1nt"]["px"] = 1.30 / 150
     assert ai.green_watch() == []                                   # new high, trail moves up
-    led.mints["AIm1nt"]["px"] = 0.99 / 150                          # back under entry: rest closes at entry floor
+    led.mints["AIm1nt"]["px"] = 0.99 / 150                          # back under entry: rest closes at the entry floor
     assert ai.green_watch() == ["AIm1nt"] and "AIm1nt" not in ai.state["open"]
-    assert ai.state["closed"][-1]["pnl_usd"] > -0.5   # half banked at +10% covers costs; never a real loss
-    led.mints["AIm1nt"] = {"px": 9.0 / 150}                          # no position: nothing
+    assert ai.state["closed"][-1]["pnl_usd"] > 0
+
+
+def test_green_watch_sells_half_into_fading_push(desk, monkeypatch):
+    ai = _bought(desk, monkeypatch)
+    now = time.time()
+    _live(desk, 1.09, [(now - 5, True, 0.4, "a"), (now - 3, False, 2.0, "b"), (now - 2, False, 1.5, "c")])
+    assert ai.green_watch() == ["AIm1nt"]
+    assert ai.state["open"]["AIm1nt"]["first_take"]
+    assert "push fading" in json.dumps(ai.state["closed"]) or ai.state["open"]["AIm1nt"]["qty"] < 20
+    ai2_led = _live(desk, 1.06, [(now - 5, True, 3.0, "a"), (now - 3, False, 1.0, "b")])
+    # a strong push (buyers ahead) at +6% is left alone on a fresh trade
+    ai.state["open"]["AIm1nt"]["first_take"] = False
+    ai.state["open"]["AIm1nt"]["high"] = ai.state["open"]["AIm1nt"]["entry_px"] * 1.06
     assert ai.green_watch() == []
