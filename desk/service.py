@@ -370,8 +370,8 @@ class Desk:
                  (" [" + ", ".join(f"{t['symbol']}:{t['stage']}" for t in opened) + "]") if opened else "", len(errs))
         if self.cycle_no % 5 == 0:   # CALL FUNNEL: calls held back in _ai_call since the last line
             log.info("CALL_FUNNEL %s", json.dumps({k[12:]: getattr(self, k, 0) for k in (
-                "stats_calls_cooling", "stats_calls_swarm", "stats_calls_lowscore", "stats_calls_pace")}))
-            for k in ("stats_calls_cooling", "stats_calls_swarm", "stats_calls_lowscore", "stats_calls_pace"):
+                "stats_calls_cooling", "stats_calls_swarm", "stats_calls_lowscore", "stats_calls_pace", "stats_calls_spike_watch")}))
+            for k in ("stats_calls_cooling", "stats_calls_swarm", "stats_calls_lowscore", "stats_calls_pace", "stats_calls_spike_watch"):
                 setattr(self, k, 0)
         if self.cycle_no % 50 == 0:
             days = self.cfg["timing"]["snapshot_retention_days"]
@@ -441,6 +441,8 @@ class Desk:
             c5 = tok.get("chg_5m")
             if cap is not None and c5 is not None and c5 >= cap and (c.signal or {}).get("source") not in ("manual", "desk_call"):
                 self.stats_calls_cooling = getattr(self, "stats_calls_cooling", 0) + 1
+                if ai.watch_spike(tok, {"signal": (c.signal or {}).get("source") or "scan", "text": str((c.signal or {}).get("text") or "")[:140]}):
+                    self.stats_calls_spike_watch = getattr(self, "stats_calls_spike_watch", 0) + 1
                 return
             hold = getattr(sk, "holders", None) or {}
             hk = ("top1_pct", "top10_pct", "total_holders", "creator_pct", "creator_tokens", "insider_holders", "warn_risks")
