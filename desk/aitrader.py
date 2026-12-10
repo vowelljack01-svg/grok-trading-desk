@@ -287,6 +287,22 @@ def tape_view(desk, mint, now=None):
     if dev:
         if dp:
             out["dev"] = {"bought_sol": round(dp.get("bs", 0.0), 2), "sold_sol": round(dp.get("ss", 0.0), 2)}
+            ls = dp.get("last_sell")
+            if dp.get("bt") and ls:
+                # DEV EXIT SURVIVOR (Jack Dec 10 3:04 PM CT, Eisenkot: blocked at ~$5k for "dev sold more than bought", then
+                # +1,000% in 30 min): how much of the dev's bag is gone, and what the crowd did AFTER the dev's last sell.
+                ab = asl = 0.0
+                aw = set()
+                for ts, buy, sol, w in flow:
+                    if ts > ls and w != dev:
+                        if buy:
+                            ab += sol
+                            aw.add(w)
+                        else:
+                            asl += sol
+                out["dev"].update({"sold_tok_frac": round(min(1.0, dp.get("st", 0.0) / dp["bt"]), 3),
+                                   "since_last_sell_s": round(now - ls, 1),
+                                   "after": {"buyers": len(aw), "sol_bought": round(ab, 2), "sol_sold": round(asl, 2)}})
         elif st.get("create"):
             out["dev"] = "no dev buy seen"
     return out
@@ -391,8 +407,16 @@ def rug_block(tv, soft=None, rb=None):
     dv = tv.get("dev") if isinstance(tv.get("dev"), dict) else {}
     b, sd = float(dv.get("bought_sol") or 0), float(dv.get("sold_sol") or 0)
     if sd > 0.05 and sd > b:
-        return f"dev sold more than they bought ({sd:.2f} vs {b:.2f} SOL)"
-    if b >= float(rb["dev_bag_sol"]):
+        aft = dv.get("after") if isinstance(dv.get("after"), dict) else {}
+        if (rb.get("dev_exit_ok", True) and float(dv.get("sold_tok_frac") or 0) >= float(rb.get("dev_exit_frac", 0.95))
+                and float(dv.get("since_last_sell_s") or 0) >= float(rb.get("dev_exit_wait_s", 180))
+                and int(aft.get("buyers") or 0) >= int(rb.get("dev_exit_buyers", 15))
+                and float(aft.get("sol_bought") or 0) > float(aft.get("sol_sold") or 0)):
+            # Dev is out (no bag left to dump) and the crowd kept buying after: not a rug in progress. The AI decides.
+            tv["dev_exit_survivor"] = True
+        else:
+            return f"dev sold more than they bought ({sd:.2f} vs {b:.2f} SOL)"
+    if b >= float(rb["dev_bag_sol"]) and not tv.get("dev_exit_survivor"):
         return f"dev bought {b:.1f} SOL (dev holds a big bag)"
     f5 = tv.get("5m") if isinstance(tv.get("5m"), dict) else {}
     nb, ns = f5.get("buyers") or 0, f5.get("sellers") or 0
@@ -1230,7 +1254,9 @@ class AITrader:
             self._nope("rug_screen")
             with self.lock:
                 self.state["watch"].pop(tok.get("mint"), None)
-            log.info("AI_RUG_BLOCK %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "why": why_rug}))
+            log.info("AI_RUG_BLOCK %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "why": why_rug,
+                                                    "dev": (snap.get("live_tape") or {}).get("dev")
+                                                    if isinstance(snap.get("live_tape"), dict) else None}))
             if why_rug.startswith("no live tape"):
                 self._pool_watch(tok)   # shadow: watch the pool so blind coins can get a tape (desk/poolwatch.py)
             return
@@ -1478,6 +1504,19 @@ class AITrader:
         # DUST BUYERS (PQC Dec 10 20:25Z: "53 distinct buyers, 1.87 SOL in" = 0.035 SOL each, 1,476 buys vs 75 sells in 5m:
         # a volume bot, not demand; bought on flip_path, -19% in 2.5 min). 20+ buyers averaging under 0.1 SOL is not
         # "buyers leading": no flip path, and the AI is told what it is.
+        lt_ = snap.get("live_tape") if isinstance(snap.get("live_tape"), dict) else {}
+        if lt_.get("dev_exit_survivor"):
+            # DEV EXIT SURVIVOR (Eisenkot Dec 10): the dev sold the whole bag and the crowd kept buying after. Logged on
+            # src.dev_exit for the net-$ grade against the 30 dev-sold blocks (4 hit +15% first vs 23 hit -15% first).
+            dv_ = lt_.get("dev") or {}
+            af_ = dv_.get("after") or {}
+            if isinstance(tok.get("_src"), dict):
+                tok["_src"]["dev_exit"] = True
+            notes_.append(f"DEV EXITED: the dev sold {float(dv_.get('sold_tok_frac') or 0):.0%} of their bag "
+                          f"{float(dv_.get('since_last_sell_s') or 0) / 60:.0f} min ago and the crowd kept buying after "
+                          f"({af_.get('buyers')} buyers, {af_.get('sol_bought')} SOL in vs {af_.get('sol_sold')} out). "
+                          "There is no dev bag left to dump. Most dev-sold coins still die, so judge whether real demand "
+                          "is carrying it on its own, and size small unless the story is strong.")
         try:
             t5_ = ((snap.get("live_tape") or {}).get("5m") or {})
             nb_, sb_ = int(t5_.get("buyers") or 0), float(t5_.get("sol_bought") or 0)
@@ -1652,7 +1691,7 @@ class AITrader:
         # DEV NET SELLER lane removed (Dec 10 11 AM CT, Grok #8 17:04Z): rug_block stops every dev who sold more than they
         # bought before this point, so the 4% lane could never run. Graded: 30 blocked coins, 4 hit +15% first vs 23 hit
         # -15% first. dev_seller stays on trades as an always-false column for the trade log.
-        dev_seller = False
+        dev_seller = bool((snap.get("live_tape") or {}).get("dev_exit_survivor")) if isinstance(snap.get("live_tape"), dict) else False
         tok["_rules_used"] = [str(r)[:12] for r in (out.get("rules_used") or [])][:6]
         # VALUE + EXIT PLAN AT THE BUY (Jack Dec 10 7:20 AM CT: the bot sees X, chart, holders and flow at once, puts a
         # value on the coin, calls the entry and already knows how it gets out). Logged for grading by value bucket.
