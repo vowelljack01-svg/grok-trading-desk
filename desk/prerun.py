@@ -19,7 +19,7 @@ from .coinstudy import _stream, _ts, bucket
 
 log = logging.getLogger("desk.prerun")
 
-FLAG = "prerun_study_dec10_v3"   # v2: + $ EV per bucket from a simulated trade at each read
+FLAG = "prerun_study_dec10_v4"   # v2: + $ EV per bucket from a simulated trade at each read
 COLS = ["mint", "symbol", "ts", "stage", "price", "mcap", "liq", "vol_5m", "vol_1h", "chg_5m", "chg_1h",
         "buys_5m", "sells_5m", "pair_age_min"]
 
@@ -113,17 +113,19 @@ def sim(L, i, cut=-15.0, take=15.0, trail=15.0, max_min=120.0, cost=4.3, wide_af
     p0, t0 = L[i]["px"], L[i]["t"]
     hi, half = p0, False
     got = 0.0
+    last_r = 0.0
     for j in range(i + 1, len(L)):
         p, t = L[j]["px"], L[j]["t"]
         r = (p / p0 - 1) * 100
         if t - t0 > max_min * 60:
-            return (got + (0.5 if half else 1.0) * r) - cost
+            return (got + (0.5 if half else 1.0) * last_r) - cost   # last read inside the horizon (Grok)
+        last_r = r
         hi = max(hi, p)
         if not half:
             if r <= cut:
                 return r - cost
             if r >= take:
-                half, got = True, 0.5 * r
+                half, got = True, 0.5 * min(r, take)   # the live bot sells half on the tick that crosses +15 (Grok)
                 continue
         else:
             tr = wide_trail if (wide_after is not None and (hi / p0 - 1) * 100 >= wide_after) else trail
