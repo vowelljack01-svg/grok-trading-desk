@@ -1067,3 +1067,10 @@ def test_exit_judge_turns_code_signals_into_ai_asks(desk, monkeypatch):
     # rug safety stays automatic
     p["last_px"] = p["entry_px"] * 0.4
     assert ai._safety(p, {"liq_usd": None}, time.time()).startswith("safety: rug floor")
+
+
+def test_catastrophe_floor_is_code_not_judged(desk, monkeypatch):
+    ai = _bought(desk, monkeypatch)
+    ai.cfg["exit_judge"] = {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}
+    led = _live(desk, 0.60)
+    assert _tick(ai, led, 0.60) == ["AIm1nt"] and "catastrophe floor" in ai.state["closed"][-1]["exit_reason"]
