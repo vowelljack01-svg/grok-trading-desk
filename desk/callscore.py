@@ -64,6 +64,13 @@ def score(tok, holders=None, tape=None):
         if int(s30.get("buyers") or 0) >= 6 and int(s30.get("buyers") or 0) > int(s30.get("sellers") or 0):
             parts["live_lead"] = 5
     c1 = _f(t.get("chg_1h"))
+    mc_ = _f(t.get("mcap"))
+    if mc_ is not None and 0 < mc_ < 30000:
+        # MICRO CAPS SWING (Jack Dec 10 7:54 AM CT): $5k -> $20k is +300% and not a top, so no 'late'/'pumped' under $30k
+        c1 = None
+    if t.get("dex_paid"):
+        # DEX PAID (Jack Dec 10 7:56 AM CT, TOEVID19): a paid DexScreener profile = the team spent money on the coin
+        parts["dex_paid"] = 10
     if c1 is not None and c1 > 300:
         parts["late"] = -10
     elif c1 is not None and c1 >= 100:

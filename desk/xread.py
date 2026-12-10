@@ -186,7 +186,21 @@ def early_authors(mint, since_ts, cfg=None, fetch=None, now=None, until_ts=None)
         "past_half_life" if peak5 >= 4 and last5 < 0.25 * peak5 else ("none" if not pts else "ordinary")
     if heat == "hot" and not window_covered:   # truncated newest-first read: the real peak may be older and bigger (Grok 11:55Z)
         heat = "hot_unverified"
-    out = {"heat": heat, "heat_complete": bool(window_covered), "last5": last5, "peak5": peak5, "authors": len(handles), "posts": len(tweets), "more": bool(d.get("has_next_page")), "sample": handles[:8],
+    # STORY TEXT (Jack Dec 10 7:53 AM CT "find the sentiment and look at it on X ... what's funny ... the news of it"): the
+    # newest original posts, one per author, so the AI can read the meme/narrative itself, not just counts.
+    texts, seen_ = [], set()
+    for tw in tweets:
+        if tw.get("retweeted_tweet"):
+            continue
+        a = (tw.get("author") or {}).get("userName") or "?"
+        t = " ".join(str(tw.get("text") or "").split())
+        if not t or a in seen_:
+            continue
+        seen_.add(a)
+        texts.append(f"@{a}: {t[:160]}")
+        if len(texts) >= int(c.get("texts_max", 6)):
+            break
+    out = {"texts": texts, "heat": heat, "heat_complete": bool(window_covered), "last5": last5, "peak5": peak5, "authors": len(handles), "posts": len(tweets), "more": bool(d.get("has_next_page")), "sample": handles[:8],
            "new_10m": new10, "retweets": sum(1 for tw in tweets if tw.get("retweeted_tweet")), "rt_origs": len(orig - {None}), "growth_ok": bool(window_covered), "pages": pages}
     with _LOCK:
         _CACHE[mint] = (now, out)
