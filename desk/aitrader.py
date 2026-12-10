@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 1.20, "monthly_usd": 36.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 10.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "watch_min": 90.0, "watch_looks": 5, "watch_gap_s": 180, "watch_max": 40, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.5, "runner_trail_pct": 15.0, "stale_min": 10.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 40, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -1307,6 +1307,15 @@ class AITrader:
                     p["first_take"], p["last_px"] = True, live
                     act = (f"push fading at +{pct:.0f}%: sold {int(self.cfg['first_take_frac'] * 100)}% into it ({fade})",
                            float(self.cfg["first_take_frac"]))
+                elif (not p.get("first_take") and self.cfg.get("protect_arm_pct") is not None
+                      and (p["high"] / p["entry_px"] - 1) * 100 >= float(self.cfg["protect_arm_pct"])
+                      and (down / p["entry_px"] - 1) * 100 <= float(self.cfg.get("protect_floor_pct") or 0.0)):
+                    # GREEN NEVER GOES RED (Dec 10 overnight 02:06-11:53Z: 142 trades -$200.75; 57 trades peaked +2..15%
+                    # without reaching the +15% take and closed at about -15% avg = -$141.68, the biggest leak). Not a
+                    # trim below +15% (Jack Dec 9 7:43 PM CT): it is a floor. Once a trade has been +8%, two prints back
+                    # at entry close it, instead of riding down to the -15% cut or the rug floor.
+                    p["last_px"] = live
+                    act = (f"protect: was +{(p['high'] / p['entry_px'] - 1) * 100:.0f}%, back to entry on the live tape", 1.0)
                 elif (not p.get("first_take") and p.get("stage0") == "bonding_curve"
                       and self.cfg.get("curve_cut_pct") is not None
                       and (down / p["entry_px"] - 1) * 100 <= float(self.cfg["curve_cut_pct"])):

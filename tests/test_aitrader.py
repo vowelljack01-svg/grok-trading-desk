@@ -841,3 +841,15 @@ def test_buyer_burst_goes_in_at_half_size(desk, monkeypatch):
     ai._entry(dict(TOK), {"coin": {}})
     p = ai.state["open"]["AIm1nt"]
     assert abs(p["size_usd"] - 10.0) < 0.01 and "burst" in p["half"][0]
+
+
+def test_green_watch_protects_a_trade_that_was_plus_8(desk, monkeypatch):
+    # Dec 10 overnight: 57 trades peaked +2..15% (no +15% take) and closed near -15% = -$141.68
+    ai = _bought(desk, monkeypatch)
+    led = _live(desk, 1.05)
+    assert _tick(ai, led, 1.05) == []                  # +5%: hold
+    assert _tick(ai, led, 1.01) == []                  # back near entry but never +8: still hold
+    assert _tick(ai, led, 1.09) == []                  # +9%: hold (no trim under +15)
+    assert _tick(ai, led, 1.03) == []                  # pulling back, still green: hold
+    assert _tick(ai, led, 0.995) == ["AIm1nt"] and "AIm1nt" not in ai.state["open"]
+    assert ai.state["closed"][-1]["exit_reason"].startswith("protect: was +9%")
