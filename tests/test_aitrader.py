@@ -131,7 +131,7 @@ def test_prompt_says_skip_the_vertical_candle():
     assert "Never buy the vertical candle" in SYSTEM and "SKIP" in SYSTEM
 
 
-def test_dev_seller_on_young_coin_is_smallest_and_sold_on_next_dev_sell(desk, monkeypatch):
+def test_dev_net_seller_is_rug_blocked(desk, monkeypatch):
     import collections
     now = time.time()
     led = type("L", (), {})()

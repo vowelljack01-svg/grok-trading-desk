@@ -1528,12 +1528,10 @@ class AITrader:
             # RE-BUY OF A LOSER (Grok #8 02:23Z): repeat buys of the same mint Dec 9 = 20 trades -$63.58; Cupsey bought 4x
             # (-$36.38), the last 2 after it had rug-dumped on us. Not a skip (Jack: trade better, not less): half size.
             half.append("re-buy of a coin that lost for us")
-        # DEV NET SELLER on a young coin (Grok #8 17:04Z): not a skip (Jack: trade better, not less) but the smallest,
-        # shortest trade, and the next dev sell closes it. Graded at day end by dev_net_sol, both halves.
-        dn = _dev_net(snap.get("live_tape"))
-        dev_seller = dn is not None and dn < 0 and float(tok.get("pair_age_min") or 99) < 10
-        if dev_seller:
-            size_pct = 4
+        # DEV NET SELLER lane removed (Dec 10 11 AM CT, Grok #8 17:04Z): rug_block stops every dev who sold more than they
+        # bought before this point, so the 4% lane could never run. Graded: 30 blocked coins, 4 hit +15% first vs 23 hit
+        # -15% first. dev_seller stays on trades as an always-false column for the trade log.
+        dev_seller = False
         tok["_rules_used"] = [str(r)[:12] for r in (out.get("rules_used") or [])][:6]
         # VALUE + EXIT PLAN AT THE BUY (Jack Dec 10 7:20 AM CT: the bot sees X, chart, holders and flow at once, puts a
         # value on the coin, calls the entry and already knows how it gets out). Logged for grading by value bucket.
@@ -2387,10 +2385,6 @@ class AITrader:
                     p0["x_now"] = xn_
             snap["story"] = {"name": p0.get("name"), "symbol": p0.get("symbol"),
                              "x_now": p0.get("x_now") or "no fresh X read"}
-            d1 = ((tv or {}).get("dev") or {}) if isinstance((tv or {}).get("dev"), dict) else {}
-            if p0.get("dev_seller") and d1.get("sold_sol") is not None and d1["sold_sol"] > (p0.get("dev_sold0") or 0) + 0.01:
-                self.close(m, f"dev sold again ({d1['sold_sol']:.2f} SOL sold, was {p0.get('dev_sold0') or 0:.2f} at buy)", frac=1.0)
-                return
             note = JUDGE_NOTE if self._judge_on() else HOLD_NOTE
             out = self._call("Open position (JSON). HOLD, SELL, or TRIM (sell half)?\n" + note + json.dumps(snap, default=str), HOLD_SCHEMA)
         finally:
