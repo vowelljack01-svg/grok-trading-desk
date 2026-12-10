@@ -178,6 +178,36 @@ def test_dev_who_sold_the_whole_bag_and_crowd_kept_buying_reaches_the_ai(desk, m
     assert "sold more" in rug_block({"dev": {"bought_sol": 2.96, "sold_sol": 5.48}})
 
 
+def test_news_coin_beats_the_dev_sold_block(desk, monkeypatch):
+    # Jack Dec 10 3:06 PM CT, Eisenkot: "why do you care about the dev stuff", "it's huge news Israel new prime come on"
+    import collections
+    now = time.time()
+
+    def setup(x):
+        led = type("L", (), {})()
+        led.mints = {"AIm1nt": {"flow": collections.deque([(now - 5, True, 1.0, "w1")]), "dev": "dev1", "last": now,
+                                "create": now - 120}}
+        led.pos = {("dev1", "AIm1nt"): {"bs": 0.5, "ss": 0.8}}
+        desk.smart = type("S", (), {"led": led})()
+        ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "plan": "flip", "reason": "news"}])
+        ai._x_heat = lambda tok: x
+        return ai
+
+    ai = setup({"authors": 3, "news_domains": ["timesofisrael.com"], "texts": []})
+    ai._entry(dict(TOK, pair_age_min=15), {"coin": {}})
+    assert ai.client.calls, ai.why_not
+    assert "NEWS COIN" in str(ai.client.calls[0]) and "timesofisrael" in str(ai.client.calls[0])
+    ai = setup({"authors": 2, "news_domains": [], "texts": []})
+    ai._entry(dict(TOK, pair_age_min=15), {"coin": {}})
+    assert not ai.client.calls and ai.why_not.get("rug_screen") == 1
+    # meta wave: 3 coins named after the same thing in the last 2 h, no X read needed
+    ai = setup(None)
+    desk.metawave = type("M", (), {"seen": {TOK["symbol"].lower(): {"a": now, "b": now - 60, "c": now - 600}}})()
+    ai._entry(dict(TOK, pair_age_min=15), {"coin": {}})
+    assert ai.client.calls and "NEWS COIN" in str(ai.client.calls[0])
+    desk.metawave = None
+
+
 def test_ai_writes_lessons_and_its_own_playbook(desk, monkeypatch):
     ai = _ai(desk, monkeypatch, [
         {"action": "BUY", "size_pct": 4, "plan": "scalp", "rules_used": [], "reason": "crowd"},

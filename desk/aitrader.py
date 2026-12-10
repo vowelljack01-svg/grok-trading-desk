@@ -1250,6 +1250,21 @@ class AITrader:
         why_rug = rug_block(snap.get("live_tape"), snap.get("soft_flags"), self.cfg.get("rug_screen"))
         if not why_rug and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call"):
             why_rug = launch_block(tok, self.cfg.get("rug_screen"))
+        if why_rug and why_rug.startswith("dev sold more") and self.cfg.get("news_override", True):
+            story_ = self._news_story(tok)
+            if story_:
+                # NEWS BEATS THE DEV (Jack Dec 10 3:06 PM CT, Eisenkot "it's huge news, Israel new prime, come on" / "why do you
+                # care about the dev stuff"): a coin riding real news is carried by the crowd, not the dev. A dev-sold coin
+                # with a news/meta story goes to the AI as a news coin; it decides. Hard checks (no tape, pool, launchpad,
+                # dev big bag, unloading) still block. Logged src.news_override for the net-$ grade.
+                why_rug = None
+                snap["news_override"] = story_
+                if isinstance(tok.get("_src"), dict):
+                    tok["_src"]["news_override"] = story_
+                log.info("AI_NEWS_OVERRIDE %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"),
+                                                            "story": story_}))
+                if not (tok.get("_src") or {}).get("signal") in ("manual", "desk_call"):
+                    why_rug = launch_block(tok, self.cfg.get("rug_screen"))
         if why_rug:
             self._nope("rug_screen")
             with self.lock:
@@ -1433,7 +1448,7 @@ class AITrader:
                      "never a gamble: look hard for a real setup in this coin; BUY only if you can name one.\n")
         # STORY AT THE ENTRY (Jack Dec 10 7:53 AM CT, TOEVID19 sold -23% on flow numbers alone): the AI reads the coin's name
         # and the actual X posts before it decides, not only after a buy. One cached read (2-10 min) per coin.
-        xs_ = self._x_heat(tok) if self.cfg.get("story_read", True) else None
+        xs_ = tok.pop("_x_pre", None) or (self._x_heat(tok) if self.cfg.get("story_read", True) else None)
         if xs_ and xs_.get("news_domains") and isinstance(tok.get("website"), str):
             # the coin's own website is not news (Grok #8 14:35Z)
             wd_ = tok["website"].lower().split("//", 1)[-1].split("/", 1)[0].removeprefix("www.")
@@ -1504,6 +1519,11 @@ class AITrader:
         # DUST BUYERS (PQC Dec 10 20:25Z: "53 distinct buyers, 1.87 SOL in" = 0.035 SOL each, 1,476 buys vs 75 sells in 5m:
         # a volume bot, not demand; bought on flip_path, -19% in 2.5 min). 20+ buyers averaging under 0.1 SOL is not
         # "buyers leading": no flip path, and the AI is told what it is.
+        if snap.get("news_override"):
+            notes_.append(f"NEWS COIN: the dev sold more than they bought, which normally blocks the buy, but this coin is "
+                          f"riding a story ({snap['news_override']}). A coin on real news is carried by the crowd, not the "
+                          "dev. Judge the story (how big, how new, has it already run) and the live flow; dev selling is a "
+                          "risk to weigh, not a veto.")
         lt_ = snap.get("live_tape") if isinstance(snap.get("live_tape"), dict) else {}
         if lt_.get("dev_exit_survivor"):
             # DEV EXIT SURVIVOR (Eisenkot Dec 10): the dev sold the whole bag and the crowd kept buying after. Logged on
@@ -1908,6 +1928,35 @@ class AITrader:
             return chart_words(data.candles(tok.get("pair"), limit=15, max_wait_s=2.0, **kw))
         except Exception:
             return None
+
+    def _news_story(self, tok):
+        """Is this coin riding a news/meta story? (a) META: its name word is on several coins launched in the last hours
+        (Eisenkot: 3 mints named after Israel's new PM inside 15 min), (b) X: posts link news sites, or many distinct authors.
+        Returns a short reason or None. The X read is kept on the token so the entry does not pay for it twice."""
+        try:
+            # stricter than metawave.hot (2 coins / 6 h): the coin's own SYMBOL word on 3+ coins seen in the last 2 h
+            # (a fresh wave, not a side word like "admin" in the name)
+            mw = getattr(self.desk, "metawave", None)
+            sym = re.sub(r"[^a-z0-9]", "", str(tok.get("symbol") or "").lower())
+            seen = (getattr(mw, "seen", None) or {}).get(sym) or {}
+            n = sum(1 for ts in seen.values() if ts >= time.time() - 7200)
+            if len(sym) >= 3 and n >= int(self.cfg.get("news_override_meta_coins", 3)):
+                return f"meta: {n} new coins named {sym} in the last 2 h (a fresh news wave)"
+        except Exception:
+            pass
+        xs = self._x_heat(tok)
+        if not xs:
+            return None
+        news = list(xs.get("news_domains") or [])
+        if news and isinstance(tok.get("website"), str):
+            wd = tok["website"].lower().split("//", 1)[-1].split("/", 1)[0].removeprefix("www.")
+            news = [d for d in news if d != wd]
+        tok["_x_pre"] = dict(xs, news_domains=news)
+        if news:
+            return f"news: X posts link {', '.join(news[:3])}"
+        if int(xs.get("authors") or 0) >= int(self.cfg.get("news_override_authors", 8)):
+            return f"talk: {int(xs.get('authors') or 0)} people posting about it on X"
+        return None
 
     def _x_heat(self, tok):
         try:
