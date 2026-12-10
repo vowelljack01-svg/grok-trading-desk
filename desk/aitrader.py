@@ -430,6 +430,7 @@ class AITrader:
         self.skipped_vertical = {}   # mint -> (time, price) when skipped as too vertical (re-offer on a pullback)
         self.fresh_seen = set()      # mints the fresh lane has already looked at (first sighting only)
         self.fresh_x = {"day": None, "n": 0}
+        self.junk = {}                           # mint -> time the AI rated it junk (value < watch_pass_min)
         self.watch_x = {"day": None, "n": 0}     # X re-reads of watched passes (own sub-cap, Grok #8 15:24Z)
         self.learn_todo = []      # lesson / playbook jobs run before new candidates
         self.state = self._load("aitrader_state") or {}
@@ -683,6 +684,12 @@ class AITrader:
                 snap_note = watch_note
             elif now - self.asked.get(m, 0) < self.cfg["reask_min"] * 60:
                 self._nope("asked_recently")
+                return False
+            elif now - (self.junk.get(m) or 0) < float(self.cfg.get("junk_min", 60)) * 60:
+                # JUNK STAYS OUT (15:19-15:53Z: Cupsey, Punch, TWO, UEI re-asked every few minutes, each answer value 25):
+                # a coin the AI rated under watch_pass_min is not asked again for junk_min unless it comes back through a
+                # watch or a re-offer with a floor forming
+                self._nope("junk_recent")
                 return False
             else:
                 snap_note = None
@@ -1350,7 +1357,15 @@ class AITrader:
                                                "reoffer": int(reoffer),
                                                "dev_net_sol": _dev_net(snap.get("live_tape")),
                                                "reason": out.get("reason", "")[:240]}))
-            self._watch_pass(tok, out, "skip")
+            if not self._watch_pass(tok, out, "skip"):
+                try:
+                    if out.get("value") is not None and int(out["value"]) < int(self.cfg.get("watch_pass_min", 30)):
+                        with self.lock:
+                            self.junk[tok["mint"]] = time.time()
+                            if len(self.junk) > 3000:
+                                self.junk.clear()
+                except (TypeError, ValueError):
+                    pass
             return
         try:
             val_ = int(out.get("value") if out.get("value") is not None else 100)

@@ -1258,3 +1258,16 @@ def test_x_read_counters_survive_a_restart(desk, monkeypatch):
     ai._save()
     ai2 = _ai(desk, monkeypatch, [])
     assert ai2.x_reads == {"day": day, "n": 390} and ai2.watch_x["n"] == 7
+
+
+def test_junk_skip_is_not_re_asked_for_an_hour(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [{"action": "SKIP", "size_pct": 8, "watch_for": "", "rules_used": [], "value": 25,
+                                  "exit_plan": "", "reason": "dumping, no floor"}])
+    ai.cfg["watch_pass_min"] = 30
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    ai._entry(dict(TOK), {"coin": {}})
+    assert "AIm1nt" in ai.junk and "AIm1nt" not in ai.state["watch"]
+    ai.asked.clear()
+    ai.skipped_vertical.clear()
+    assert ai.consider(dict(TOK)) is False and ai.why_not.get("junk_recent")
