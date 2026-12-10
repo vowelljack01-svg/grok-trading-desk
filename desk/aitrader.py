@@ -990,6 +990,20 @@ class AITrader:
 
     def open(self, tok, size_pct, plan, reason, x=None, tape=None, dev_seller=False, size_mult=1.0, half_why=None):
         c = self.cfg
+        # HONEST FILL (Dec 9 8:37 PM CT): the buy priced at the DexScreener quote, which can lag the chain. OSCAR was bought at a
+        # stale quote and showed "+21.6%" 2 s later on the live tick, so it booked a fake trim. When the stream has a fresh
+        # price (<=15 s) above the quote and within 3x of it, buy at that price instead. Never fill below the quote.
+        try:
+            sm = getattr(self.desk, "smart", None)
+            st = (getattr(getattr(sm, "led", None), "mints", {}) or {}).get(tok.get("mint")) or {}
+            su = getattr(sm, "sol_usd", None)
+            if st.get("px") and su and time.time() - float(st.get("last") or 0) <= 15:
+                lp = float(st["px"]) * float(su)
+                q = float(tok.get("price_usd") or 0)
+                if q > 0 and q < lp <= q * 3:
+                    tok = dict(tok, price_usd=lp, quote_px=q)
+        except Exception:
+            pass
         with self.lock:
             m = tok["mint"]
             if m in self.state["open"] or len(self.state["open"]) >= c["max_open"]:
