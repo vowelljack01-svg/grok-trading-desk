@@ -99,3 +99,23 @@ def test_no_buy_when_live_price_and_quote_disagree(desk, monkeypatch):
     st["px"] = 1.05                         # sources agree within 25%: buys at the live price
     ai._entry(dict(COIN, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
     assert abs(ai.state["open"][COIN["mint"]]["entry_px"] - 1.05) < 1e-9
+
+
+def test_real_move_fills_and_marks_on_live_price(desk, monkeypatch):
+    # Grok #8 16:34Z: 2+ swaps at the live level = the quote is lagging a real move; buy at live AND mark on live,
+    # so the position is never judged on the lagging quote (Amy: bought live, judged on the quote = fake -40%)
+    import collections
+    import time as _t
+    buy = {"action": "BUY", "value": 60, "setup": "higher low", "story_score": 30, "mode": "flip", "size_pct": 4,
+           "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x"}
+    ai = _live_ai(desk, monkeypatch, [buy])
+    now = _t.time()
+    st = {"px": 1.59, "last": now, "flow": collections.deque([(now - 3, True, 1.0, "w1"), (now - 1, True, 2.0, "w2")])}
+    desk.smart = type("S", (), {"led": type("L", (), {"mints": {COIN["mint"]: st}})(), "sol_usd": 1.0})()
+    ai._entry(dict(COIN, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    p = ai.state["open"][COIN["mint"]]
+    assert abs(p["entry_px"] - 1.59) < 1e-9
+    ai.mark(lookup=lambda ms: {COIN["mint"]: dict(COIN, price_usd=1.0)})   # quote still lagging
+    p = ai.state["open"][COIN["mint"]]
+    assert abs(p["last_px"] - 1.59) < 1e-9                                 # marked on live: no fake -37%
+    assert p["high"] <= 1.59
