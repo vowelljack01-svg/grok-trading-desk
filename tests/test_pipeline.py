@@ -444,3 +444,36 @@ def test_other_launchpad_curve_coin_gets_the_note_and_smallest_size(desk, monkey
     ai._entry(tok, {"coin": {}, "note": "watched"})
     assert "OTHER LAUNCHPAD" in json.dumps(ai.client.calls[0]) and tok["_src"]["other_pad"] == "launchlab"
     assert ai.state["open"][m]["size_pct"] <= 4
+
+
+def test_jacks_playbook_idea_history_wallets_and_the_five_point_read(desk, monkeypatch):
+    # Jack Dec 10 6:59 PM CT: idea + done before? + X sentiment + a little price action + floor + good buying wallets
+    import threading, time
+    from desk.smartmoney import Ledger
+    pb = {"idea_new": True, "x_good": True, "little_move": True, "floor": True, "wallets_good": False}
+    ai = _live_ai(desk, monkeypatch, [
+        {"action": "BUY", "value": 55, "setup": "new idea on a floor", "story_score": 60, "mode": "flip", "size_pct": 6,
+         "exit_plan": "sell all into the first push", "watch_for": "", "rules_used": [], "reason": "ok", "playbook": pb},
+        {"action": "SKIP", "value": 30, "setup": "", "story_score": 20, "mode": "flip", "size_pct": 4,
+         "exit_plan": "", "watch_for": "", "rules_used": [], "reason": "copy", "playbook": pb}])
+    led = Ledger({"max_mints": 100, "min_buy_sol": 0.1, "bundle_s": 5, "fast_flip_s": 10, "bot_trades_per_coin": 50})
+    now = time.time()
+    for w in ("smart1", "bot1", "new1"):
+        led.on_trade({"mint": COIN["mint"], "user": w, "buy": True, "sol": 1.0, "tok": 1.0, "ts": now - 30, "px": 1e-6})
+    led.tracked = {"smart1": 0.9}
+    led.wallets = {"bot1": {"n": 5, "hits": 0, "ret": 0, "early": 0, "big": 0, "exits": 0, "bot": 3, "dev": 0,
+                            "bundle": 0, "wash": 0, "t": now, "last": now, "coins": 5}}
+    sm = type("SM", (), {})()
+    sm.led, sm.lock = led, threading.RLock()
+    monkeypatch.setattr(desk, "smart", sm, raising=False)
+    bw = A.buyer_wallets(desk, COIN["mint"])
+    assert bw["buyers_10m"] == 3 and bw["smart_wallets"] == 1 and bw["flagged_wallets"] == 1 and bw["fresh_wallets"] == 2
+    tok = dict(COIN, _src={"signal": "watch_entry"})
+    ai._entry(tok, {"coin": {}, "note": "watched"})
+    sent = json.dumps(ai.client.calls[0])
+    assert "JACK'S ENTRY PLAYBOOK" in sent and "first coin with this name" in sent and "buyer_wallets" in sent
+    assert tok["_src"]["playbook"] == 4 and tok["_src"]["playbook_miss"] == ["wallets_good"]
+    # a second coin with the same name: done before
+    tok2 = dict(COIN, mint="Copy2coin111111111pump", _src={"signal": "watch_entry"})
+    ai._entry(tok2, {"coin": {}, "note": "watched"})
+    assert "done before: 1 other coins" in json.dumps(ai.client.calls[1])
