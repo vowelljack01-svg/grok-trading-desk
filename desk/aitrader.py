@@ -2101,6 +2101,30 @@ class AITrader:
             if isinstance(tok.get("_src"), dict):
                 tok["_src"]["watch40"] = wv_
             self._pipe("watch40")
+        try:
+            age_w_ = float(tok.get("pair_age_min") or 0)
+            b30_, s30_ = int(t30w_.get("buyers") or 0), int(t30w_.get("sellers") or 0)
+            buy_led_ = (float(t30w_.get("sol_bought") or 0) > float(t30w_.get("sol_sold") or 0) and b30_ > s30_ and b30_ >= 3)
+        except (TypeError, ValueError):
+            age_w_, buy_led_ = 0.0, False
+        if (out.get("action") == "WATCH" and self.cfg.get("watch35_buy", True)
+                and int(self.cfg.get("watch35_min", 35)) <= wv_ < int(self.cfg.get("watch40_min", 40))
+                and age_w_ < float((self.cfg.get("old_coin") or {}).get("age_min", 120)) and buy_led_
+                and len(efl_) < int(self.cfg.get("entry_flags_watch", 2))
+                and not (tok.get("_src") or {}).get("thin_burst")
+                and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
+            # MAYBE + BUYERS LEADING = SMALL BUY (Jack Dec 11 8:55 AM CT "quit being scary and build some confidence ...
+            # instead of making excuses just to trade less"; Grok #8 14:55Z): active coins are as many as yesterday, but the
+            # AI rates most young coins 35-39 and only watches. Grok's Dec 10 entry tell: curve coins with buyers leading
+            # the tape hit +15% first 50/58% (train/test) vs 30/25% when sellers lead. A young coin (under 2 h) at WATCH
+            # 35-39 with the 30s tape buyer-led (more SOL in than out, more buyers than sellers, 3+ buyers) and under 2 red
+            # flags opens at the smallest size. src.watch35 is a loss-memory shape: if it loses in both halves it is killed
+            # automatically. Flip off: ai_trader.watch35_buy.
+            out = dict(out, action="BUY", mode="flip",
+                       setup=str(out.get("setup") or "").strip() or ("AI maybe at value %d with buyers leading: %s" % (wv_, str(out.get("watch_for") or out.get("reason") or "")[:140])))
+            if isinstance(tok.get("_src"), dict):
+                tok["_src"]["watch35"] = wv_
+            self._pipe("watch35")
         watching = m_ in self.state["watch"]
         if out.get("action") == "WATCH":
             with self.lock:
@@ -2180,7 +2204,10 @@ class AITrader:
         except (TypeError, ValueError):
             val_ = 100
         manual_ = (tok.get("_src") or {}).get("signal") in ("manual", "desk_call")
-        if not manual_ and (val_ < int(fl_.get("min_value", 50))
+        min_v_ = int(fl_.get("min_value", 50))
+        if (tok.get("_src") or {}).get("watch35"):
+            min_v_ = min(min_v_, int(self.cfg.get("watch35_min", 35)))   # the buyers-led maybe (src.watch35) above
+        if not manual_ and (val_ < min_v_
                             or (self.cfg.get("need_setup", True) and not str(out.get("setup") or "").strip())):
             # NO GAMBLES (Jack 8:29 AM CT): every buy, not only fresh ones, needs the AI's own value 50+ and a named setup.
             # CONVICTION FIRST (Jack Dec 10 8:16 AM CT "why is the bot buying coins that are 1 and 2 minutes old, 2,000
@@ -2571,7 +2598,7 @@ class AITrader:
         return (f"done before: {len(others)}{'+' if len(others) >= 20 else ''} other coins with this name since "
                 f"{time.strftime('%b %d %H:%MZ', time.gmtime(first))}" if first else f"{len(others)} other coins with this name")
 
-    SHAPE_KEYS = ("watch40", "old_flip", "flip_path", "two_sided", "thin_burst", "young_curve", "dev_sold", "dust_buyers",
+    SHAPE_KEYS = ("watch40", "watch35", "old_flip", "flip_path", "two_sided", "thin_burst", "young_curve", "dev_sold", "dust_buyers",
                   "other_pad", "stream_hot", "small_value", "tell", "copy_ran")
 
     @staticmethod
