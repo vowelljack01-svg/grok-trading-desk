@@ -17,6 +17,7 @@ KNOWN_FAKES = {"AI-call-8H6a-1796930770", "AI-BITPE-4y9v-1796953299", "AI-AU79-C
 
 # bug class -> the test(s) that keep it dead (module, function)
 BUG_CLASSES = {
+    "raw scan straight to a buy (worst entry path: +50% 16%/9% vs watch_entry 36%/27%)": [("tests.test_pipeline", "test_raw_scan_buy_becomes_a_watch_and_buys_on_the_relook")],
     "4 reasons with buyers leading refused although it beats 6+ without (Grok 16:29Z)": [("tests.test_pipeline", "test_four_reasons_with_buyers_leading_is_enough")],
     "young curve coins with strong money flow held back only because nobody posted on X yet": [("tests.test_aitrader", "test_quiet_fresh_coin_with_money_pouring_in_goes_to_the_ai")],
     "call score did not rank runners (flat ~20% at every score)": [("tests.test_callscore", "test_live_flow_ranks_curve_runners_above_duds")],

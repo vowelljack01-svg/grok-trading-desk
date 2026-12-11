@@ -333,3 +333,4 @@ or prompt that enforces it. **Gap** means the bot doesn't fully follow it yet; t
 | Dec 11 | #374 call score adds live stream flow (net SOL, buyer share, buyers, spike sold); micro curve coins count tape reasons | Grok call-time study | grading vs CALL_FOLLOW from 16:10Z |
 | Dec 11 | #375 fresh curve coins with 0 X but net flow 6+ SOL and 30+ buyers go to the AI | young-coin entry test | pulled if Grok's $ replay is red both halves |
 | Dec 11 | #376 4 yes including buyers leading is enough | Grok 16:29Z: buyers-leading is the only reason green-leaning both halves | grading |
+| Dec 11 | #378 raw scan BUY becomes a WATCH (re-look buys); SYSTEM prompt points at the playbook backbone | playbook section 2: scan buys +50% 16%/9% vs watch_entry 36%/27%; under-5-min buys +2-3% median | grading (count AI_SCAN_TO_WATCH vs later watch_entry buys) |
