@@ -2185,8 +2185,14 @@ class AITrader:
             tok["_src"]["playbook_miss"] = [k for k, v in pb_.items() if v is not True]
         if not manual_:
             shp_ = self._shapes(tok.get("_src"))
+            # YOUNG COINS KEEP THE THIN-PLAYBOOK BUYS (Jack Dec 11 7:56 AM CT "You need to trade more ... there's still
+            # volume on chain"): playbook 0-1 lost only on OLD coins (2 h+: 16 trades -$22.03, red both halves) while young
+            # coins made money on it (15 trades +$9.50: +9.74 / -0.24) - X and the idea are rarely 'good' on a coin minutes
+            # old. The kill applies to old coins only; young ones are judged on tape/floor like before.
+            young_ = float(tok.get("pair_age_min") or 0) < float((self.cfg.get("old_coin") or {}).get("age_min", 120))
             dead_ = [k for k in shp_ if k in (self.loss_memory().get("killed") or set())
-                     and not (k == "copy" and val_ >= int(fl_.get("small_value", 50)))]   # a real 50+ BUY on a news coin (Eisenkot) still goes
+                     and not (k == "copy" and val_ >= int(fl_.get("small_value", 50)))   # a real 50+ BUY on a news coin (Eisenkot) still goes
+                     and not (k == "playbook_low" and young_ and self.cfg.get("playbook_low_young_ok", True))]
             if dead_:
                 # LIVE LOSS MEMORY (Jack Dec 11 5:41-5:43 AM CT "why do you keep repeating bad trades", "Why isn't the bot
                 # learning"): a buy whose entry shape lost in both halves of the last 24 h is refused at once.

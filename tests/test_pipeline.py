@@ -644,3 +644,21 @@ def test_old_coins_are_not_quick_flips_and_hold_a_little(desk, monkeypatch):
     ai2.client.bodies.append({"verdict": "SELL", "reason": "flat"})
     ai2._hold(COIN["mint"], {"position": {"symbol": "E2E", "pnl_pct": -6.0}, "coin_now": {}})
     assert COIN["mint"] not in ai2.state["open"]
+
+
+def test_thin_playbook_kill_hits_old_coins_only(desk, monkeypatch):
+    # Jack Dec 11 7:56 AM CT "You need to trade more": playbook 0-1 lost on old coins (16 tr -$22.03, both halves red)
+    # but made money on young ones (15 tr +$9.50). Young coins with a thin playbook still buy; old ones are refused.
+    thin = dict(BUY50, value=55, playbook={"idea_new": False, "x_good": False, "little_move": True, "floor": False,
+                                           "wallets_good": False})
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(TAPE))
+    ai = _live_ai(desk, monkeypatch, [dict(thin)])
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(TAPE))
+    ai._entry(dict(COIN, mint="Young111pump", pair_age_min=30.0, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    assert "Young111pump" in ai.state["open"]
+    ai.state["open"].clear()
+    ai._save()
+    ai2 = _live_ai(desk, monkeypatch, [dict(thin)])
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(TAPE))
+    ai2._entry(dict(COIN, mint="Old1111pump", pair_age_min=300.0, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    assert "Old1111pump" not in ai2.state["open"] and ai2.pipe.get("out:repeat_loser")
