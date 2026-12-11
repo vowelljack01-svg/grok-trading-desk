@@ -141,3 +141,25 @@ def test_open_perp_is_never_stacked_after_a_restart(monkeypatch):
     b2 = cb.CbBreakout(None, {"coins": ["BTC", "ETH"], "setups": ["break1h"], "max_open": 1}, api=api)   # a 'restart'
     monkeypatch.setattr(b2, "bars", lambda pid, *a: _bars(last={"high": 103.5, "low": 100.5, "close": 103.0, "volume": 20.0}))
     assert b2.tick() == []                           # the open perp counts toward max_open
+
+
+def test_one_time_unstack_cuts_positions_back_to_the_first_fill():
+    import threading
+    saved = []
+    eng = type("E", (), {})()
+    eng.lock = threading.RLock()
+    eng._save = lambda: saved.append(1)
+    eng.state = {"cash_usd": 10.0, "perps_cb": {
+        "BTC": {"coin": "BTC", "long": False, "size": 0.07, "entry": 46752.0, "margin": 362.0, "lev": 9.0, "max_lev": 10,
+                "fees": 1.63, "funding": -0.7, "returned": 0.0, "cost_usd": 363.6, "best": 45900.0, "source": "brain:cb_breakout"},
+        "ETH": {"coin": "ETH", "long": False, "size": 1.0, "entry": 1447.45, "margin": 160.8, "lev": 9.0, "max_lev": 10,
+                "fees": 0.72, "funding": -0.3, "returned": 0.0, "cost_usd": 161.5, "best": 1420.0, "source": "brain:cb_breakout"}}}
+    b = cb.CbBreakout(None, {"coins": ["BTC"]}, api=_Api())
+    assert sorted(b.unstack(eng)) == ["BTC", "ETH"]
+    btc, eth = eng.state["perps_cb"]["BTC"], eng.state["perps_cb"]["ETH"]
+    assert btc["size"] == 0.01 and btc["entry"] == 46605.0 and abs(btc["lev"] - 9.0) < 0.1
+    assert eth["size"] == 0.3 and eth["entry"] == 1449.0 and btc["liq"] > btc["entry"]
+    # adds' margin + fees come back to the wallet; adds' funding share is taken back out
+    exp = 10.0 + (362.0 - 51.7833 + 1.63 - 0.233 - 0.7 * (1 - 0.01 / 0.07)) + (160.8 - 48.3 + 0.72 - 0.2174 - 0.3 * 0.7)
+    assert abs(eng.state["cash_usd"] - exp) < 0.01
+    assert b.unstack(eng) == [] and eng.state["perps_unstack_dec11"]          # runs once only

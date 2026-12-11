@@ -197,6 +197,11 @@ class CbBreakout:
         cb = (getattr(eng, "perpv", {}) or {}).get("cb") if eng else None
         if cb is None:
             return []
+        if hasattr(eng, "state") and hasattr(eng, "lock") and not eng.state.get("perps_unstack_dec11"):
+            try:
+                self.unstack(eng)   # the engine starts after this bot, so the one-time fix runs on the first live tick
+            except Exception as e:
+                log.warning("perps unstack failed: %s", str(e)[:160])
         mk = cb.hl.markets()
         st = api.status() or {}
         held = {(p.get("chain"), str(p.get("token"))) for p in st.get("positions") or []}
@@ -240,6 +245,44 @@ class CbBreakout:
                 n_open += 1
                 break
         return out
+
+    # ONE-TIME UNSTACK (Jack Dec 11 9:07 AM CT "Are they inflated? ... We need to correct that"): before #362 the bot
+    # added to its own open shorts on every bar/deploy. Each position is cut back to its FIRST fill, as if the adds
+    # never happened: the adds' margin and fees go back to the wallet with no profit or loss, funding is scaled down.
+    UNSTACK = {"BTC": {"size": 0.01, "entry": 46605.0, "margin": 51.7833, "fee": 0.233},
+               "ETH": {"size": 0.3, "entry": 1449.0, "margin": 48.3, "fee": 0.2174}}
+
+    def unstack(self, eng=None):
+        eng = eng or (self._api().engine() if hasattr(self._api(), "engine") else None)
+        if eng is None:
+            return []
+        done = []
+        with eng.lock:
+            if eng.state.get("perps_unstack_dec11"):
+                return []
+            book = eng.state.get("perps_cb") or {}
+            for coin, first in self.UNSTACK.items():
+                p = book.get(coin)
+                if not p or p.get("long") or "cb_breakout" not in str(p.get("source") or "") or p["size"] <= first["size"] * 1.001:
+                    continue
+                ratio = first["size"] / p["size"]
+                refund = (p["margin"] - first["margin"]) + (p["fees"] - first["fee"])
+                fund_back = p["funding"] * (1 - ratio)
+                eng.state["cash_usd"] += refund + fund_back
+                was = {k: p[k] for k in ("size", "entry", "margin", "lev")}
+                p.update(size=first["size"], entry=first["entry"], margin=first["margin"], fees=first["fee"],
+                         funding=p["funding"] * ratio, cost_usd=first["margin"] + first["fee"])
+                p["lev"] = p["entry"] * p["size"] / p["margin"]
+                from trader.perps import liq_price
+                p["liq"] = liq_price(p["entry"], p["lev"], p["max_lev"], False)
+                p["best"] = min(p["best"], p["entry"])
+                done.append(coin)
+                log.info("PERPS_UNSTACK %s", json.dumps({"coin": coin, "was": was, "now": {k: p[k] for k in ("size", "entry", "margin", "lev", "liq")},
+                                                         "cash_back": round(refund + fund_back, 2)}))
+            if book:   # an engine that hasn't loaded its book yet doesn't burn the one-time fix
+                eng.state["perps_unstack_dec11"] = True
+                eng._save()
+        return done
 
     def start(self):
         if not self.cfg["enabled"]:
