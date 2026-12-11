@@ -1768,6 +1768,27 @@ class AITrader:
                                                "src": {k: v for k, v in (tok.get("_src") or {}).items() if k != "score_parts"}}
             self._nope("young_watch")
             return
+        try:
+            c1h_e_ = float(tok.get("chg_1h") or 0)
+        except (TypeError, ValueError):
+            c1h_e_ = 0.0
+        try:
+            age_e_ = float(tok["pair_age_min"]) if tok.get("pair_age_min") is not None else 0.0
+        except (TypeError, ValueError):
+            age_e_ = 0.0
+        if (tok.get("stage") == "bonding_curve" and c1h_e_ >= float(self.cfg.get("curve_ran_1h", 50))
+                and age_e_ >= float(self.cfg.get("curve_ran_age_min", 60))   # under 1 h old the '1h move' is just the launch
+                and self.cfg.get("curve_ran_block", True)
+                and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
+            # NO TOPS ON THE CURVE (Jack Dec 11 9:23 AM CT "You have to stop trading bad"; Dec 10 6:04 AM CT "why would you
+            # buy coins that have already pumped"): bonding-curve coins an hour+ old bought after +50% or more in the last
+            # hour, Dec 10 14Z - Dec 11 11Z: 25 trades -$20.31, red in both halves (-13.98 / -6.33); the same coins under +50%
+            # made +$3.91 on 22. Today Patrick (22 h old curve, +233% 1h, $6.7k) lost -$7.79 at the -35% floor. Coins under
+            # 1 h old are left alone (their '1h move' is just the launch). Refused before the AI ask (no spend); the coin is asked again once its hour
+            # cools under the line. Flip off: ai_trader.curve_ran_block.
+            log.info("AI_CURVE_RAN %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "chg_1h": round(c1h_e_)}))
+            self._nope("curve_ran")
+            return
         cw = self._chart(tok, ttl=180) if reoffer else self._chart(tok)   # follow-ups: one candle fetch per coin per 3 min
         if cw:
             snap["chart"] = cw

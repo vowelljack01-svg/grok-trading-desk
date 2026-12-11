@@ -727,3 +727,15 @@ def test_watch35_treats_missing_age_as_old(desk, monkeypatch):
     c.pop("pair_age_min")
     ai._entry(c, {"coin": {}})
     assert not ai.state["open"]
+
+
+def test_curve_coin_that_already_ran_is_not_bought(desk, monkeypatch):
+    # Jack Dec 11 9:23 AM CT "You have to stop trading bad": 1 h+ curve coins after +50% in 1h = 25 trades -$20.31, red both halves
+    ai = _live_ai(desk, monkeypatch, [dict(BUY50)])
+    ran = dict(COIN, mint="Ran233coinpump", stage="bonding_curve", dex="pumpfun", mcap=6700, liq_usd=None,
+               pair_age_min=1312.0, chg_1h=233.0, _src={"signal": "watch_entry"})
+    ai._entry(ran, {"coin": {}})
+    assert not ai.state["open"] and not ai.client.calls and ai.pipe.get("out:curve_ran") == 1
+    ai2 = _live_ai(desk, monkeypatch, [dict(BUY50, value=60)])
+    ai2._entry(dict(ran, mint="Cool20coinpump", chg_1h=20.0), {"coin": {}})
+    assert ai2.pipe.get("out:curve_ran") is None and ai2.client.calls       # cooled: asked as usual
