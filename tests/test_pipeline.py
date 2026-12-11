@@ -380,6 +380,30 @@ def test_pnl_template_ring_gets_a_half_size_note_and_surge30_is_logged(desk, mon
     assert len(A._pnl_ring_authors(texts[:2] + ["@d: gm", "@e: 0x12ab contract"])) == 2
 
 
+def test_entry_red_flags_note_and_smallest_size(desk, monkeypatch):
+    # Jack Dec 10 6:25 PM CT "Fix the entries": 2+ red flags (young + sellers hitting it + already ran) were 44 trades,
+    # 13% win, -$6.15/tr. The AI is told (WATCH unless a story) and a BUY through it fills at the smallest size.
+    ai = _live_ai(desk, monkeypatch, [
+        {"action": "BUY", "value": 65, "setup": "news coin", "story_score": 70, "mode": "flip", "size_pct": 10,
+         "exit_plan": "sell all into the first push", "watch_for": "", "rules_used": [], "reason": "story"},
+        {"action": "BUY", "value": 65, "setup": "floor with buyers", "story_score": 30, "mode": "flip", "size_pct": 10,
+         "exit_plan": "sell all into the first push", "watch_for": "", "rules_used": [], "reason": "clean"}])
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(
+        TAPE, **{"30s": {"buyers": 5, "sellers": 6, "sol_bought": 3.0, "sol_sold": 2.5}}))
+    tok = dict(COIN, chg_1h=120.0, pair_age_min=40.0, _src={"signal": "watch_entry"})
+    ai._entry(tok, {"coin": {}, "note": "watched"})
+    sent = json.dumps(ai.client.calls[0])
+    assert "WORST PROFILE" in sent and set(tok["_src"]["entry_flags"]) >= {"sellers_30s", "ran_1h"}
+    assert ai.state["open"][COIN["mint"]]["size_pct"] <= 4 and tok["_src"]["entry_flags_cap"]
+    # an old coin with the same tape is clean: no cap, confident size applies
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(TAPE))
+    tok2 = dict(COIN, mint="Old2coin1111pump", chg_1h=5.0, pair_age_min=250.0, _src={"signal": "watch_entry"})
+    ai._entry(tok2, {"coin": {}, "note": "watched"})
+    assert "ENTRY CHECK - clean" in json.dumps(ai.client.calls[1]) and "entry_flags" not in tok2["_src"]
+    assert ai.state["open"]["Old2coin1111pump"]["size_pct"] >= 10
+    assert A.entry_flags({"stage": "graduated", "liq_usd": 12000, "pair_age_min": 900}, {}) == ["thin_pool"]
+
+
 def test_buy_at_40_to_49_opens_small_and_39_does_not(desk, monkeypatch):
     # Jack Dec 10 4:47 / 5:09 PM CT "more trades ... take risk with confidence": 40-49 + setup = smallest size; under 40 = low conviction
     ai = _live_ai(desk, monkeypatch, [
