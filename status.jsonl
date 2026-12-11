@@ -24,3 +24,4 @@
 {"id":"s-384","ts":"2026-12-11T20:45:00Z","kind":"shipped","text":"Meme read: the AI now sees each coin's picture and description and grades the meme (name, picture, funny, Dex paid, real talk)","pr":384,"effect":"input only; grading $ by meme score"}
 {"id":"s-385","ts":"2026-12-11T20:55:00Z","kind":"shipped","text":"Spike wait: a buy right after a +15% candle now waits for the first calm higher low","pr":385,"effect":"replay: spike buys -10.5 -> -9.8 and -8.3 -> -4.3 per $100, both halves"}
 {"id":"s-387","ts":"2026-12-11T20:50:00Z","kind":"shipped","text":"Held spike buys now survive restarts, and buy anyway if no calm base comes in 30 minutes","pr":387,"effect":"no more silently dropped buys"}
+{"id":"s-390","ts":"2026-12-11T21:00:00Z","kind":"shipped","text":"Curve buys now fill at the real curve price when the quote lags above it (QUANTA booked a fake -39% in 2 seconds)","pr":390,"effect":"removes instant fake floor losses (-$7.76 voided)"}
