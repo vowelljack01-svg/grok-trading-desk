@@ -28,7 +28,7 @@ _SPEND = {"month": None, "tweets": 0}
 # "news coin" to the AI. A lookalike of a trading site or a reward/claim page is a scam promo, never news.
 # Narrow on purpose (Grok #8 14:55Z: broad words like "solana-", "bonus", "jupiter" hit real sites): trading-site
 # lookalikes plus reward/claim pages only.
-_SCAM_BRANDS = ("gmgn", "pumpfun", "pump-fun", "pumq", "phantom", "raydium", "dexscreener", "dexscrener", "solscan",
+_SCAM_BRANDS = ("gmgn", "pumpfun", "pump-fun", "pumq", "phantom-", "phantomwallet-", "raydium", "dexscreener", "dexscrener", "solscan",
                 "bullx", "birdeye", "metamask", "rugcheck")
 _SCAM_WORDS = ("reward", "airdrop", "giveaway", "checker", "eligib", "free-sol")
 
@@ -36,6 +36,8 @@ _SCAM_WORDS = ("reward", "airdrop", "giveaway", "checker", "eligib", "free-sol")
 def scam_domain(dom):
     """True when a linked domain looks like a phishing/drainer page (brand lookalike or reward/claim page)."""
     d = str(dom or "").lower()
+    if d in ("phantom.com", "phantom.app"):   # the real wallet site
+        return False
     return bool(d) and (any(b in d for b in _SCAM_BRANDS) or any(w in d for w in _SCAM_WORDS))
 
 def enabled():

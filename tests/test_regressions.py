@@ -19,7 +19,7 @@ KNOWN_FAKES = {"AI-call-8H6a-1796930770", "AI-BITPE-4y9v-1796953299", "AI-AU79-C
 BUG_CLASSES = {
     "stacked perps cut back to first fill (one-time Dec 11)": [("tests.test_cbbreakout", "test_one_time_unstack_cuts_positions_back_to_the_first_fill")],
     "perps bot blind to its own open perps, stacked BTC/ETH 9x shorts on every bar/deploy": [("tests.test_cbbreakout", "test_open_perp_is_never_stacked_after_a_restart")],
-    "phishing/drainer links read as NEWS, coin bought (PINO)": [("tests.test_pipeline", "test_scam_link_promo_is_refused_before_the_ai")],
+    "phishing/drainer links read as NEWS, coin bought (PINO)": [("tests.test_pipeline", "test_scam_link_promo_buys_smallest_size")],
     "smallest-size buy sized back up by X talk (puchi $25 at value 48)": [("tests.test_pipeline", "test_smallest_size_buy_is_not_sized_back_up_by_x")],
     "stream price 21x the quote marks/sells ('call' +2056%)": [("tests.test_pipeline", "test_stream_outlier_21x_the_quote_never_marks_or_sells")],
     "stream px 3x the quote on a big graduated coin (BITPE +168%)": [("tests.test_regressions", "test_guard_caps_a_graduated_exit_at_the_agreed_high")],

@@ -1794,15 +1794,14 @@ class AITrader:
             # the coin's own website is not news (Grok #8 14:35Z)
             wd_ = tok["website"].lower().split("//", 1)[-1].split("/", 1)[0].removeprefix("www.")
             xs_ = dict(xs_, news_domains=[d for d in xs_["news_domains"] if d != wd_])
-        if (xs_ and xs_.get("scam_domains") and self.cfg.get("scam_x_block", True)
-                and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
-            # SCAM PROMO (PINO Dec 11 14:31Z): X posts push wallet-drainer "check your reward" pages dressed as gmgn/pump.fun
-            # (gmgncomactiv.top, pumq-live.pro, pumpfun-christmas-reward.onrender.com). A coin shilled with phishing links is a
-            # scam operation, a rug mechanic like a fake pool, so it is refused before the AI is asked (no spend).
+        if xs_ and xs_.get("scam_domains") and isinstance(tok.get("_src"), dict):
+            # SCAM LINKS ARE NOT A COIN SIGNAL (15:21Z round: the same drainer reply-spam - pumq-live.pro, comactivgmgn.top,
+            # pumpfun-christmas-reward.onrender.com - sat under Punch, JOB, Pois, neet, MANIFEST, Suzy, FUNNY, Chadmas: 14
+            # refusals in 30 min. Grok #8 14:55Z was right: it lands under any coin getting talk). The links stay out of
+            # news_domains; the buy is capped to the smallest size and logged src.scam_x for the grade. Never a refusal.
+            tok["_src"]["scam_x"] = True
             log.info("AI_SCAM_X %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"),
                                                  "domains": list(xs_.get("scam_domains") or [])[:5]}))
-            self._nope("scam_x")
-            return
         tok["_x0"] = xs_   # the X read at this look: a pass's watch fires again if the story builds from here (#268)
         snap["story"] = {"name": tok.get("name"), "symbol": tok.get("symbol"), "socials": tok.get("socials"),
                          "website": tok.get("website"), "dex_paid": bool(tok.get("dex_paid")), "boosts": tok.get("boosts"),
@@ -2288,7 +2287,10 @@ class AITrader:
         # back up to 5% = $25, the morning's biggest bet on its weakest call, -$7.84).
         small_cap_ = (not manual_) and (val_ < int(fl_.get("small_value", 50))
                                         or len(tok.get("_eflags") or []) >= int(self.cfg.get("entry_flags_watch", 2))
-                                        or other_curve(tok, self.cfg.get("rug_screen")))
+                                        or other_curve(tok, self.cfg.get("rug_screen"))
+                                        or bool((tok.get("_src") or {}).get("scam_x")))
+        if small_cap_:
+            size_pct = min(size_pct, int(fl_.get("small_size_pct", 4)))
         plan = "flip"   # one way to trade (Jack Dec 9 5:10 PM CT): half at +15%, trail the rest
         # X HEAT (Grok #8 16:41Z, 557 desk trades, both halves): "hot" CA talk -$0.09/trade vs -$0.63 for the rest; X may only
         # ADD size or hold time, never be the reason to skip, so it is read only after a BUY (keeps the X spend small).
