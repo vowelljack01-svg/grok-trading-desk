@@ -1602,3 +1602,21 @@ def test_sellers_5m_flag_at_half_on_young_coins_only():
     assert "sellers_5m" in entry_flags({"pair_age_min": 30}, tape)
     assert "sellers_5m" not in entry_flags({"pair_age_min": 600}, tape)
     assert "sellers_5m" not in entry_flags({"pair_age_min": 30}, {"5m": {"sol_bought": 10.0, "sol_sold": 4.0}})
+
+
+def test_rug_watch_ignores_impossible_sell_print(desk, monkeypatch):
+    # AU79 Dec 11 05:10Z: 3,622 SOL 'sold' in 20 s from a $493k pool booked -97.5%; sellers can't take out more SOL
+    # than the pool holds ($30k pool at $150 = 100 SOL a side)
+    import collections
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 8, "watch_for": "", "rules_used": [], "reason": "crowd"}])
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    ai._entry(dict(TOK), {"coin": {}})
+    now = time.time()
+    ai.state["open"]["AIm1nt"]["opened_ts"] = now - 60
+    led = type("L", (), {})()
+    led.mints = {"AIm1nt": {"flow": collections.deque([(now - 2, False, 250.0, "w1")]), "px": 0.02 / 150}}
+    led.pos = {}
+    desk.smart = type("S", (), {"led": led, "sol_usd": 150.0})()
+    assert ai.rug_watch(now) == [] and "AIm1nt" in ai.state["open"]
+

@@ -560,3 +560,16 @@ def test_big_graduated_coin_never_marks_a_stream_px_3x_the_quote(desk, monkeypat
     # a curve coin keeps the wide band (real bursts outrun the lagging quote)
     assert ai._px_band({"stage0": "bonding_curve", "mcap0": 9000}) == (0.5, 3.0)
     assert ai._px_band({"stage0": "graduated", "mcap0": 1_000_000}) == (0.5, 1.5)
+
+
+def test_watch40_skips_one_sided_thin_burst(desk, monkeypatch):
+    # Jack Dec 11 11:13 PM CT "Why'd we buy this" (AU79): the AI's WATCH 42 said 'one-sided thin burst, 4 of 4 dropped'
+    w = {"action": "WATCH", "value": 42, "story_score": 30, "watch_for": "two-sided flow", "rules_used": [],
+         "reason": "one-sided thin burst"}
+    ai = _live_ai(desk, monkeypatch, [dict(w)])
+    ai._entry(dict(COIN, _src={"signal": "watch_entry", "call_score": 60, "thin_burst": True}), {"coin": {}})
+    assert not ai.state["open"]
+    ai2 = _live_ai(desk, monkeypatch, [dict(w)])
+    ai2.asked.clear()
+    ai2._entry(dict(COIN, _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
+    assert COIN["mint"] in ai2.state["open"]                                     # same answer without the burst buys
