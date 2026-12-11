@@ -961,14 +961,14 @@ def test_blind_buy_is_blocked_by_default(desk, monkeypatch):
     assert "AIm1nt" not in ai.state["open"] and not ai.client.calls
 
 
-def test_rebuy_of_a_loser_and_caller_ring_x_go_in_at_half_size(desk, monkeypatch):
+def test_rebuy_of_a_loser_is_refused_and_caller_ring_x_goes_in_at_half_size(desk, monkeypatch):
+    # Dec 11 JOB: re-bought after it lost for us (was half size) -> refused now
     ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "watch_for": "", "rules_used": [], "reason": "x"}])
     ai._x_heat = lambda tok: None
     ai._chart = lambda tok, **kw: None
     ai.state["closed"].append({"mint": "AIm1nt", "pnl_usd": -2.0})
     ai._entry(dict(TOK), {"coin": {}})
-    p = ai.state["open"]["AIm1nt"]
-    assert abs(p["size_usd"] - 10.0) < 0.01 and "re-buy" in p["half"][0]
+    assert "AIm1nt" not in ai.state["open"] and ai.pipe.get("out:rebuy_loser") == 1
     ai2 = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "watch_for": "", "rules_used": [], "reason": "x"}])
     ai2._x_heat = lambda tok: {"heat": "hot_unverified"}
     ai2._chart = lambda tok, **kw: None
@@ -1331,6 +1331,8 @@ def test_dead_coin_books_as_rug_at_minus_99(desk, monkeypatch):
     ai.close("AIm1nt", "safety: price data gone for 5 min")
     r = ai.state["closed"][-1]
     assert r["rug"] and r["pnl_pct"] < -95
+    ai.state["closed"] = []                      # a fresh book: re-buys of a loser are refused (Dec 11 JOB)
+    ai._save()
     ai2 = _bought(desk, monkeypatch)
     ai2.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.0, "mcap": 46}})
     assert not ai2.state["open"] and "dead coin" in ai2.state["closed"][-1]["exit_reason"]

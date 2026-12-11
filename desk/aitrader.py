@@ -2468,6 +2468,21 @@ class AITrader:
             # otherwise it is a flip. Grade src.mode_reasons (flip vs hold) in net $ on young coins.
             mode_ = "flip"
             tok.setdefault("_src", {})["hold_downgraded"] = True
+        if not manual_ and lost_before and self.cfg.get("rebuy_loser_block", True):
+            # NO RE-BUY OF A COIN THAT LOST FOR US (Jack Dec 9 "no quick re-buys of a sold coin"; Grok #8 02:23Z: repeat
+            # buys of the same mint 20 trades -$63.58; Dec 11 JOB bought again after losing, -$1.31). Was half size only.
+            log.info("AI_REBUY_LOSER %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "value": val_}))
+            self._nope("rebuy_loser")
+            return
+        if (not manual_ and oc_.get("on", True) and age_q_ >= float(oc_.get("age_min", 120))
+                and mode_ != "conviction_hold"):
+            # OLD COINS ARE HOLDS, NOT FLIPS (Jack Dec 11 6:36 AM CT, PR 354): the 50+ escape and the #323 big/old smallest-
+            # size flip let old coins in as quick flips anyway (mihao -1.68, JOB -1.31 on Dec 11, both value 50 'flip').
+            # A 2 h+ coin is bought only as a conviction_hold (story 70+, 7+ reasons incl. hold_reason).
+            log.info("AI_OLD_NO_FLIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "value": val_,
+                                                      "age_min": round(age_q_), "mode": mode_}))
+            self._nope("old_no_flip")
+            return
         if (tok.get("_big_old") and mode_ != "conviction_hold" and not manual_
                 and self.cfg.get("big_old_flip_small", True)):
             # OLD-COIN FLIPS AT SMALLEST SIZE (Jack Dec 10 7:15 PM CT "Where are the trades"): 18:30-19:15 CT the AI said BUY

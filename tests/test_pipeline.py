@@ -211,15 +211,18 @@ def test_small_old_coin_is_a_normal_flip_not_big_old(desk, monkeypatch):
     # SUKI Dec 10 ~17:50Z: $16.8k curve coin, 7.7 h old, AI said BUY value 50 as a flip -> refused big_old_flip
     buy = {"action": "BUY", "value": 55, "setup": "base held, buyers back", "story_score": 30, "mode": "flip",
            "size_pct": 4, "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x"}
-    ai = _live_ai(desk, monkeypatch, [buy, buy])
+    # Dec 11: old coins (2 h+) are holds, not flips (Jack 6:36 AM CT) -> a flip is refused, a conviction hold opens
+    hold = dict(buy, mode="conviction_hold", story_score=75)
+    ai = _live_ai(desk, monkeypatch, [buy, hold, hold])
     small_old = dict(COIN, mint="SmallOld111pump", mcap=16800, pair_age_min=462.0)
     ai._entry(dict(small_old, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
-    assert "SmallOld111pump" in ai.state["open"] and not ai.pipe.get("out:big_old_flip")
+    assert "SmallOld111pump" not in ai.state["open"] and ai.pipe.get("out:old_no_flip") == 1
+    ai._entry(dict(small_old, mint="SmallOld222pump", _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    assert "SmallOld222pump" in ai.state["open"] and not ai.pipe.get("out:big_old_flip")
     # a $120k coin 7.7 h old is still big/old: flips refused
     big_old = dict(COIN, mint="BigOld1111pump", mcap=120000, pair_age_min=462.0)
     ai._entry(dict(big_old, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
-    p = ai.state["open"]["BigOld1111pump"]      # Dec 10 7:15 PM CT: big/old flips open at the smallest size
-    assert p["src"].get("old_flip") and p["size_pct"] <= 4 and not ai.pipe.get("out:big_old_flip")
+    assert "BigOld1111pump" in ai.state["open"] and not ai.pipe.get("out:big_old_flip")
 
 
 def test_small_old_coin_gets_the_fast_exit_clock_and_unknown_mcap_uses_liquidity(desk, monkeypatch):
@@ -237,7 +240,7 @@ def test_small_old_coin_gets_the_fast_exit_clock_and_unknown_mcap_uses_liquidity
     ai2.cfg["big_old_flip_small"] = False
     ai2._entry(dict(COIN, mint="NoMcap1111pump", mcap=None, pair_age_min=462.0,
                     _src={"signal": "scan", "call_score": 60}), {"coin": {}})
-    assert "NoMcap1111pump" not in ai2.state["open"] and ai2.pipe.get("out:big_old_flip") == 1
+    assert "NoMcap1111pump" not in ai2.state["open"] and (ai2.pipe.get("out:big_old_flip") or ai2.pipe.get("out:old_no_flip"))
 
 
 def test_paper_wallet_refills_once_per_ct_day_from_8am(desk, monkeypatch):
@@ -430,7 +433,7 @@ def test_entry_red_flags_note_and_smallest_size(desk, monkeypatch):
     assert ai.state["open"][COIN["mint"]]["size_pct"] <= 4 and tok["_src"]["entry_flags_cap"]
     # an old coin with the same tape is clean: no cap, confident size applies
     monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(TAPE))
-    tok2 = dict(COIN, mint="Old2coin1111pump", chg_1h=5.0, pair_age_min=250.0, _src={"signal": "watch_entry"})
+    tok2 = dict(COIN, mint="Old2coin1111pump", chg_1h=5.0, pair_age_min=110.0, _src={"signal": "watch_entry"})
     ai._entry(tok2, {"coin": {}, "note": "watched"})
     assert "ENTRY CHECK - clean" in json.dumps(ai.client.calls[1]) and "entry_flags" not in tok2["_src"]
     assert ai.state["open"]["Old2coin1111pump"]["size_pct"] >= 10
@@ -472,7 +475,7 @@ def test_other_launchpad_curve_coin_gets_the_note_and_smallest_size(desk, monkey
         {"action": "BUY", "value": 70, "setup": "curve floor with buyers", "story_score": 50, "mode": "flip",
          "size_pct": 12, "exit_plan": "sell all into the first push", "watch_for": "", "rules_used": [], "reason": "ok"}])
     m = "PIXIEcoin1111111111111111111111111pix"
-    tok = dict(COIN, mint=m, stage="bonding_curve", dex="launchlab", chg_1h=5.0, pair_age_min=250.0,
+    tok = dict(COIN, mint=m, stage="bonding_curve", dex="launchlab", chg_1h=5.0, pair_age_min=100.0,
                _src={"signal": "watch_entry"})
     ai._entry(tok, {"coin": {}, "note": "watched"})
     assert "OTHER LAUNCHPAD" in json.dumps(ai.client.calls[0]) and tok["_src"]["other_pad"] == "launchlab"
@@ -538,7 +541,9 @@ def test_every_ai_buy_fills_whatever_the_coin(desk, monkeypatch):
     for i, (name, coin, src, tape) in enumerate(cases):
         coin["mint"] = coin["mint"][:-4] + f"{i:02d}" + coin["mint"][-4:] if coin["mint"].endswith("pump") else coin["mint"] + str(i)
         monkeypatch.setattr(A, "tape_view", lambda d, m, now=None, _t=tape: dict(_t))
-        ai = _live_ai(desk, monkeypatch, [dict(BUY50)])
+        # Dec 11 (Jack 6:36 AM CT): a 2 h+ coin is bought as a hold, never a flip -> the old profiles get a hold BUY
+        old_ = float(coin.get("pair_age_min") or 0) >= 120
+        ai = _live_ai(desk, monkeypatch, [dict(BUY50, mode="conviction_hold", story_score=75) if old_ else dict(BUY50)])
         monkeypatch.setattr(A, "tape_view", lambda d, m, now=None, _t=tape: dict(_t))
         ai._entry(dict(coin, _src=dict(src)), {"coin": {}})
         if coin["mint"] not in ai.state["open"]:
@@ -633,6 +638,11 @@ def test_old_coins_are_not_quick_flips_and_hold_a_little(desk, monkeypatch):
     assert not ai.state["open"] and ai.pipe.get("out:old_no_flip") == 1
     buy = {"action": "BUY", "value": 55, "setup": "held floor", "story_score": 40, "mode": "flip", "size_pct": 4,
            "watch_for": "", "rules_used": [], "reason": "x"}
+    # Dec 11 JOB/mihao: value 50+ 'flip' on an old coin is refused too; only a conviction hold opens
+    ai1 = _live_ai(desk, monkeypatch, [dict(buy)])
+    ai1._entry(dict(COIN, mint="OldFlip111pump", pair_age_min=300.0, _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
+    assert not ai1.state["open"] and ai1.pipe.get("out:old_no_flip") == 1
+    buy = dict(buy, mode="conviction_hold", story_score=75)
     ai2 = _live_ai(desk, monkeypatch, [dict(buy)])
     ai2._entry(dict(COIN, pair_age_min=300.0, _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
     p = ai2.state["open"][COIN["mint"]]
