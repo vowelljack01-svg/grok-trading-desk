@@ -195,7 +195,35 @@ def board(desk, open_rows=None):
                                          sorted((C.get("score_hits") or {}).items())],
                           "hits": sorted(([k, v.get("n", 0), v.get("win", 0), v.get("loss", 0)] for k, v in (C.get("hits") or {}).items()),
                                          key=lambda x: -x[1])}
-    return {"label": _day_label(st), "day_start": st.isoformat(), "ai": ai, "rules": rules}
+    return {"label": _day_label(st), "day_start": st.isoformat(), "ai": ai, "rules": rules, "perps": perps_board(st)}
+
+
+def perps_board(st):
+    """COINBASE PERPS (Jack Dec 10 10:14 PM CT: "I don't see this on the dashboard", the cb_breakout ETH short close
+    +$27.95 and a BTC short open were on Telegram only). The trader engine's leveraged paper trades: open positions
+    and today's closes, kept apart from the AI meme wallet."""
+    try:
+        from trader import api
+        eng = api.engine()
+        if eng is None:
+            return None
+        snap = eng.snapshot()
+        with eng.lock:
+            closed = list(eng.state.get("closed") or [])
+    except Exception:
+        return None
+    t0 = st.timestamp() if hasattr(st, "timestamp") else 0
+    perp_closed = [c for c in closed if c.get("lev") or c.get("side") in ("long", "short")]
+    tod = [c for c in perp_closed if float(c.get("closed_at") or 0) >= t0]
+    return {"name": "Coinbase perps (paper)",
+            "open": [{"coin": p.get("coin"), "side": p.get("side"), "lev": p.get("lev"), "entry": p.get("entry"),
+                      "mark": p.get("mark"), "liq": p.get("liq"), "upnl_usd": p.get("upnl_usd"), "roe_pct": p.get("roe_pct")}
+                     for p in (snap.get("perps") or [])],
+            "today_pnl_usd": round(sum(float(c.get("net_usd") or 0) for c in tod), 2), "today_trades": len(tod),
+            "total_pnl_usd": round(sum(float(c.get("net_usd") or 0) for c in perp_closed), 2),
+            "recent": [{"coin": c.get("symbol") or c.get("token"), "side": c.get("side"), "lev": c.get("lev"),
+                        "net_usd": round(float(c.get("net_usd") or 0), 2), "pct": c.get("pct"), "why": c.get("why"),
+                        "source": c.get("source")} for c in perp_closed[-6:][::-1]]}
 
 
 def _hourly(rows, tz):

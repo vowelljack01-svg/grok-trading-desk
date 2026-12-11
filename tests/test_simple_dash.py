@@ -55,3 +55,26 @@ def test_ai_curve_is_a_running_total(desk, monkeypatch):
     ai._count_call("offered", "scan")
     ai._count_call("bought", "scan")
     assert ai.state["calls"]["offered"] == 1 and ai.state["calls"]["by_src"]["scan"]["bought"] == 1
+
+
+def test_board_shows_coinbase_perps(desk, monkeypatch):
+    # Jack Dec 10 10:14 PM CT: cb_breakout perp trades were on Telegram but not on the dashboard
+    import threading
+    import time as _t
+    from desk import simple
+    from trader import api
+
+    class Eng:
+        lock = threading.RLock()
+        state = {"closed": [{"chain": "cb", "symbol": "ETH", "side": "short", "lev": 9.0, "net_usd": 26.87, "pct": 9.14,
+                             "closed_at": _t.time(), "why": "time +1.11%", "source": "brain:cb_breakout"},
+                            {"chain": "sol", "symbol": "X", "net_usd": -1.0, "closed_at": _t.time()}]}
+
+        def snapshot(self):
+            return {"perps": [{"coin": "BTC", "side": "short", "lev": 9.0, "entry": 46605, "mark": 46500, "liq": 49194.2,
+                               "upnl_usd": 1.05, "roe_pct": 2.0}]}
+    monkeypatch.setattr(api, "_engine", Eng())
+    b = simple.board(desk)
+    P = b["perps"]
+    assert P["open"][0]["coin"] == "BTC" and P["today_trades"] == 1 and P["today_pnl_usd"] == 26.87
+    assert P["recent"][0]["coin"] == "ETH"
