@@ -674,7 +674,9 @@ def test_first_green_sells_75_then_runner_trails(desk, monkeypatch):
     assert p["first_take"] and abs(p["qty"] - q0 * 0.5) < 1e-9
     ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 2.0}})    # runner rides to +100%
     assert "AIm1nt" in ai.state["open"]
-    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.65}})   # 17.5% off the high -> trail
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.65}})   # 17.5% off the high: a flip runner trails 40%
+    assert "AIm1nt" in ai.state["open"]
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.15}})   # 42.5% off the high -> trail
     assert not ai.state["open"] and "runner trail" in ai.state["closed"][-1]["exit_reason"]
     assert ai.state["closed"][-1]["pnl_usd"] > 0
 
@@ -1433,13 +1435,15 @@ def test_junk_skip_is_not_re_asked_for_an_hour(desk, monkeypatch):
 def test_quick_flip_sells_all_at_first_take_conviction_hold_keeps_a_runner(desk, monkeypatch):
     # Jack Dec 10 12:18 PM CT: 134 half-sells replayed, sell-all +$226.58 vs actual +$32.58 -> flips sell everything
     from desk.aitrader import conf
-    assert conf({})["first_take_frac"] == 1.0          # live default
+    # Jack Dec 11 10:58 PM CT "missing 2-3x gains": flips now keep a 25% runner (entry floor, 40% trail, no AI sell)
+    assert conf({})["first_take_frac"] == 0.75 and conf({})["runner_trail_pct_flip"] == 40.0   # live default
     ai = _bought(desk, monkeypatch)
     ai.cfg["first_take_frac"] = conf({})["first_take_frac"]
     ai.cfg["exit_judge"] = {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600}
     led = _live(desk, 1.20)
-    assert _tick(ai, led, 1.20) == ["AIm1nt"] and "AIm1nt" not in ai.state["open"] and ai.q.empty()
-    assert ai.state["closed"][-1]["exit_reason"].startswith("first green: sold 100%")
+    assert _tick(ai, led, 1.20) == ["AIm1nt"] and "AIm1nt" in ai.state["open"] and ai.q.empty()
+    assert ai.state["open"]["AIm1nt"]["realized_usd"] > 0 and ai.state["open"]["AIm1nt"]["first_take"]
+    ai.close("AIm1nt", "test done", frac=1.0)
     # a conviction_hold story buy sells half and rides the rest
     desk.smart = None
     ai2 = _bought(desk, monkeypatch)

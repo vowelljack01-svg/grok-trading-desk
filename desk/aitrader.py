@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 3.00, "monthly_usd": 60.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 6.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "rebuy_win_block_min": 15.0, "watch_min": 120.0, "watch_looks": 16, "watch_gap_s": 60, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "watch_x_daily": 250, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 500, "reread_s": 1800, "only": True, "best_min": 0, "min_value": 40, "small_value": 50, "small_size_pct": 4, "confident_value": 60, "confident_size_pct": 10, "strong_value": 70, "strong_size_pct": 12, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "old_mcap_min": 50000, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 1.0, "first_take_frac_hold": 0.5, "runner_trail_pct": 15.0, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "rebuy_win_block_min": 15.0, "watch_min": 120.0, "watch_looks": 16, "watch_gap_s": 60, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "watch_x_daily": 250, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 500, "reread_s": 1800, "only": True, "best_min": 0, "min_value": 40, "small_value": 50, "small_size_pct": 4, "confident_value": 60, "confident_size_pct": 10, "strong_value": 70, "strong_size_pct": 12, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "old_mcap_min": 50000, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.75, "first_take_frac_hold": 0.5, "runner_trail_pct": 15.0, "runner_trail_pct_flip": 40.0, "runner_no_judge": True, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 1000, "live_hold_s": 300.0, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -2714,9 +2714,9 @@ class AITrader:
                                frac=self._take_frac(p))
                     continue
                 if p.get("first_take"):
-                    trail = max(p["entry_px"], p["high"] * (1 - float(self.cfg["runner_trail_pct"]) / 100))
+                    trail = max(p["entry_px"], p["high"] * (1 - self._runner_trail(p) / 100))
                     if px <= trail:
-                        self.close(m, f"runner trail: {self.cfg['runner_trail_pct']:.0f}% off the high or back to entry "
+                        self.close(m, f"runner trail: {self._runner_trail(p):.0f}% off the high or back to entry "
                                       f"(high +{(p['high'] / p['entry_px'] - 1) * 100:.0f}%)", frac=1.0)
                         continue
             if not px or not self.ready() or self.over_cap():
@@ -2753,6 +2753,10 @@ class AITrader:
                 every_s = float(ej.get("big_check_s", 600)) if self._exit_clock(p) >= 300 else float(ej.get("small_check_s", 120))
                 if not moment and now - float(p.get("judge_ts") or p["opened_ts"]) >= every_s:
                     moment = "check-in on the coin's clock"
+                if (moment and p.get("first_take") and self.cfg.get("runner_no_judge", True)
+                        and (p.get("story") or {}).get("mode") != "conviction_hold"):
+                    # the runner piece is the plan itself (entry floor + trail, rug safety): no AI sell on a check-in
+                    moment = None
                 if moment:
                     with self.lock:
                         if self._judge_ask(m, p, moment, coin=coin_view(tok)):
@@ -2981,16 +2985,16 @@ class AITrader:
                     k = int((now_ - float(p.get("opened_ts") or now_)) // 120)
                     if k > int(p.get("fresh_ck") or 0):
                         p["fresh_ck"] = k
-                        trail = max(p["entry_px"], p["high"] * (1 - float(self.cfg["runner_trail_pct"]) / 100))
+                        trail = max(p["entry_px"], p["high"] * (1 - self._runner_trail(p) / 100))
                         if down <= trail:
                             p["last_px"] = live
-                            act = (f"runner trail: {self.cfg['runner_trail_pct']:.0f}% off the high or back to entry "
+                            act = (f"runner trail: {self._runner_trail(p):.0f}% off the high or back to entry "
                                    f"(high +{(p['high'] / p['entry_px'] - 1) * 100:.0f}%, {2 * k}-min check)", 1.0)
                 elif ck_ok and p.get("first_take"):
-                    trail = max(p["entry_px"], p["high"] * (1 - float(self.cfg["runner_trail_pct"]) / 100))
+                    trail = max(p["entry_px"], p["high"] * (1 - self._runner_trail(p) / 100))
                     if down <= trail:
                         p["last_px"] = live
-                        act = (f"runner trail: {self.cfg['runner_trail_pct']:.0f}% off the high or back to entry "
+                        act = (f"runner trail: {self._runner_trail(p):.0f}% off the high or back to entry "
                                f"(high +{(p['high'] / p['entry_px'] - 1) * 100:.0f}%, {clk // 60:.0f}-min check)", 1.0)
                 if ck_ok:
                     p["exit_ck"] = k_
@@ -3022,6 +3026,17 @@ class AITrader:
                 self.close(m, act[0], frac=act[1])
                 out.append(m)
         return out
+
+    def _runner_trail(self, p):
+        """RUNNER PIECE (Jack Dec 11 10:58 PM CT "your entries are really good ... but the exits you're missing 2-3x gains"):
+        a flip keeps 25% after the first take. Tonight's 18 green takes: keith +134% and Graham +127% 30 min after we
+        sold, most others -20..-90%. A 25% runner with a floor at entry and the trail below: about +$7 on those 18 at $20
+        (keith +$7.6, Graham +$7.2, MOSH +$2.0; the rest about -$0.5..-1.3 each, giving back the take on the 25%). A 15%
+        trail would have shaken both big ones out, so flips trail 40% off the high; the entry floor still caps the piece.
+        Grade 'runner trail' closes in net $ by CT day; back to 1.0 / 15 if it loses (Jack: kill proven losers)."""
+        if (p.get("story") or {}).get("mode") == "conviction_hold":
+            return float(self.cfg["runner_trail_pct"])
+        return float(self.cfg.get("runner_trail_pct_flip", self.cfg["runner_trail_pct"]))
 
     def _take_frac(self, p):
         """BIRD IN THE HAND (Jack Dec 10 12:18 PM CT "Is this selling half thing helping vs selling all?"): replay of all
