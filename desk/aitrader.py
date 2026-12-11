@@ -2646,6 +2646,13 @@ class AITrader:
                     self.x_reads = {"day": day, "n": 0}
                 if self.x_reads["n"] >= self.cfg["x_daily_reads"]:
                     return None
+                # PACED THROUGH THE DAY (Dec 11: the 1,000 daily reads ran out at 06:30Z, so every AI buy from 12:30 AM CT
+                # on said "no X read"). Allow the day's share up to this hour plus x_pace_slack, so reads last all 24 h.
+                g_ = time.gmtime()
+                share_ = float(self.cfg["x_daily_reads"]) * (g_.tm_hour + g_.tm_min / 60 + 1) / 24
+                if self.x_reads["n"] >= share_ + float(self.cfg.get("x_pace_slack", 60)):
+                    self._nope_x = getattr(self, "_nope_x", 0) + 1
+                    return None
                 self.x_reads["n"] += 1
             age = float(tok.get("pair_age_min") or 0)
             cfg = {**(self.desk.cfg or {}), "xread": {**((self.desk.cfg or {}).get("xread") or {}), "max_pages": 1,

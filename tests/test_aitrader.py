@@ -1702,3 +1702,17 @@ def test_judge_sees_position_in_words_and_sign_mismatch_is_flagged():
     assert _sign_mismatch("DFC is up only 3.4% in 2 minutes", -3.4)
     assert not _sign_mismatch("Position is down 13.4% and never went green", -13.4)
     assert not _sign_mismatch("coin is now +33% on 5m", -13.1)
+
+
+def test_x_reads_are_paced_through_the_day(desk, monkeypatch):
+    # Dec 11: the 1,000 daily X reads were gone by 06:30Z; reads now follow the day's share per hour (+ slack)
+    import desk.aitrader as A
+    ai = _ai(desk, monkeypatch, [])
+    monkeypatch.setattr(A.time, "gmtime", lambda *a: time.struct_time((2026, 12, 11, 1, 0, 0, 4, 345, 0)))
+    import desk.xread as X
+    monkeypatch.setattr(X, "enabled", lambda: True)
+    monkeypatch.setattr(X, "early_authors", lambda *a, **k: {"heat": 1, "authors": 2})
+    ai.cfg["x_daily_reads"] = 240          # 10 per hour; at 01:00 UTC the share is 20, +60 slack = 80
+    ai.x_reads = {"day": "2026-12-11", "n": 79}
+    assert ai._x_heat(dict(TOK, pair_age_min=10)) is not None
+    assert ai._x_heat(dict(TOK, pair_age_min=10)) is None
