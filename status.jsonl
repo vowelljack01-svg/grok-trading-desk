@@ -10,3 +10,7 @@
 {"id": "s-367", "ts": "2026-12-11T15:25:00Z", "kind": "shipped", "text": "Scam reply-spam under a coin now shrinks the buy instead of blocking it (it was blocking real coins)", "pr": 367, "effect": null}
 {"id": "s-368", "ts": "2026-12-11T15:29:00Z", "kind": "shipped", "text": "No more buying old curve coins that already pumped 50%+ in the last hour", "pr": 368, "effect": "25 past trades -$20.31"}
 {"id": "f-hold-exp", "ts": "2026-12-11T15:36:00Z", "kind": "fixing", "text": "Testing live: red trades held up to 20 min to get back to even before selling", "pr": 369, "effect": null}
+{"id": "s-371", "ts": "2026-12-11T15:53:00Z", "kind": "shipped", "text": "Every losing trade, big missed runner and impossible number now wakes Claude right away to diagnose and fix it.", "pr": 371, "effect": null}
+{"id": "s-372", "ts": "2026-12-11T15:55:00Z", "kind": "shipped", "text": "Every buy now needs 5 of 9 reasons (story, X, floor, buyers, wallets, volume, pool, not pumped, reason to hold); holds need 7.", "pr": 372, "effect": "would have skipped EVOLUTION -2.54 and SLNH -1.52 (watch40, 1 playbook reason)"}
+{"id": "s-373", "ts": "2026-12-11T15:59:00Z", "kind": "shipped", "text": "Restored 252 real Dec 9-10 trades that the self-check had wrongly voided.", "pr": 373, "effect": "+$106 back in history"}
+{"id": "f-374", "ts": "2026-12-11T16:04:00Z", "kind": "fixing", "text": "Call score now ranks young coins on live SOL flow and unique buyers (49-53% runners vs 12-13%).", "pr": 374, "effect": null}
