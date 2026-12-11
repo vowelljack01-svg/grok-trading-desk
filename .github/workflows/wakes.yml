@@ -26,7 +26,7 @@ jobs:
           set -euo pipefail
           [ -n "$PR" ] || { echo "no WAKE_PR"; exit 0; }
           last=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" --jq '[.[] | select(.body | contains("wake-cursor="))] | last | .body // ""' | grep -o 'wake-cursor=[0-9.]*' | cut -d= -f2 || true)
-          after=${last:-$(( $(date +%s) - 900 ))}
+          after=${last:-$(( $(date +%s) - 43200 ))}   # first run: last 12 h of the queue (was 15 min, dropped older events)
           curl -fsS --max-time 20 "$HOST/api/wakes?after=$after" -o w.json || { echo "bot unreachable"; exit 0; }
           python3 - <<'PY'
           import json, time
