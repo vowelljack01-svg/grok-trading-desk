@@ -146,14 +146,28 @@ class CbBreakout:
         coins = self.cfg["coins"]
         if coins != "auto":
             return [c for c in coins if c in mk]
+        # ONLY COINS WE CAN TRADE (Dec 11): gold/PAXG contracts need ~$780 margin for one lot, over max_margin_usd, so they
+        # took universe slots and were skipped at every signal. A coin whose single contract can't fit is left out, so the
+        # slot goes to the next liquid market.
         rows = sorted(((float(m.get("vol_24h") or 0), c) for c, m in mk.items()), reverse=True)
-        out = [c for v, c in rows if v >= float(self.cfg["min_vol_usd"])][: int(self.cfg["max_coins"])]
+        out = [c for v, c in rows if v >= float(self.cfg["min_vol_usd"]) and self._fits(c, mk[c])][: int(self.cfg["max_coins"])]
         now = time.time()
         if now - getattr(self, "_uni_t", 0) >= 3600:
             self._uni_t = now
             log.info("CB_PERPS_UNIVERSE %s", json.dumps({"coins": out, "all": len(mk),
                                                          "vol_m": {c: round(float(mk[c].get("vol_24h") or 0) / 1e6, 1) for c in out}}))
         return out
+
+    def _lev(self, coin, m):
+        cap = float(self.cfg["lev"]) if coin in self.cfg["majors"] else float(self.cfg["lev_alt"])
+        return min(cap, float(m.get("max_lev") or 1))
+
+    def _fits(self, coin, m):
+        try:
+            need = float(m.get("lot") or 0) * float(m.get("mark") or 0) / self._lev(coin, m) * 1.05
+        except (TypeError, ValueError, ZeroDivisionError):
+            return False
+        return need <= float(self.cfg["max_margin_usd"])
 
     def _signal(self, setup, pid):
         if setup == "break1h":
@@ -201,8 +215,7 @@ class CbBreakout:
                 self.done[(coin, setup)] = bars[-1]["start"]
                 if not sig:
                     continue
-                cap = float(self.cfg["lev"]) if coin in self.cfg["majors"] else float(self.cfg["lev_alt"])
-                lev = min(cap, float(m.get("max_lev") or 1))
+                lev = self._lev(coin, m)
                 # stop always well inside liquidation (~100/lev %): never risk a liquidation before the stop
                 sl = min(sig["sl_pct"], 0.6 * 100 / lev)
                 need = float(m.get("lot") or 0) * float(m.get("mark") or 0) / lev * 1.05   # one whole contract
