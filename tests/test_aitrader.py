@@ -48,7 +48,7 @@ def _ai(desk, monkeypatch, bodies):
                                        # entry-path tests use generic coins; the big/old skip has its own test
                                        "big_old_skip": False, "need_setup": False,
                                        # runner/trail tests sell half at the first take; sell-all has its own test
-                                       "first_take_frac": 0.5,
+                                       "first_take_frac": 0.5, "moon_bag": False,   # the moon bag has its own test
                                        # skip follow-up tests; passes-onto-watchlist has its own test
                                        "watch_pass_min": 101,
                                        # legacy % gates keep their own tests; live default hands them to the AI as notes
@@ -1445,8 +1445,10 @@ def test_quick_flip_sells_all_at_first_take_conviction_hold_keeps_a_runner(desk,
     ai.cfg["exit_judge"] = {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600}
     p = ai.state["open"]["AIm1nt"]
     q0, cost = p["qty"], p["size_usd"]
+    p["opened_ts"] = time.time() - 60          # a steady take (0.5-2 min, under +25%) keeps the bag (Grok #8 05:05Z)
     led = _live(desk, 1.20)
     assert _tick(ai, led, 1.20) == ["AIm1nt"] and "AIm1nt" in ai.state["open"] and ai.q.empty()
+    assert p["take_kind"] == "steady" and 50 <= p["take_s"] <= 70
     assert 0.85 < 1 - p["qty"] / q0 < 0.92                    # ~88% sold at +20%
     assert p["realized_usd"] >= cost * 0.99                    # the stake is back
     # no code trail / entry floor on the bag: back below entry it is the AI's call, on the moon bag note
@@ -1458,6 +1460,15 @@ def test_quick_flip_sells_all_at_first_take_conviction_hold_keeps_a_runner(desk,
     job = ai.q.get_nowait()
     assert job[0] == "hold" and job[2]["position"]["moment"].startswith("MOON BAG")
     ai.close("AIm1nt", "test done", frac=1.0)
+    # a fast take (instant fill) sells everything: 0 of 10 fast takes ran on Dec 10-11
+    desk.smart = None
+    ai3 = _bought(desk, monkeypatch)
+    ai3.cfg["moon_bag"] = True
+    ai3.cfg["exit_judge"] = {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600}
+    led = _live(desk, 1.20)
+    assert _tick(ai3, led, 1.20) == ["AIm1nt"] and "AIm1nt" not in ai3.state["open"]
+    assert ai3.state["closed"][-1]["take_kind"] == "fast"
+    desk.smart = None
     # a conviction_hold story buy sells half and rides the rest
     desk.smart = None
     ai2 = _bought(desk, monkeypatch)
