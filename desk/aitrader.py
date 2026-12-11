@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 3.00, "monthly_usd": 60.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 6.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "rebuy_win_block_min": 15.0, "watch_min": 120.0, "watch_looks": 16, "watch_gap_s": 60, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "watch_x_daily": 250, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 500, "reread_s": 1800, "only": True, "best_min": 0, "min_value": 40, "small_value": 50, "small_size_pct": 4, "confident_value": 60, "confident_size_pct": 10, "strong_value": 70, "strong_size_pct": 12, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "old_mcap_min": 50000, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 1.0, "first_take_frac_hold": 0.5, "runner_trail_pct": 15.0, "runner_trail_pct_flip": 40.0, "moon_bag": True, "moon_bag_cover": 1.06, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "rebuy_win_block_min": 15.0, "watch_min": 120.0, "watch_looks": 16, "watch_gap_s": 60, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "watch_x_daily": 250, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 500, "reread_s": 1800, "only": True, "best_min": 0, "min_value": 40, "small_value": 50, "small_size_pct": 4, "confident_value": 60, "confident_size_pct": 10, "strong_value": 70, "strong_size_pct": 12, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "old_mcap_min": 50000, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 1.0, "first_take_frac_hold": 0.5, "runner_trail_pct": 15.0, "runner_trail_pct_flip": 40.0, "moon_bag": True, "moon_bag_cover": 1.06, "moon_steady": {"min_s": 30, "max_s": 120, "max_pct": 25.0}, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 1000, "live_hold_s": 300.0, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -3062,6 +3062,22 @@ class AITrader:
         if ((p.get("story") or {}).get("mode") == "conviction_hold"):
             return float(self.cfg.get("first_take_frac_hold", 0.5))
         if self._moon(p):
+            # STEADY TAKES ONLY (Grok #8 05:05Z, 23 first takes Dec 10 19:55Z-Dec 11 04:50Z with 1-min candles after):
+            # a take filled 0.5-2 min after the buy under +25% ran on 5 of 7 (Graham, TELETUBBIES, OPENFACE, MOSH, keith);
+            # an instant fill, a 25%+ overshoot tick, or one after 2+ min ran on 0 of 10 (runner -$8.53). Fast takes sell
+            # everything; steady takes keep the moon bag. One night of data: graded by CT day on take_s / take fill %.
+            ms = self.cfg.get("moon_steady") or {}
+            try:
+                take_s = time.time() - float(p.get("opened_ts") or time.time())
+                up_pct = (float(p.get("last_px") or 0) / float(p["entry_px"]) - 1) * 100
+            except (TypeError, ValueError, ZeroDivisionError, KeyError):
+                take_s, up_pct = 0.0, 0.0
+            p.setdefault("take_s", round(take_s, 1))
+            if ms and not (float(ms.get("min_s", 30)) <= take_s <= float(ms.get("max_s", 120))
+                           and up_pct < float(ms.get("max_pct", 25.0))):
+                p.setdefault("take_kind", "fast")
+                return 1.0
+            p.setdefault("take_kind", "steady")
             # sell just enough to get the stake back (plus ~6% cover for fill costs): +15% sells ~92%, +30% ~82%,
             # +100% ~53%. The bigger the push, the bigger the free bag.
             try:
@@ -3302,7 +3318,7 @@ class AITrader:
                    "rules_used": p.get("rules_used") or [], "pair_age_min": p.get("age0"), "stage": p.get("stage0"), "activity": p.get("act0"),
                    "reoffer": p.get("reoffer", 0), "sellers_ahead": p.get("sellers_ahead"), "chg1h_0": p.get("chg1h_0"), "mcap0": p.get("mcap0"), "tape0": p.get("tape0") or {}, "chg5_0": p.get("chg5_0"),
                    "entry_px": p.get("entry_px"), "exit_px": px, "url": p.get("url"), "pair": p.get("pair"),
-                   "x": p.get("x"), "hold_shadow": p.get("hold_shadow"), "liq0": p.get("liq0"), "value": p.get("value"), "exit_plan": p.get("exit_plan"), "story": p.get("story"), "setup": p.get("setup"), "mfe_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1), "take_pct": p.get("take_pct"), "quote_sym": p.get("quote_sym"), "tape30": p.get("tape30")}
+                   "x": p.get("x"), "hold_shadow": p.get("hold_shadow"), "liq0": p.get("liq0"), "value": p.get("value"), "exit_plan": p.get("exit_plan"), "story": p.get("story"), "setup": p.get("setup"), "mfe_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1), "take_pct": p.get("take_pct"), "quote_sym": p.get("quote_sym"), "tape30": p.get("tape30"), "take_s": p.get("take_s"), "take_kind": p.get("take_kind")}
             # grading (Grok #8): rugs count at -99% on the part still held, same as the rules bot's scorecard
             if (reason.startswith("safety: rug") or reason.startswith("safety: pool drained")
                     or "price data gone" in reason or "dead coin" in reason):
