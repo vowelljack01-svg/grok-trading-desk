@@ -2812,6 +2812,38 @@ class AITrader:
                     p["asks"].pop()
         self._save()
 
+    def _floor_print_ok(self, p, m, led, lock, now_, down, qx):
+        """Is a catastrophe-floor print real? QWOJAK Dec 11 07:34Z: a $505k graduated coin (410 SOL pool) sat at +5% on
+        the 30s tape, then two stream prints at 0.58x sold the moon bag at -42% while only ~3 SOL was sold in 30 s.
+        Dropping a constant-product pool that far takes ~20%+ of its SOL. On a graduated coin, a floor print with the
+        quote still above -20% and under 5% of pool SOL net sold in 60 s is a bad print: log AI_FLOOR_BAD_PRINT and
+        skip (rug_watch still catches real dumps on flow). Flip off: ai_trader.floor_print_check."""
+        try:
+            if not self.cfg.get("floor_print_check", True) or p.get("stage0") == "bonding_curve":
+                return True
+            liq = float(p.get("last_liq") or p.get("liq0") or 0)
+            sm = getattr(self.desk, "smart", None)
+            sol_usd = float(getattr(sm, "sol_usd", None) or 0)
+            if liq <= 0 or sol_usd <= 0 or not qx or (qx / p["entry_px"] - 1) * 100 <= -20.0:
+                return True
+            with (lock if lock is not None else threading.RLock()):
+                flow = list(((led.mints.get(m) or {}).get("flow") or ()))
+            cut = now_ - 60
+            net = sum(x[2] for x in flow if x[0] >= cut and not x[1]) - sum(x[2] for x in flow if x[0] >= cut and x[1])
+            pool_sol = liq / 2 / sol_usd
+            if net >= 0.05 * pool_sol:
+                return True
+            k = (m, round(down, 12))
+            if getattr(self, "_floor_bad_last", None) != k:
+                self._floor_bad_last = k
+                log.warning("AI_FLOOR_BAD_PRINT %s", json.dumps({
+                    "symbol": p.get("symbol"), "mint": m, "print_pct": round((down / p["entry_px"] - 1) * 100, 1),
+                    "quote_pct": round((qx / p["entry_px"] - 1) * 100, 1), "net_sold_60s": round(net, 2),
+                    "pool_sol": round(pool_sol, 1)}))
+            return False
+        except Exception:
+            return True
+
     def rug_watch(self, now=None):
         """INSTANT RUG EXIT for AI positions, every second from the r5 loop (Grok #8 23:24Z: Every went -80% in 36 s, but AI
         safety exits only ran on the ~30 s mark loop at -50%). Same rule as the rules bot's deep-hold rug dump (#98/#135):
@@ -3039,7 +3071,8 @@ class AITrader:
                     p["exit_ck"] = k_
                 hard = False
                 cf = (self.cfg.get("exit_judge") or {}).get("hard_floor_pct", -35.0)
-                if cf is not None and (down / p["entry_px"] - 1) * 100 <= float(cf):
+                if (cf is not None and (down / p["entry_px"] - 1) * 100 <= float(cf)
+                        and self._floor_print_ok(p, m, led, lock, now_, down, p.get("last_quote"))):
                     # CATASTROPHE FLOOR, CODE ONLY (Grok #8 13:39Z, 767 trades: past -35% MAE n46 -$161, 0 of 46 went green
                     # again; 31 got there by gapping through a stop). Two prints at -35%: out now, no AI round trip.
                     p["last_px"] = live
