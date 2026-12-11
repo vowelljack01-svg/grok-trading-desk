@@ -4294,7 +4294,7 @@ class AITrader:
                    "AI-Jimothy-Ge87-1796975288",  # Dec 11 07:53Z: "-66.6%" rug floor on a 0.35x quote while the stream
                                                   #   sat flat at entry on a 1,888 SOL pool (quote outlier)
                    "AI-QUANTA-Da2j-1797021810"}   # Dec 11 20:43Z: "-38.8%" in 2 s: filled at a stale quote 1.55x the live
-                                                  #   curve price, floor fired on the live tape (filled at live since #388)
+                                                  #   curve price, floor fired on the live tape (filled at live since #390)
 
     def _quarantine(self, r, reasons):
         """Book an impossible close at $0 (voided), keep what it claimed in fake_pnl_usd, adjust cash. Caller holds the lock."""
