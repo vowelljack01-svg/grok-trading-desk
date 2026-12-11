@@ -2548,6 +2548,27 @@ class AITrader:
             return False
         with self.lock:
             self.fresh_quiet.pop(m_, None)
+        try:
+            net_f_ = float(tok.get("flow_buy_sol") or 0) - float(tok.get("flow_sell_sol") or 0)
+            buyers_f_ = int(tok.get("flow_buyers") or 0)
+        except (TypeError, ValueError):
+            net_f_, buyers_f_ = 0.0, 0
+        strong_flow_ = net_f_ >= float(fl.get("flow_net_sol", 6.0)) and buyers_f_ >= int(fl.get("flow_buyers", 30))
+        if n_auth == 0 and fl.get("need_talk", True) and strong_flow_ and fl.get("quiet_flow_ask", True):
+            # QUIET BUT MONEY POURING IN (Jack Dec 11 9:49 AM CT "you're not even looking at X ... 5 or 10 reasons"; Grok
+            # #8 15:57Z: curve call moments with net stream flow >= 6 SOL ran +50% 41/45% of the time, 49/53% with 55+
+            # buyers, rugs 11-15%, both halves; zero X on a coin minutes old is normal). Instead of waiting for X, the AI
+            # gets the coin now with X marked quiet and judges the tape reasons; smallest size via the micro-curve rule.
+            tok["_src"] = dict(src, lane="fresh", x_authors=0, fresh_flow=round(net_f_, 1))
+            snap["fresh_call"] = (
+                f"FRESH CALL, MONEY BEFORE TALK: bonding-curve coin {float(age):.0f} min old, nobody on X yet, but "
+                f"{net_f_:.1f} SOL net has flowed in from {buyers_f_} buyers in the last 3 min (Grok: coins like this ran "
+                "+50% about half the time). Judge the tape: a floor, buyers still leading, clean wallets, not a finished "
+                "spike. No X talk is NOT a minus here.")
+            self._pipe("fresh_flow")
+            log.info("AI_FRESH_FLOW %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "age_min": round(float(age), 1),
+                                                     "net_sol": round(net_f_, 2), "buyers": buyers_f_, "mcap": tok.get("mcap")}))
+            return False
         if n_auth == 0 and fl.get("need_talk", True):
             # A LITTLE BUILD FIRST (Jack Dec 10 8:18 AM CT: "you don't want nobody talking about it. You want at least a few
             # people talking about it ... a little bit of build before the masses"). No one posting yet: don't buy, re-read
@@ -2688,7 +2709,7 @@ class AITrader:
         return (f"done before: {len(others)}{'+' if len(others) >= 20 else ''} other coins with this name since "
                 f"{time.strftime('%b %d %H:%MZ', time.gmtime(first))}" if first else f"{len(others)} other coins with this name")
 
-    SHAPE_KEYS = ("watch40", "watch35_curve", "watch35_grad", "old_flip", "flip_path", "two_sided", "thin_burst", "young_curve", "dev_sold", "dust_buyers",
+    SHAPE_KEYS = ("fresh_flow", "watch40", "watch35_curve", "watch35_grad", "old_flip", "flip_path", "two_sided", "thin_burst", "young_curve", "dev_sold", "dust_buyers",
                   "other_pad", "stream_hot", "small_value", "tell", "copy_ran")
 
     @staticmethod
