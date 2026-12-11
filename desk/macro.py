@@ -46,6 +46,7 @@ class Macro:
         mk = hl.all_markets()
         rows = summarize(mk, self.last)
         self.last = {r["coin"]: r["mark"] for r in rows}
+        self.rows = rows   # dashboard briefing reads the majors' 24h change
         log.info("MACRO_SNAPSHOT %s", json.dumps(rows))
         return rows
 
