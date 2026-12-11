@@ -3,7 +3,7 @@ the coin's address (CA) from ~2 h before the pool opened up to our buy. Survivor
 Paid callers count; what matters is other people showing up next to them.
 
 Reads twitterapi.io advanced search (Jack's account; key in env TWITTERAPI_KEY, never in code or logs). Score input only, no
-gate. Spend cap: xread.monthly_usd (default $10) at ~$0.15 per 1k tweets; cached per mint 10 min.
+gate. Spend cap: xread.monthly_usd (default $50, Jack approved Dec 11 6:29 AM CT) at ~$0.15 per 1k tweets; cached per mint 10 min.
 """
 import json
 import logging
@@ -111,7 +111,7 @@ def early_authors(mint, since_ts, cfg=None, fetch=None, now=None, until_ts=None)
         ttl = float(c.get("cache_empty_s", 120)) if hit and not (hit[1] or {}).get("posts") else float(c.get("cache_s", 600))
         if hit and now - hit[0] < ttl:
             return hit[1]
-    if fetch is None and not _budget_ok(float(c.get("monthly_usd", 10.0))):
+    if fetch is None and not _budget_ok(float(c.get("monthly_usd", 50.0))):
         return None
     q = f"{mint} since_time:{int(since_ts)}" + (f" until_time:{int(until_ts)}" if until_ts else "")
     end = until_ts or now
