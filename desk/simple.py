@@ -208,6 +208,14 @@ def board(desk, open_rows=None):
     return {"label": _day_label(st), "day_start": st.isoformat(), "ai": ai, "rules": rules, "perps": perps, "total": total}
 
 
+def _setup_of(c):
+    """setup=<name> from a cb_breakout tag (#350: break1h / break15m / pullback1h), so each setup shows on the board."""
+    for part in str(c.get("tag") or "").split(";"):
+        if part.startswith("setup="):
+            return part[6:]
+    return "break1h" if "cb_breakout" in str(c.get("tag") or "") else None
+
+
 def perps_board(st):
     """COINBASE PERPS (Jack Dec 10 10:14 PM CT: "I don't see this on the dashboard", the cb_breakout ETH short close
     +$27.95 and a BTC short open were on Telegram only). The trader engine's leveraged paper trades: open positions
@@ -232,7 +240,8 @@ def perps_board(st):
             "today_pnl_usd": round(sum(float(c.get("net_usd") or 0) for c in tod), 2), "today_trades": len(tod),
             "total_pnl_usd": round(sum(float(c.get("net_usd") or 0) for c in perp_closed), 2),
             "recent": [{"coin": c.get("symbol") or c.get("token"), "side": c.get("side"), "lev": c.get("lev"),
-                        "net_usd": round(float(c.get("net_usd") or 0), 2), "pct": c.get("pct"), "why": c.get("why"),
+                        "net_usd": round(float(c.get("net_usd") or 0), 2), "pct": c.get("pct"),
+                        "why": (f"{_setup_of(c)}: " if _setup_of(c) else "") + str(c.get("why") or ""), "setup": _setup_of(c),
                         "source": c.get("source")} for c in perp_closed[-6:][::-1]]}
 
 

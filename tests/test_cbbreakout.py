@@ -54,10 +54,55 @@ class _Api:
 
 def test_tick_submits_one_paper_perp_per_new_breakout(monkeypatch):
     api = _Api()
-    b = cb.CbBreakout(None, {"coins": ["BTC", "ETH"]}, api=api)
-    monkeypatch.setattr(b, "bars", lambda pid: _bars(last={"high": 103.5, "low": 100.5, "close": 103.0, "volume": 20.0}))
+    b = cb.CbBreakout(None, {"coins": ["BTC", "ETH"], "setups": ["break1h"]}, api=api)
+    monkeypatch.setattr(b, "bars", lambda pid, *a: _bars(last={"high": 103.5, "low": 100.5, "close": 103.0, "volume": 20.0}))
     assert b.tick() == ["BTC", "ETH"]
     o = api.orders[0]
     assert o["chain"] == "cb" and o["side"] == "buy" and o["source"] == "brain:cb_breakout"
     assert o["size_usd"] >= 0.01 * 90000 / 10        # at least one whole contract of margin
     assert b.tick() == []                             # same bar: no second order
+
+
+def test_pullback_long_in_up_trend_and_short_in_down_trend():
+    up = [{"start": i, "high": 100 + i * 0.5 + 0.5, "low": 100 + i * 0.5 - 0.5, "close": 100 + i * 0.5, "volume": 10.0}
+          for i in range(60)]
+    e20 = cb._ema([b["close"] for b in up], 20)
+    up[-1] = {"start": 59, "high": up[-2]["high"] + 1.0, "low": e20, "close": up[-2]["high"] + 0.5, "volume": 10.0}
+    sig = cb.pullback(up)
+    assert sig and sig["side"] == "long" and 0 < sig["sl_pct"] <= 4.0
+    dn = [{"start": i, "high": 200 - i * 0.5 + 0.5, "low": 200 - i * 0.5 - 0.5, "close": 200 - i * 0.5, "volume": 10.0}
+          for i in range(60)]
+    e20d = cb._ema([b["close"] for b in dn], 20)
+    dn[-1] = {"start": 59, "high": e20d, "low": dn[-2]["low"] - 1.0, "close": dn[-2]["low"] - 0.5, "volume": 10.0}
+    assert cb.pullback(dn)["side"] == "short"
+    assert cb.pullback(up[:30]) is None
+
+
+class _MkMany:
+    def markets(self):
+        return {"BTC": {"pid": "BIP", "lot": 0.01, "mark": 90000.0, "max_lev": 10, "vol_24h": 9e8},
+                "SOL": {"pid": "SLP", "lot": 1, "mark": 140.0, "max_lev": 8, "vol_24h": 5e7},
+                "DOGE": {"pid": "DGP", "lot": 1000, "mark": 0.2, "max_lev": 6, "vol_24h": 2e7},
+                "TINY": {"pid": "TNY", "lot": 1, "mark": 1.0, "max_lev": 4, "vol_24h": 1e5}}
+
+
+def test_auto_universe_alt_leverage_and_stop_inside_liquidation(monkeypatch):
+    api = _Api()
+    api._eng.perpv = {"cb": type("C", (), {"hl": _MkMany()})()}
+    b = cb.CbBreakout(None, {"setups": ["break1h"], "max_sl_pct": 15.0}, api=api)
+    assert b.universe(_MkMany().markets()) == ["BTC", "SOL", "DOGE"]        # TINY under min volume
+    monkeypatch.setattr(b, "bars", lambda pid, *a: _bars(last={"high": 125.0, "low": 100.5, "close": 124.0, "volume": 20.0}))
+    assert b.tick() == ["BTC", "SOL", "DOGE"]
+    by = {o["token"]: o for o in api.orders}
+    assert by["BTC"]["lev"] == 10 and by["SOL"]["lev"] == 5 and by["DOGE"]["lev"] == 5
+    for o in api.orders:
+        assert o["exits"]["sl_pct"] <= 0.6 * 100 / o["lev"] + 1e-9       # stop well before liquidation
+        assert "setup=break1h" in o["tag"]
+
+
+def test_max_open_caps_new_positions(monkeypatch):
+    api = _Api()
+    api._eng.perpv = {"cb": type("C", (), {"hl": _MkMany()})()}
+    b = cb.CbBreakout(None, {"setups": ["break1h"], "max_open": 1}, api=api)
+    monkeypatch.setattr(b, "bars", lambda pid, *a: _bars(last={"high": 103.5, "low": 100.5, "close": 103.0, "volume": 20.0}))
+    assert b.tick() == ["BTC"]
