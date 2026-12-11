@@ -50,9 +50,24 @@ def test_spike_wait_gives_up_after_30_min_and_no_spike_buys_now(desk, monkeypatc
     desk.smart = type("S", (), {"led": led})()
     ai = _ai(desk, monkeypatch, [BUY, BUY])
     ai._entry(dict(TOK), {"coin": {}})
+    ai.cfg["spike_wait"] = {"expiry_buy": False}
     ai._spike_wait_sweep(lookup=lambda ms: {}, now=time.time() + 1801)
     assert not ai.spike_wait and "AIm1nt" not in ai.state["open"]
     led.mints["AIm1nt"]["bars"] = collections.deque([[nm - 1, 1.0, 1.0, 1.0, 1.0], [nm, 1.0, 1.05, 1.0, 1.04]])
     ai.asked.clear()
     ai._entry(dict(TOK), {"coin": {}})
     assert "AIm1nt" in ai.state["open"]                          # no spike -> buys as before
+
+
+def test_spike_wait_survives_a_restart_and_buys_at_expiry(desk, monkeypatch):
+    nm = int(time.time() // 60)
+    led = _Led([[nm - 1, 1.0, 1.0, 1.0, 1.0], [nm, 1.0, 1.3, 1.0, 1.25]])
+    desk.smart = type("S", (), {"led": led})()
+    ai = _ai(desk, monkeypatch, [BUY])
+    ai._entry(dict(TOK), {"coin": {}})
+    assert "AIm1nt" in ai.state["spike_wait"]                    # saved with the state
+    ai2 = _ai(desk, monkeypatch, [])                              # a deploy: fresh trader from the saved state
+    assert "AIm1nt" in ai2.spike_wait
+    ai2._spike_wait_sweep(lookup=lambda ms: {"AIm1nt": dict(TOK, price_usd=1.4)}, now=time.time() + 1801)
+    p = ai2.state["open"]["AIm1nt"]
+    assert p["src"]["spike_wait"]["expiry"] is True and not ai2.spike_wait

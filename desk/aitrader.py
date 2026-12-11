@@ -747,6 +747,13 @@ class AITrader:
         self._void_fake_closes()
         self.state.setdefault("closed", [])
         self.state.setdefault("watch", {})   # WATCHLIST: mint -> what the AI is waiting for (Jack Dec 9 5:09 PM CT)
+        # held spike buys survive deploys (Grok #8 20:36Z: about one restart an hour silently dropped them)
+        mw_ = float((self.cfg.get("spike_wait") or {}).get("max_wait_s", 1800))
+        for m_, w_ in dict(self.state.get("spike_wait") or {}).items():
+            if isinstance(w_, dict) and time.time() - float(w_.get("since") or 0) <= mw_ + 600 and w_.get("tok"):
+                self.spike_wait[m_] = w_
+        if self.spike_wait:
+            log.info("AI_SPIKE_WAIT_RESUME %s", json.dumps({"n": len(self.spike_wait), "mints": list(self.spike_wait)[:10]}))
         self.spend = self._load("aitrader_spend") or {}
         xc = self.state.get("x_counts") or {}
         for k_, attr in (("x", "x_reads"), ("fresh", "fresh_x"), ("watch", "watch_x")):
@@ -778,6 +785,7 @@ class AITrader:
         try:
             # X read counters survive deploys (Grok #8 15:26Z: 9 merges in 21 min made the daily caps per-deploy caps)
             self.state["x_counts"] = {"x": dict(self.x_reads), "fresh": dict(self.fresh_x), "watch": dict(self.watch_x)}
+            self.state["spike_wait"] = json.loads(json.dumps(getattr(self, "spike_wait", {}) or {}, default=str))
             if self.db is not None:
                 self.db.set_meta("aitrader_state", self.state)
         except Exception:
@@ -2635,6 +2643,7 @@ class AITrader:
                       "size_mult": 0.5 if half else 1.0, "half": half}
                 with self.lock:
                     self.spike_wait[m_] = w_
+                    self._save()
                 log.info("AI_SPIKE_WAIT %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "spike_pct": sp_,
                                                          "value": val_, "size_pct": size_pct}))
                 self._pipe("spike_wait")
@@ -3163,15 +3172,23 @@ class AITrader:
                 if m in self.state["open"]:
                     self.spike_wait.pop(m, None)
                 elif now - w["since"] > float(sw_.get("max_wait_s", 1800)):
+                    # No base in 30 min: buy anyway at the held size (Jack "don't trade less"; Grok #8 20:36Z), tagged
+                    # src.spike_wait.expiry so that leg is graded on its own (the replay counted it as $0, unmeasured).
                     self.spike_wait.pop(m, None)
-                    log.info("AI_SPIKE_WAIT_END %s", json.dumps({"symbol": w["tok"].get("symbol"), "mint": m, "why": "no_base",
-                                                                 "spike_pct": w["spike"]}))
                     self._pipe("spike_wait_nobase")
+                    if sw_.get("expiry_buy", True):
+                        w["expiry"] = True
+                        due.append((m, w))
+                    else:
+                        log.info("AI_SPIKE_WAIT_END %s", json.dumps({"symbol": w["tok"].get("symbol"), "mint": m,
+                                                                     "why": "no_base", "spike_pct": w["spike"]}))
                 elif calm_step(w, px_bars(self.desk, m), now, float(sw_.get("calm_up_max_pct", 8.0))):
                     self.spike_wait.pop(m, None)
                     due.append((m, w))
         if not due:
             return
+        with self.lock:
+            self._save()
         try:
             toks = (lookup or self.desk.md.lookup)([m for m, _ in due]) or {}
         except Exception:
@@ -3193,11 +3210,13 @@ class AITrader:
                 log.info("AI_SPIKE_WAIT_END %s", json.dumps({"symbol": sym, "mint": m, "why": "rug_screen", "rug": str(why)[:120]}))
                 continue
             src = tok.get("_src") if isinstance(tok.get("_src"), dict) else {}
-            tok["_src"] = dict(src, spike_wait={"spike_pct": w["spike"], "wait_s": round(now - w["since"])})
+            tok["_src"] = dict(src, spike_wait={"spike_pct": w["spike"], "wait_s": round(now - w["since"]),
+                                                "expiry": bool(w.get("expiry"))})
             ok = self.open(tok, w["size_pct"], w["plan"], w["reason"], x=w["x"], tape=tv or w["tape"],
                            dev_seller=w["dev_seller"], size_mult=w["size_mult"], half_why=w["half"])
             log.info("AI_SPIKE_WAIT_BUY %s", json.dumps({"symbol": sym, "mint": m, "ok": bool(ok), "spike_pct": w["spike"],
                                                          "wait_s": round(now - w["since"]), "hi": w["hi"],
+                                                         "expiry": bool(w.get("expiry")),
                                                          "px": fresh.get("price_usd")}))
             if ok:
                 self._pipe("spike_wait_buy")
