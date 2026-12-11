@@ -200,6 +200,10 @@ class CbBreakout:
         mk = cb.hl.markets()
         st = api.status() or {}
         held = {(p.get("chain"), str(p.get("token"))) for p in st.get("positions") or []}
+        # STACKING BUG (Dec 11 8:51 AM CT): open perps live in status()["perps"] (venue + coin), not in "positions", so the
+        # bot never saw its own BTC/ETH shorts and added to them on every new bar and every deploy (7 BTC + 4 ETH adds,
+        # ~$4.7k notional at 9x instead of one $60-margin trade each), and max_open never counted them.
+        held |= {(str(p.get("venue")), str(p.get("coin"))) for p in st.get("perps") or []}
         n_open = sum(1 for k in held if k[0] == "cb")
         out = []
         for coin in self.universe(mk):
