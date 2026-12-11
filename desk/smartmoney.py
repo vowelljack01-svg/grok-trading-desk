@@ -569,9 +569,22 @@ class SmartMoney:
         if not qusd:
             return False
         k = qusd / su / (10 ** dec)          # raw quote units -> SOL
-        ev["sol"] = ev["q_amt"] * k
-        ev["liq_sol"] = ev["rq"] * k
-        ev["px"] = (ev["vq"] * k) / (ev["vtr"] / 1e6) if ev.get("vtr") else None
+        vq_sol, rq_sol, amt_sol = ev["vq"] * k, ev["rq"] * k, ev["q_amt"] * k
+        # SANITY (COVERAGE 23:01Z after #392: quoted 'runners' at $635M mcap / 3.17M SOL volume): a pump.fun curve holds
+        # tens of SOL, not millions. A virtual reserve outside 5-600 SOL, real reserve over 600 SOL or a trade bigger than
+        # the curve means the quote or layout is not what we think: skip it (never a fake price or fake flow).
+        if not (5 <= vq_sol <= 600) or rq_sol > 600 or amt_sol > max(vq_sol, 1.0):
+            bad = getattr(self, "_quoted_bad", None)
+            if bad is None:
+                bad = self._quoted_bad = set()
+            if ev.get("mint") not in bad and len(bad) < 5000:
+                bad.add(ev.get("mint"))
+                log.info("QUOTED_CURVE_SKIP %s", json.dumps({"mint": ev.get("mint"), "quote": tkr, "vq_sol": round(vq_sol, 3),
+                                                             "rq_sol": round(rq_sol, 3), "amt_sol": round(amt_sol, 4)}))
+            return False
+        ev["sol"] = amt_sol
+        ev["liq_sol"] = rq_sol
+        ev["px"] = vq_sol / (ev["vtr"] / 1e6) if ev.get("vtr") else None
         ev["quote_sym"] = tkr
         return True
 

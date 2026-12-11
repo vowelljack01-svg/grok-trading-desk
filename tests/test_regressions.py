@@ -17,6 +17,7 @@ KNOWN_FAKES = {"AI-call-8H6a-1796930770", "AI-BITPE-4y9v-1796953299", "AI-AU79-C
 
 # bug class -> the test(s) that keep it dead (module, function)
 BUG_CLASSES = {
+    "quoted curve converted with impossible reserves (millions of SOL) would book fake prices/flow": [("tests.test_regressions", "test_quoted_curve_with_impossible_reserves_is_skipped")],
     "pump.fun curves quoted in WBTC/USDC read as empty trades, so no live tape and rug-blocked (ECASH +172%)": [("tests.test_regressions", "test_pump_curve_quoted_in_wbtc_gets_a_live_tape")],
     "curve buy filled at a stale quote far above the live curve price, instant fake floor loss (QUANTA)": [("tests.test_regressions", "test_curve_buy_fills_at_the_live_curve_price_below_a_stale_quote")],
     "held spike buys silently dropped on every deploy (in-memory only) and at the 30-min expiry": [("tests.test_spike_wait", "test_spike_wait_survives_a_restart_and_buys_at_expiry")],
@@ -236,3 +237,13 @@ def test_pump_curve_quoted_in_wbtc_gets_a_live_tape():
     sm._quote_usd = {}
     ev2 = S.parse_event(bytes(raw))
     assert not sm._quoted_to_sol(ev2)                               # no BTC price yet -> skipped, never mispriced
+
+
+def test_quoted_curve_with_impossible_reserves_is_skipped():
+    """Sanity on #392: a quoted curve whose converted reserves are millions of SOL is never priced or counted."""
+    from desk import smartmoney as S
+    wbtc = [k for k, v in S.QUOTES.items() if v[1] == "BTC"][0]
+    sm = S.SmartMoney.__new__(S.SmartMoney)
+    sm.sol_usd, sm._quote_usd = 100.0, {"BTC": 100000.0}
+    ev = {"quote_mint": wbtc, "q_amt": 10**8, "vq": 10**14, "rq": 10**13, "vtr": 10**15, "mint": "X"}
+    assert not sm._quoted_to_sol(ev) and ev.get("px") is None
