@@ -3547,6 +3547,10 @@ class AITrader:
         log.info("AI_HOLD_CHECK %s", json.dumps({"mint": m, "symbol": snap["position"]["symbol"], "verdict": v,
                                                  "pnl_pct": snap["position"]["pnl_pct"], "reason": why,
                                                  **({"sign_mismatch": True} if mism else {})}))
+        with self.lock:   # dashboard briefing shows the AI's latest read on each open trade (display only)
+            p_r = self.state["open"].get(m)
+            if p_r is not None:
+                p_r["ai_read"] = {"v": v, "why": why, "ts": time.time()}
         if mism:   # log only (Grok): never blocks or overrides the verdict
             with self.lock:
                 p_ = self.state["open"].get(m)

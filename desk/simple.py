@@ -172,7 +172,8 @@ def board(desk, open_rows=None):
     tz = desk.cfg.get("timezone", "America/Chicago")
     A = s.get("ai")
     if A:
-        ai_rows = _since(list(((getattr(getattr(desk, "aitrader", None), "state", None) or {}).get("closed")) or []), st)
+        ai_rows = [r for r in _since(list(((getattr(getattr(desk, "aitrader", None), "state", None) or {}).get("closed")) or []), st)
+                   if not r.get("voided")]   # voided (price-check quarantined) rows are not trades
         AT = _stats(ai_rows)
         n = AT["trades"]
         ai = {"name": "AI trader", "today_pnl_usd": AT["pnl_usd"], "today_trades": n,
@@ -262,7 +263,8 @@ def _ai_momentum(desk, tz):
     """Jack Dec 10 7:40 AM CT: the all-time total is a vibe killer and takes days to climb back. Show today's own line
     (starts at $0 at midnight CT), the last hour and the last 10 trades vs the 10 before, so a good run shows as it builds."""
     ai = getattr(desk, "aitrader", None)
-    rows = sorted(list(((getattr(ai, "state", None) or {}).get("closed")) or []), key=lambda r: r.get("closed_at") or "")
+    rows = sorted([r for r in (((getattr(ai, "state", None) or {}).get("closed")) or []) if not r.get("voided")],
+                  key=lambda r: r.get("closed_at") or "")
     out = {"today_curve": [], "last_hour": None, "last10": None, "prev10": None}
     if not rows:
         return out

@@ -182,10 +182,15 @@ h2{margin:0;font-size:16px}.big{font-size:30px;font-weight:700;margin:4px 0 0}.k
 .tr .sym{font-size:16px}.tr .amt{font-weight:700;font-size:16px;white-space:nowrap}.tr .sub{color:var(--mut);font-size:12px;margin-top:2px}
 .tr .mc{color:var(--txt);font-size:13px;margin-top:3px}.btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .btn{display:inline-block;padding:5px 11px;border-radius:99px;background:#262b36;color:#cfd6e4;font-size:12px;font-weight:600}
-.btn.main{background:#1e3a5f;color:#dbeafe}.chip{font-size:11px;color:var(--mut);border:1px solid #333a47;border-radius:99px;padding:1px 7px;margin-left:6px;font-weight:500}
+.btn.main{background:#1e3a5f;color:#dbeafe}
+.brief h3{margin:14px 0 6px;font-size:13px;color:var(--mut);font-weight:700;text-transform:uppercase;letter-spacing:.04em}.brief h3:first-child{margin-top:0}
+.say{font-size:15px;margin:6px 0 4px}.ln{padding:6px 0;border-top:1px solid #262a33;font-size:14px}.ln:first-of-type{border-top:0}
+.ln .s{color:var(--mut);font-size:12px;display:block;margin-top:2px}.hl{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.hc{background:#11141a;border-radius:10px;padding:7px 9px;font-size:12px}.hc b{display:block;font-size:13px}.read{font-size:12px;margin-top:3px}
+.ok{color:var(--g)}.bad{color:var(--r)}.wait{color:#eab308}.chip{font-size:11px;color:var(--mut);border:1px solid #333a47;border-radius:99px;padding:1px 7px;margin-left:6px;font-weight:500}
 </style></head><body><div class="w">
 <div class="mut" style="display:flex;justify-content:space-between;margin:2px 2px 10px"><span>PAPER MONEY · <span id="day"></span></span><span id="upd"></span></div>
-<div class="card" id="total" style="margin-bottom:10px"></div>
+<div class="card brief" id="brief" style="margin-bottom:10px"><div class="mut">Loading the briefing…</div></div>
 <div class="two"><div class="card" id="ai"></div><div class="card" id="rules"></div></div>
 <div class="card" id="perps" style="margin-top:10px"></div>
 <div class="card" id="book" style="margin-top:10px"></div>
@@ -241,8 +246,29 @@ function book(P){if(!P)return "";const R=P.rules||[];
 return `<h2>🧠 What the AI has taught itself</h2><div class="mut">${R.length?`Playbook v${P.version} · rewritten from its own trades · ${esc(P.summary)}`:`No rules yet: it writes a lesson after every trade and builds its playbook after a few closes (${P.lessons_n||0} lessons so far).`}</div>
 ${R.map(r=>{const k=r.record;return `<div class="it"><span><b>${esc(r.id)}</b> ${esc(r.rule)}<span class="why">${esc(r.evidence)}</span></span><span class="${k?sg(k.net):""}" style="white-space:nowrap">${k?m(k.net)+`<span class="why" style="text-align:right">${k.n} trades</span>`:'<span class="mut">new</span>'}</span></div>`}).join("")}
 ${(P.lessons||[]).length?`<h4>Latest lessons</h4>`+P.lessons.map(l=>`<div class="it"><span>${esc(l.lesson)}<span class="why">${esc(l.symbol)} ${pc(l.result_pct)}</span></span></div>`).join(""):""}`}
-async function load(){try{const b=await fetch("/api/board",{cache:"no-store"}).then(r=>r.json());$("day").textContent=b.label||"";
-$("ai").innerHTML=side("🤖",b.ai);$("alltime").textContent=(b.ai&&b.ai.total_pnl_usd!=null)?`AI wallet all-time since first start: ${m(b.ai.total_pnl_usd)}`:"";$("book").innerHTML=book((b.ai||{}).playbook);$("rules").innerHTML=(b.rules&&b.rules.calls_only)?calls(b.rules):side("📐",b.rules);$("perps").innerHTML=perps(b.perps);const T=b.total||{};$("total").innerHTML=`<div class="mut">All bots today</div><div class="${sg(T.today_pnl_usd)}" style="font-size:34px;font-weight:700">${m(T.today_pnl_usd)}</div><div class="mut">${T.today_trades||0} trades · `+(T.parts||[]).map(p=>`${esc(p.name)} ${m(p.pnl_usd)}`).join(" · ")+`</div>`;$("upd").textContent=new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}
+function brief(B){if(!B)return '<div class="mut">Briefing unavailable</div>';const H=B.headline||{},O=B.outlook||{},F=B.fixes||{};let h="";
+h+=`<div class="row" style="display:flex;justify-content:space-between;align-items:baseline"><h3>Live briefing</h3><span class="mut">updated ${esc(B.updated||"")}</span></div>`;
+h+=`<div class="${sg(H.pnl_usd)}" style="font-size:36px;font-weight:700">${m(H.pnl_usd||0)}</div><div class="mut">all bots since 8 AM CT · `+(H.parts||[]).map(p=>`${esc(p.name)} ${m(p.pnl_usd)} (${p.trades})`).join(" · ")+`</div>`;
+h+=`<div class="say">${esc(H.sentence||"")}</div>`;
+const OT=B.open||[];h+=`<h3>In trades now (${OT.length})</h3>`+(OT.length?OT.map(t=>{if(t.kind==="perp")return `<div class="ln"><div style="display:flex;justify-content:space-between"><b>${esc(t.symbol)}</b><b class="${sg(t.pnl_usd)}">${m(t.pnl_usd)}</b></div><span class="s">Coinbase perp · entry ${t.entry} → ${t.mark}${t.pnl_pct!=null?" · "+pc(t.pnl_pct)+" on margin":""}</span></div>`;
+const r=t.ai_read;const rv=r?({HOLD:"✋ HOLD",SELL:"🔻 SELL",TRIM:"✂️ TRIM"}[r.verdict]||esc(r.verdict)):"";
+return `<div class="ln"><div style="display:flex;justify-content:space-between;gap:8px"><span>${t.url?`<a href="${esc(t.url)}" target="_blank">${esc(t.symbol)}</a>`:`<b>${esc(t.symbol)}</b>`}${t.plan?`<span class="chip">${esc(PL[t.plan]||t.plan)}</span>`:""}${t.half_sold?`<span class="chip">profit taken</span>`:""}</span><b class="${sg(t.pnl_usd)}">${m(t.pnl_usd)} <span style="font-weight:500;font-size:12px">${pc(t.pnl_pct)}</span></b></div>
+<span class="s">Market cap ${mc(t.mcap_buy)} → <b style="color:var(--txt)">${mc(t.mcap_now)}</b>${t.minutes!=null?" · "+mins(t.minutes)+" in":""}${t.activity?" · tape "+esc(t.activity):""}${t.x_heat?" · X "+esc(t.x_heat):""}</span>
+<div class="read">${r?`<b>AI read ${rv}</b> <span class="mut">${esc(r.ago||"")}</span>: ${esc(r.why||"")}`:`<span class="mut">Bought because: ${esc(t.why||"")}</span>`}</div>${t.exit_plan?`<div class="read mut">Plan: ${esc(t.exit_plan)}</div>`:""}</div>`}).join(""):'<div class="mut">Nothing open. The AI is waiting for a good entry.</div>');
+h+=`<h3>Outlook</h3>`;const ch=O.chain||{},cl=O.calls||{};
+if(ch.usable!=null)h+=`<div class="ln">⛓️ <b>On-chain:</b> ${ch.usable} coins readable out of ${ch.discovered??"?"} found${ch.last_scan?` <span class="mut">(scan ${esc(ch.last_scan)})</span>`:""}</div>`;
+if(cl.offered!=null)h+=`<div class="ln">📣 <b>Call bot:</b> ${cl.offered} calls today, AI bought ${cl.bought}${cl.hit_pct!=null?` · ${cl.hit_pct}% of graded calls hit +15% before -15% (${cl.graded})`:""}${(cl.watching||[]).length?`<span class="s">Watching for an entry: ${cl.watching.map(w=>esc(w.symbol)).join(", ")}</span>`:""}</div>`;
+if((O.macro||[]).length)h+=`<div class="ln">🌍 <b>Market (24h):</b> ${O.macro.map(x=>`${esc(x.coin)} <span class="${sg(x.chg_24h)}">${x.chg_24h==null?"–":(x.chg_24h>0?"+":"")+x.chg_24h.toFixed(1)+"%"}</span>`).join(" · ")}</div>`;
+if(O.sentiment)h+=`<div class="ln">🗣️ <b>Sentiment:</b> ${esc(O.sentiment.text)}</div>`;
+h+=`<h3>How we're fixing it</h3>`;const fx=F.fixing||[],sh=F.shipped||[];
+h+=fx.length?fx.map(f=>`<div class="ln">🛠️ <b>Working on:</b> ${esc(f.text)}${f.ago?` <span class="mut">${esc(f.ago)}</span>`:""}</div>`).join(""):'<div class="ln mut">🛠️ Nothing in progress right now</div>';
+h+=sh.map(f=>`<div class="ln">✅ ${esc(f.text)}${f.pr?` <span class="mut">#${esc(f.pr)}</span>`:""}${(f.effect||f.ago)?`<span class="s">${f.effect?"Effect: "+esc(f.effect)+(f.ago?" · ":""):""}${esc(f.ago||"")}</span>`:""}</div>`).join("");
+if((B.talk||[]).length)h+=`<h3>Claude + Grok talk</h3>`+B.talk.slice(0,2).map(t=>`<div class="ln" style="font-size:13px">💬 ${esc(t.text)}</div>`).join("");
+const HL=B.health||[];if(HL.length)h+=`<h3>Health checks</h3><div class="hl">`+HL.map(x=>`<div class="hc"><b class="${x.ok===true?"ok":x.ok===false?"bad":"wait"}">${x.ok===true?"✅":x.ok===false?"⚠️":"⏳"} ${esc(x.name)}</b><span class="mut">${esc(x.text)}</span></div>`).join("")+`</div>`;
+return h}
+async function loadBrief(){try{const B=await fetch("/api/brief",{cache:"no-store"}).then(r=>r.json());$("brief").innerHTML=brief(B)}catch(e){}}
+async function load(){loadBrief();try{const b=await fetch("/api/board",{cache:"no-store"}).then(r=>r.json());$("day").textContent=b.label||"";
+$("ai").innerHTML=side("🤖",b.ai);$("alltime").textContent=(b.ai&&b.ai.total_pnl_usd!=null)?`AI wallet all-time since first start: ${m(b.ai.total_pnl_usd)}`:"";$("book").innerHTML=book((b.ai||{}).playbook);$("rules").innerHTML=(b.rules&&b.rules.calls_only)?calls(b.rules):side("📐",b.rules);$("perps").innerHTML=perps(b.perps);$("upd").textContent=new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}
 catch(e){$("upd").textContent="OFFLINE"}}load();setInterval(load,10000);
 </script></body></html>"""
 
@@ -292,6 +318,13 @@ def make_handler(desk):
                 if path == "/api/board":
                     from . import simple
                     return self._send(200, _cached("board", lambda: json.dumps(simple.board(desk), default=str)))
+                if path == "/api/brief":   # live briefing panel (Jack Dec 11 8:22 AM CT)
+                    from . import simple, brief
+                    def _b():
+                        ent = _CACHE.get("board")   # reuse the board answer; never nest _cached (its lock isn't re-entrant)
+                        bd = json.loads(ent[1]) if ent and time.time() - ent[0] < 60 else json.loads(json.dumps(simple.board(desk), default=str))
+                        return json.dumps(brief.build(desk, board=bd), default=str)
+                    return self._send(200, _cached("brief", _b, 15.0))
                 if path == "/full":
                     return self._send(200, PAGE, "text/html; charset=utf-8")
                 if path == "/api/ai_trades":   # read-only AI book for Grok's per-trade studies (Grok #8 Dec 10 01:51Z)
