@@ -664,7 +664,7 @@ def test_thin_playbook_kill_hits_old_coins_only(desk, monkeypatch):
     assert "Old1111pump" not in ai2.state["open"] and ai2.pipe.get("out:repeat_loser")
 
 
-def test_scam_link_promo_is_refused_before_the_ai(desk, monkeypatch):
+def test_scam_link_promo_buys_smallest_size(desk, monkeypatch):
     # PINO Dec 11 14:31Z: X posts linked wallet-drainer pages dressed as gmgn/pump.fun; they were read as NEWS links
     from desk.xread import scam_domain
     for d in ("gmgncomactiv.top", "pumq-live.pro", "pumpfun-christmas-reward.onrender.com"):
@@ -675,7 +675,10 @@ def test_scam_link_promo_is_refused_before_the_ai(desk, monkeypatch):
     ai._x_heat = lambda tok: {"heat": "ordinary", "authors": 17, "posts": 20, "texts": [], "news_domains": [],
                               "scam_domains": ["gmgncomactiv.top"], "first_post_min_ago": 700}
     ai._entry(dict(COIN, _src={"signal": "watch_entry"}), {"coin": {}})
-    assert not ai.state["open"] and not ai.client.calls and ai.pipe.get("out:scam_x") == 1
+    # 15:21Z: the same drainer spam sits under many real coins, so it shrinks the buy instead of refusing it
+    p = ai.state["open"][COIN["mint"]]
+    assert p["size_pct"] <= 4 and p["src"]["scam_x"]
+    assert not __import__("desk.xread", fromlist=["x"]).scam_domain("phantom.com")
 
 
 def test_smallest_size_buy_is_not_sized_back_up_by_x(desk, monkeypatch):
