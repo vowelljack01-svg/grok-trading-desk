@@ -2701,7 +2701,10 @@ class AITrader:
             lv = (self._live_px(m, float(self.cfg.get("live_hold_s", 300.0)))
                   if self.cfg.get("mark_live", True) else None)
             lo_, hi_ = self._px_band(p)
-            if lv and px and not (px * lo_ <= lv <= px * hi_):
+            if (lv and px and not (px * lo_ <= lv <= px * hi_)
+                    and self._quote_is_outlier(p, m, lv, px)):
+                pass   # the QUOTE is the bad print here (Jimothy): keep marking on the stream
+            elif lv and px and not (px * lo_ <= lv <= px * hi_):
                 # STREAM OUTLIER (Dec 10 19:26Z, 'call': stream px 21x the DexScreener quote 6 s after the buy; mark took it,
                 # the green watch's 0.5-3x band then compared against that fake mark and booked "+2056%" = +$487.70 fake).
                 # A stream price more than 3x off the quote (or under half) never marks a position: the quote does.
@@ -2811,6 +2814,39 @@ class AITrader:
                     p["pending"] = False
                     p["asks"].pop()
         self._save()
+
+    def _quote_is_outlier(self, p, m, lv, px):
+        """QUOTE OUTLIER (Jimothy Dec 11 07:53Z, -$13.32): a $3.35M graduated coin (1,888 SOL pool) sat flat on the
+        stream at entry for 5 min, then a DexScreener quote at 0.35x (another pool's price: the scanner had already seen
+        it flip 0.0011 <-> 0.0033) failed the stream-vs-quote band, so the stream px was dropped, the quote marked the
+        position and the rug floor booked -66.6%. When the quote alone says 'under the rug floor' on a graduated coin,
+        the stream is still at 0.8x+ of entry and under 5% of pool SOL was net sold in 60 s, the quote is the outlier:
+        log AI_QUOTE_OUTLIER and keep the stream price. Flip off: ai_trader.quote_outlier_check."""
+        try:
+            if not self.cfg.get("quote_outlier_check", True) or p.get("stage0") == "bonding_curve":
+                return False
+            e = float(p["entry_px"])
+            if not (px <= e * float(self.cfg.get("rug_floor") or 0.5) and lv >= e * 0.8):
+                return False
+            sm = getattr(self.desk, "smart", None)
+            led, sol_usd = getattr(sm, "led", None), float(getattr(sm, "sol_usd", None) or 0)
+            liq = float(p.get("last_liq") or p.get("liq0") or 0)
+            if led is None or sol_usd <= 0 or liq <= 0:
+                return False
+            lock = getattr(sm, "lock", None)
+            with (lock if lock is not None else threading.RLock()):
+                flow = list(((led.mints.get(m) or {}).get("flow") or ()))
+            cut = time.time() - 60
+            net = sum(x[2] for x in flow if x[0] >= cut and not x[1]) - sum(x[2] for x in flow if x[0] >= cut and x[1])
+            pool_sol = liq / 2 / sol_usd
+            if net >= 0.05 * pool_sol:
+                return False
+            log.warning("AI_QUOTE_OUTLIER %s", json.dumps({"symbol": p.get("symbol"), "mint": m, "live": lv, "quote": px,
+                                                           "entry": e, "net_sold_60s": round(net, 2),
+                                                           "pool_sol": round(pool_sol, 1)}))
+            return True
+        except Exception:
+            return False
 
     def _floor_print_ok(self, p, m, led, lock, now_, down, qx):
         """Is a catastrophe-floor print real? QWOJAK Dec 11 07:34Z: a $505k graduated coin (410 SOL pool) sat at +5% on
@@ -3563,8 +3599,10 @@ class AITrader:
     # ---------------------------------------------------------------- reporting
     FAKE_CLOSES = {"AI-call-8H6a-1796930770",   # Dec 10 19:26Z: "+2056%" in 6 s on a stream outlier (stream 21x the quote)
                    "AI-BITPE-4y9v-1796953299",  # Dec 11 01:49Z: "+168.75%" on a stream px 2.96x the quote ($1M coin)
-                   "AI-AU79-CQAQ-1796965769"}   # Dec 11 05:10Z: "-97.5%" rug exit on 3,622 SOL 'sold' from a $493k pool
+                   "AI-AU79-CQAQ-1796965769",   # Dec 11 05:10Z: "-97.5%" rug exit on 3,622 SOL 'sold' from a $493k pool
                                                 #   (more SOL than the pool holds: a bad stream print, not a rug)
+                   "AI-Jimothy-Ge87-1796975288"}  # Dec 11 07:53Z: "-66.6%" rug floor on a 0.35x quote while the stream
+                                                  #   sat flat at entry on a 1,888 SOL pool (quote outlier)
 
     def _void_fake_closes(self):
         """Book known fake-print closes at entry (0 $) once, so the scoreboard only counts real wins and losses."""
