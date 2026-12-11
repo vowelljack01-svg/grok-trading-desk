@@ -48,6 +48,8 @@ BUG_CLASSES = {
                                                          ("tests.test_regressions", "test_x_read_budget_lasts_the_day")],
     "voided trades counted in the loss memory": [("tests.test_regressions", "test_loss_memory_ignores_voided_trades")],
     "an AI BUY refused after the AI said buy": [("tests.test_pipeline", "test_every_ai_buy_fills_whatever_the_coin")],
+    "old coins bought as quick flips at value 50 (mihao, JOB Dec 11)": [("tests.test_pipeline", "test_old_coins_are_not_quick_flips_and_hold_a_little")],
+    "re-buy of a coin that already lost for us (JOB Dec 11)": [("tests.test_aitrader", "test_rebuy_of_a_loser_is_refused_and_caller_ring_x_goes_in_at_half_size")],
 }
 
 
