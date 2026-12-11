@@ -1676,3 +1676,15 @@ def test_live_tick_takes_in_the_bad_sol_usd_window_are_tagged(desk, monkeypatch)
     ai._void_fake_closes()
     assert [bool(r.get("px_suspect")) for r in ai.state["closed"]] == [True, False, False]
     assert ai.state["closed"][0]["pnl_usd"] == 2.0                                    # tagged, not voided
+
+
+def test_judge_sees_position_in_words_and_sign_mismatch_is_flagged():
+    from desk.aitrader import _position_word, _sign_mismatch
+    assert _position_word(-13.1, 0.0) == "DOWN 13.1% (losing, never green)"
+    assert _position_word(-3.4, 9.0) == "DOWN 3.4% (losing)"
+    assert _position_word(5.0, 9.0) == "UP 5.0% (winning)"
+    # Koji Dec 11 10:50Z: said up while pnl_pct was -13.1
+    assert _sign_mismatch("Position is up only 13.1% from entry on a flip", -13.1)
+    assert _sign_mismatch("DFC is up only 3.4% in 2 minutes", -3.4)
+    assert not _sign_mismatch("Position is down 13.4% and never went green", -13.4)
+    assert not _sign_mismatch("coin is now +33% on 5m", -13.1)

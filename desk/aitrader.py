@@ -599,6 +599,31 @@ def rug_block(tv, soft=None, rb=None):
     return None
 
 
+def _position_word(pct, high):
+    """Plain words for the judge (Grok #8 10:55Z: Koji/DFC trims said 'up 13.1%' / 'up 3.4%' while pnl_pct was negative)."""
+    try:
+        pct, high = float(pct), float(high or 0)
+    except (TypeError, ValueError):
+        return None
+    if pct >= 0:
+        return f"UP {pct:.1f}% (winning)"
+    return f"DOWN {abs(pct):.1f}% (losing{', never green' if high <= 0.5 else ''})"
+
+
+def _sign_mismatch(reason, pct):
+    """True when a judge reason says 'up' about the position while pnl_pct is negative, or 'down' while positive."""
+    import re
+    r = (reason or "").lower()
+    mt = re.search(r"\b(?:position|it|trade|we are|we're|is)\s+(?:is\s+)?(?:now\s+)?(?:only\s+)?(up|down)\s+(?:only\s+)?\d", r)
+    if not mt:
+        return False
+    try:
+        pct = float(pct)
+    except (TypeError, ValueError):
+        return False
+    return (mt.group(1) == "up" and pct < -0.5) or (mt.group(1) == "down" and pct > 0.5)
+
+
 def _dev_net(tape):
     d = (tape or {}).get("dev")
     if isinstance(d, dict):
@@ -2813,6 +2838,7 @@ class AITrader:
                 snap = {"position": {"symbol": p["symbol"], "plan": p["plan"], "why_bought": p["why"],
                                      "exit_plan_at_buy": p.get("exit_plan"), "value_at_buy": p.get("value"), "story_at_buy": p.get("story"), "minutes_held": round(mins, 1),
                                      "pnl_pct": round(pct, 1), "high_since_buy_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1),
+                                     "position_now": _position_word(pct, (p["high"] / p["entry_px"] - 1) * 100),
                                      "pool_now_vs_entry": _r((p.get("last_liq") or 0) / p["liq0"], 2) if p.get("liq0") else None,
                                      "moment": moment, "trimmed": p["realized_usd"] > 0},
                         "coin_now": coin_view(tok)}
@@ -3218,6 +3244,7 @@ class AITrader:
                              "minutes_held": round((now - p["opened_ts"]) / 60, 1),
                              "pnl_pct": round((px / p["entry_px"] - 1) * 100, 1),
                              "high_since_buy_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1),
+                             "position_now": _position_word((px / p["entry_px"] - 1) * 100, (p["high"] / p["entry_px"] - 1) * 100),
                              "pool_now_vs_entry": _r((p.get("last_liq") or 0) / p["liq0"], 2) if p.get("liq0") else None,
                              "mcap_at_buy": p.get("mcap0"), "age_at_buy_min": p.get("age0"), "stage": p.get("stage0"),
                              "moment": moment, "trimmed": p["realized_usd"] > 0},
@@ -3368,8 +3395,15 @@ class AITrader:
         if not out:
             return
         v, why = out.get("verdict"), (out.get("reason") or "")[:160]
+        mism = _sign_mismatch(why, snap["position"].get("pnl_pct"))
         log.info("AI_HOLD_CHECK %s", json.dumps({"mint": m, "symbol": snap["position"]["symbol"], "verdict": v,
-                                                 "pnl_pct": snap["position"]["pnl_pct"], "reason": why}))
+                                                 "pnl_pct": snap["position"]["pnl_pct"], "reason": why,
+                                                 **({"sign_mismatch": True} if mism else {})}))
+        if mism:   # log only (Grok): never blocks or overrides the verdict
+            with self.lock:
+                p_ = self.state["open"].get(m)
+                if p_ is not None:
+                    p_.setdefault("src", {})["sign_mismatch"] = True
         if v == "SELL":
             self.close(m, "AI sell: " + why, frac=1.0)
         elif v == "TRIM":
