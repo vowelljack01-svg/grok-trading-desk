@@ -866,6 +866,12 @@ class AITrader:
         day = time.strftime("%Y-%m-%d", time.gmtime(now - 6 * 3600))
         if self.cov_day.get("day") != day:
             self.cov_day = {"day": day, "runners": 0, "early": 0, "late": 0, "never": 0}
+        for k_ in ("callable", "callable_early", "callable_never"):
+            self.cov_day.setdefault(k_, 0)
+        # CALLABLE RUNNERS (Dec 11 03:01Z, first full COVERAGE: 14 of 16 'never' runners peaked 0.2-3.7 min after their
+        # low, +1,400..+15,000% launch pops no call feed can catch). A runner is callable when it took coverage_callable_min+
+        # from its low to its peak; day_callable_pct is the catch rate on those.
+        cmin = float(self.cfg.get("coverage_callable_min", 5.0))
         out = {"early": [], "late": [], "never": []}
         min_mc = float(self.cfg.get("coverage_min_mcap", 15000))
         for m, run, run_t, run_px, lo_t, vol, seen in runs:
@@ -874,6 +880,10 @@ class AITrader:
                 continue
             ct = called.get(m)
             k = "never" if ct is None else "early" if ct <= run_t else "late"
+            if (run_t - (lo_t or run_t)) / 60 >= cmin:
+                self.cov_day["callable"] += 1
+                if k in ("early", "never"):
+                    self.cov_day["callable_" + k] += 1
             out[k].append({"mint": m, "run_pct": round((run - 1) * 100), "peak_mcap": round(mc) if mc else None,
                            "vol_sol": round(vol or 0, 1), "min_to_peak": round((run_t - (lo_t or run_t)) / 60, 1),
                            "called_min_before_peak": round((run_t - ct) / 60, 1) if ct else None})
@@ -886,6 +896,8 @@ class AITrader:
                                              "early": len(out["early"]), "late": len(out["late"]), "never": len(out["never"]),
                                              "day": cd, "day_called_pct": round(100 * (cd["early"] + cd["late"]) / cd["runners"])
                                              if cd["runners"] else None,
+                                             "day_callable_pct": round(100 * (cd["callable"] - cd["callable_never"])
+                                                                       / cd["callable"]) if cd["callable"] else None,
                                              "top_never": sorted(out["never"], key=lambda r: -r["run_pct"])[:8]}))
         for r in out["never"]:
             log.info("COVERAGE_MISS %s", json.dumps(r))
