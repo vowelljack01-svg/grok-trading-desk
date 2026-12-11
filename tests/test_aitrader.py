@@ -1620,3 +1620,15 @@ def test_rug_watch_ignores_impossible_sell_print(desk, monkeypatch):
     desk.smart = type("S", (), {"led": led, "sol_usd": 150.0})()
     assert ai.rug_watch(now) == [] and "AIm1nt" in ai.state["open"]
 
+
+
+def test_catastrophe_floor_skips_impossible_print_on_graduated_pool(desk, monkeypatch):
+    # QWOJAK Dec 11 07:34Z: two 0.58x stream prints on a 410 SOL pool with ~3 SOL sold sold the bag at -42%
+    ai = _bought(desk, monkeypatch)
+    ai.cfg["exit_judge"] = {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}
+    ai.state["open"]["AIm1nt"]["last_quote"] = ai.state["open"]["AIm1nt"]["entry_px"] * 1.05
+    led = _live(desk, 0.60)
+    assert _tick(ai, led, 0.60) == [] and "AIm1nt" in ai.state["open"]           # quote +5%, no SOL sold: bad print
+    now = time.time()
+    led.mints["AIm1nt"]["flow"].extend([(now, False, 30.0)])                    # 30 SOL net sold from a 100 SOL pool
+    assert _tick(ai, led, 0.60) == ["AIm1nt"] and "catastrophe floor" in ai.state["closed"][-1]["exit_reason"]
