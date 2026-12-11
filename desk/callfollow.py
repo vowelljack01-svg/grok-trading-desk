@@ -115,12 +115,16 @@ class CallFollow:
                 return
             r["fates"][name] = r["fates"].get(name, 0) + 1
             r["fate"] = name
+            if d.get("meme_score") is not None:   # MEME READ (#384): first and best AI meme read per call, graded vs runners
+                r.setdefault("meme_first", d.get("meme_score"))
+                r["meme_max"] = max(int(d.get("meme_score") or 0), int(r.get("meme_max") or 0))
             if name in ("AI_SKIP", "AI_WATCH", "AI_LOW_CONVICTION"):
                 r["ai"] = {"action": name[3:].lower(), "value": d.get("value"), "story": d.get("story_score"),
+                           "meme": d.get("meme_score"),
                            "why": str(d.get("reason") or d.get("watch_for") or d.get("why") or "")[:200]}
             elif name == "AI_OPEN":
                 r["bought"] = True
-                r["ai"] = {"action": "buy", "value": d.get("value"), "why": str(d.get("why") or "")[:200],
+                r["ai"] = {"action": "buy", "value": d.get("value"), "meme": d.get("meme_score"), "why": str(d.get("why") or "")[:200],
                            "setup": str(d.get("setup") or "")[:120]}
             elif name == "AI_CLOSE":
                 r["exit_px"] = d.get("exit_px") or r.get("exit_px")
@@ -217,7 +221,7 @@ class CallFollow:
                      "stage": r.get("stage"), "age0": r.get("age0"), "mcap0": r.get("mcap0"), "peak_pct": r["hi"],
                      "peak_min": r["hi_min"], "peak_mcap": r.get("hi_mcap"), "low_pct": r["lo"],
                      "end_pct": r["last"] if r.get("last_t") else None, "calls": r.get("calls"), "n_px": r.get("n_px", 0), "fate": r.get("fate"),
-                     "fates": r.get("fates"), "ai": r.get("ai"), "bought": r.get("bought"), "pnl_pct": r.get("pnl_pct"),
+                     "fates": r.get("fates"), "ai": r.get("ai"), "meme_first": r.get("meme_first"), "meme_max": r.get("meme_max"), "bought": r.get("bought"), "pnl_pct": r.get("pnl_pct"),
                      "after_exit_hi": r.get("after_exit_hi"), "after_exit": r.get("after_exit"), "exit_why": r.get("exit_why")}
                 if self.day.get("day") != _ct_day(now):
                     self.day = {"day": _ct_day(now), "n": 0, "verdicts": {}}
