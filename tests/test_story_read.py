@@ -62,3 +62,13 @@ def test_news_domains_keep_post_outlets_and_reddit():
            "entities": {"urls": [{"expanded_url": u} for u in urls]}}]
     out = xread.early_authors("MINTnews2", 0, {}, fetch=lambda q, *a: {"tweets": tw}, now=1796912400)
     assert out["news_domains"] == ["nypost.com", "reddit.com"]
+
+
+def test_other_launchpad_curve_coins_reach_the_ai_graduated_ones_stay_blocked():
+    # Jack Dec 10 6:41 PM CT tapped "Yes, curve coins at smallest size" (JOHNNY/PIXIE/bob were blocked as non-pump)
+    from desk.aitrader import launch_block
+    curve = {"mint": "GW7rmNW8sKYTAcdDGLjKKo3g5dx94VZCLmcK9wfQ3pix", "stage": "bonding_curve", "dex": "launchlab",
+             "origin": ["dexId=launchlab"]}
+    assert launch_block(curve) is None
+    assert launch_block(dict(curve, stage="graduated", liq_usd=50000))           # graduated non-pump pool: LP can be pulled
+    assert launch_block(curve, {"other_curves": False})                           # the switch turns it off

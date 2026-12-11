@@ -433,6 +433,14 @@ def chart_words(cs):
     return "; ".join(words)
 
 
+def other_curve(tok, rb=None):
+    """A Solana coin from another launchpad (mint not ...pump) that is still on its bonding curve."""
+    rb = rb or {}
+    m = str(tok.get("mint") or "")
+    return (bool(rb.get("other_curves", True)) and str(tok.get("chain") or "solana").lower() == "solana" and bool(m)
+            and not m.endswith("pump") and tok.get("stage") == "bonding_curve")
+
+
 def launch_block(tok, rb=None):
     """PUMP.FUN LAUNCHES ONLY (Jack Dec 10 8:00 AM CT, ATT: "Don't be buying those pump swap coins ... where they can mess
     with the liquidity. If something's launched on Pump Fun, they can't mess the liquidity"). Hard rug rule, not a judgment:
@@ -446,7 +454,13 @@ def launch_block(tok, rb=None):
         return None
     m = str(tok.get("mint") or "")
     chain = str(tok.get("chain") or "solana").lower()
-    if chain == "solana" and m and not m.endswith("pump"):
+    if other_curve(tok, rb):
+        # OTHER LAUNCHPAD CURVES (Jack Dec 10 6:41 PM CT, tapped "Yes, curve coins at smallest size"): a coin still on
+        # another launchpad's bonding curve has no LP to pull. 85 such calls Dec 10: 31% ran +50% (pump.fun 22%), 51%
+        # ended -50% or worse (pump.fun 40%); JOHNNY/PIXIE/bob/RI were blocked here. The live-tape rug screen still runs;
+        # the AI gets an OTHER LAUNCHPAD note and the buy fills at the smallest size. Graduated non-pump pools stay blocked.
+        pass
+    elif chain == "solana" and m and not m.endswith("pump"):
         return "not a pump.fun launch (LP can be pulled on other pads/pools)"
     # Grok #8 14:06Z: a '...pump' mint is a vanity grind anyone can make, so check the pool too: pump.fun curve or
     # PumpSwap (where pump.fun graduates with the LP burned). Unknown dex passes (the mint check already ran).
@@ -454,7 +468,9 @@ def launch_block(tok, rb=None):
     # later. Block only when none of the mint's pairs is on the pump.fun curve or PumpSwap (origin_evidence). Tokens built
     # without an origin list (tests, other sources) fall back to the best pool's dex.
     org = tok.get("origin")
-    if chain == "solana" and isinstance(org, list):
+    if other_curve(tok, rb):
+        pass
+    elif chain == "solana" and isinstance(org, list):
         if not any(str(e).startswith(("dexId=pumpfun", "dexId=pumpswap")) for e in org):
             return "no pump.fun curve or PumpSwap pool (vanity mint on another pool: LP can be pulled)"
     else:
@@ -541,6 +557,8 @@ class AITrader:
         self.pipe = {}            # PIPE_CHECK: coins in/out at each stage call -> watch -> AI -> buy -> exit (Jack 10:19 AM CT)
         self._pipe_t = time.time()
         self._pipe_alert_t = {}
+        self._cov_t = time.time()
+        self.cov_day = {"day": None, "runners": 0, "early": 0, "late": 0, "never": 0}
         self._open_fail = None
         self._mm_check = []       # price-mismatch skips re-checked 60 s later: quote caught up (missed) or live fell (dodged)
         self.exit_log = []        # AI sells waiting for their 30-min after-exit price (did the sell help?)
@@ -761,6 +779,56 @@ class AITrader:
                                              "why_not_2m": self.why_not}))
         self.why_not = {}
         self.pipe_check(now)
+        try:
+            self.coverage_check(now)
+        except Exception:
+            log.exception("coverage check failed")
+
+    def coverage_check(self, now=None):
+        """COVERAGE (Jack Dec 10 6:39 PM CT "Are calls bad? Are we seeing everything?"): every 30 min, pump.fun curve
+        coins that ran +100% off their low (real volume, peak mcap >= coverage_min_mcap) in the window, split into called
+        before the peak (early), called after it (late) and never called. COVERAGE line + daily tally; COVERAGE_MISS for
+        each never-called runner. The stream sees every curve trade, so 'never' is a real gap in the call feed."""
+        now = time.time() if now is None else now
+        every = float(self.cfg.get("coverage_s", 1800))
+        if now - self._cov_t < every:
+            return None
+        since, self._cov_t = self._cov_t, now
+        sm = getattr(self.desk, "smart", None)
+        if sm is None or not getattr(sm, "led", None):
+            return None
+        sol = float(getattr(sm, "sol_usd", None) or 0) or None
+        with sm.lock:
+            runs = sm.led.runners(since, float(self.cfg.get("coverage_min_run", 2.0)),
+                                  float(self.cfg.get("coverage_min_vol_sol", 20.0)))
+        called = dict(getattr(self.follow, "called_t", {}) or {})
+        day = time.strftime("%Y-%m-%d", time.gmtime(now - 6 * 3600))
+        if self.cov_day.get("day") != day:
+            self.cov_day = {"day": day, "runners": 0, "early": 0, "late": 0, "never": 0}
+        out = {"early": [], "late": [], "never": []}
+        min_mc = float(self.cfg.get("coverage_min_mcap", 15000))
+        for m, run, run_t, run_px, lo_t, vol, seen in runs:
+            mc = (float(run_px) * 1e9 * sol) if (run_px and sol) else None
+            if mc is not None and mc < min_mc:
+                continue
+            ct = called.get(m)
+            k = "never" if ct is None else "early" if ct <= run_t else "late"
+            out[k].append({"mint": m, "run_pct": round((run - 1) * 100), "peak_mcap": round(mc) if mc else None,
+                           "vol_sol": round(vol or 0, 1), "min_to_peak": round((run_t - (lo_t or run_t)) / 60, 1),
+                           "called_min_before_peak": round((run_t - ct) / 60, 1) if ct else None})
+        n = sum(len(v) for v in out.values())
+        self.cov_day["runners"] += n
+        for k in out:
+            self.cov_day[k] += len(out[k])
+        cd = self.cov_day
+        log.info("COVERAGE %s", json.dumps({"window_min": round((now - since) / 60), "runners": n,
+                                             "early": len(out["early"]), "late": len(out["late"]), "never": len(out["never"]),
+                                             "day": cd, "day_called_pct": round(100 * (cd["early"] + cd["late"]) / cd["runners"])
+                                             if cd["runners"] else None,
+                                             "top_never": sorted(out["never"], key=lambda r: -r["run_pct"])[:8]}))
+        for r in out["never"]:
+            log.info("COVERAGE_MISS %s", json.dumps(r))
+        return out
 
     def pipe_check(self, now=None):
         """PIPE_CHECK every 10 min (Jack Dec 10 10:19 AM CT "No more bugs please"): counts at every stage of the path
@@ -1805,6 +1873,13 @@ class AITrader:
             notes_.append(f"CALLER-RING PNL TEMPLATES: {len(ring_)} X accounts posted 'entry -> now / Nx' brag posts. That is "
                           "a call group showing off a pump it already sold into, and their followers are the exit liquidity. "
                           "If you still BUY, use about half your normal size and plan to sell all at the first green.")
+        if other_curve(tok, self.cfg.get("rug_screen")):
+            if isinstance(tok.get("_src"), dict):
+                tok["_src"]["other_pad"] = str(tok.get("dex") or "other")
+            notes_.append(f"OTHER LAUNCHPAD: this coin is on a {tok.get('dex') or 'non-pump.fun'} bonding curve, not pump.fun. "
+                          "A curve has no LP to pull, and these calls ran +50% more often than pump.fun ones (31% vs 22% on "
+                          "Dec 10) but also died more often (51% vs 40% ended -50%). Judge it like any curve coin; a BUY "
+                          "fills at the smallest size until we have our own results on them.")
         efl_ = entry_flags(tok, snap.get("live_tape"), float(self.cfg.get("entry_flags_young_min", 180)))
         tok["_eflags"] = efl_
         if efl_ and isinstance(tok.get("_src"), dict):
@@ -1939,6 +2014,8 @@ class AITrader:
                 size_pct = min(int(self.cfg["max_size_pct"]), floor_)
                 if isinstance(tok.get("_src"), dict):
                     tok["_src"]["conf_size"] = val_
+        if not manual_ and other_curve(tok, self.cfg.get("rug_screen")):
+            size_pct = min(size_pct, int(fl_.get("small_size_pct", 4)))   # other launchpads: smallest size (Jack 6:41 PM CT)
         if not manual_ and len(tok.get("_eflags") or []) >= int(self.cfg.get("entry_flags_watch", 2)):
             # ENTRY RED FLAGS (Dec 9-11 study, 2+ flags n44 -$6.15/tr, 13% win): a BUY through them fills smallest size
             size_pct = min(size_pct, int(fl_.get("small_size_pct", 4)))
