@@ -1725,15 +1725,21 @@ def test_quiet_fresh_coin_with_money_pouring_in_goes_to_the_ai(desk, monkeypatch
     from desk import xread
     ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "watch_for": "", "rules_used": [], "value": 55,
                                   "exit_plan": "x", "setup": "floor + buyers leading", "reason": "money in"}])
-    ai.cfg["fresh_lane"] = dict(ai.cfg["fresh_lane"], need_talk=True, quiet_recheck_s=0)
     monkeypatch.setattr(xread, "enabled", lambda: True)
     monkeypatch.setattr(xread, "early_authors", lambda m, since, cfg=None, **kw: {"authors": 0, "posts": 0, "heat": "none"})
     young = dict(TOK, stage="bonding_curve", pair_age_min=3, liq_usd=0, flow_buy_sol=12.0, flow_sell_sol=3.0, flow_buyers=60)
+    # pulled by default (Grok 16:47Z: red both halves in $): a quiet coin keeps waiting for talk
+    off = _ai(desk, monkeypatch, [])
+    off.cfg["fresh_lane"] = dict(off.cfg["fresh_lane"], need_talk=True, quiet_recheck_s=0)
+    off.cfg["fresh_lane"].pop("quiet_flow_ask", None)
+    off._entry(dict(young, mint="Offflowmint"), {"coin": {}})
+    assert not off.client.calls
+    ai.cfg["fresh_lane"] = dict(ai.cfg["fresh_lane"], need_talk=True, quiet_recheck_s=0, quiet_flow_ask=True)
     ai._entry(dict(young), {"coin": {}})
     assert ai.client.calls and "MONEY BEFORE TALK" in json.dumps(ai.client.calls[0])
     p = ai.state["open"]["AIm1nt"]
     assert p["src"]["fresh_flow"] == 9.0 and "fresh_flow" in ai._shapes(p["src"])
     ai2 = _ai(desk, monkeypatch, [])
-    ai2.cfg["fresh_lane"] = dict(ai2.cfg["fresh_lane"], need_talk=True, quiet_recheck_s=0)
+    ai2.cfg["fresh_lane"] = dict(ai2.cfg["fresh_lane"], need_talk=True, quiet_recheck_s=0, quiet_flow_ask=True)
     ai2._entry(dict(young, mint="Weakflowmint", flow_buy_sol=3.0), {"coin": {}})
     assert not ai2.client.calls                                     # weak flow + no talk: still waits

@@ -2576,7 +2576,10 @@ class AITrader:
         except (TypeError, ValueError):
             net_f_, buyers_f_ = 0.0, 0
         strong_flow_ = net_f_ >= float(fl.get("flow_net_sol", 6.0)) and buyers_f_ >= int(fl.get("flow_buyers", 30))
-        if n_auth == 0 and fl.get("need_talk", True) and strong_flow_ and fl.get("quiet_flow_ask", True):
+        if n_auth == 0 and fl.get("need_talk", True) and strong_flow_ and fl.get("quiet_flow_ask", False):
+            # PULLED Dec 11 16:47Z (Grok #8 $ replay, 212 call moments, +20/-35/30 min, $10): red both halves at both
+            # bars (b>=30 -$1.55/-$1.63 per trade, b>=55 -$1.27/-$1.51, red before costs). Flow picks peaks, but these
+            # coins dip -35% first about half the time. Off by default; flip fresh_lane.quiet_flow_ask to re-test.
             # QUIET BUT MONEY POURING IN (Jack Dec 11 9:49 AM CT "you're not even looking at X ... 5 or 10 reasons"; Grok
             # #8 15:57Z: curve call moments with net stream flow >= 6 SOL ran +50% 41/45% of the time, 49/53% with 55+
             # buyers, rugs 11-15%, both halves; zero X on a coin minutes old is normal). Instead of waiting for X, the AI
