@@ -85,3 +85,18 @@ def test_resolve_asks_for_v1_transactions_and_falls_back_to_v0():
         return _tx()
     pw._rpc = rpc_old
     assert pw.resolve("MINT", "PAIR") == ("VCOIN", "VSOL")
+
+
+def test_two_pools_in_one_pass_get_distinct_subscribe_ids():
+    # Dec 11 01:00Z: rid+1/rid+2 reused across pools -> a coin vault answered as another pool's SOL vault
+    pw = PoolWatch(None, {"max_pools": 10})
+    pw.resolve = lambda m, p, d=None: ("CV_" + m, "SV_" + m)
+    pw.want_q.put(("M1", "P1"))
+    pw.want_q.put(("M2", "P2"))
+    sent, pending = [], {}
+    ws = type("WS", (), {"send": lambda self, x: sent.append(x)})()
+    pw._take_wants(ws, pending, 100)
+    import json as _j
+    ids = [_j.loads(x)["id"] for x in sent]
+    assert len(ids) == 4 and len(set(ids)) == 4
+    assert sorted(pending.values()) == [("M1", "coin"), ("M1", "sol"), ("M2", "coin"), ("M2", "sol")]
