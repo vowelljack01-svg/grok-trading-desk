@@ -479,3 +479,39 @@ def test_jacks_playbook_idea_history_wallets_and_the_five_point_read(desk, monke
     tok2 = dict(COIN, mint="Copy2coin111111111pump", _src={"signal": "watch_entry"})
     ai._entry(tok2, {"coin": {}, "note": "watched"})
     assert "done before: 1 other coins" in json.dumps(ai.client.calls[1])
+
+
+BUY50 = {"action": "BUY", "value": 50, "setup": "floor held, buyers leading", "story_score": 30, "mode": "flip",
+         "size_pct": 6, "exit_plan": "sell into the first push", "watch_for": "", "rules_used": [], "reason": "x",
+         "playbook": {"idea_new": False, "x_good": False, "little_move": True, "floor": True, "wallets_good": True}}
+
+
+def test_every_ai_buy_fills_whatever_the_coin(desk, monkeypatch):
+    # AUDIT (Jack Dec 10 7:26 PM CT "Check for more bugs this keeps happening"): 18:30-19:15 CT the AI said BUY 5 times
+    # and nothing filled (a morning big/old rule refused them). Any coin that passed the rug screen and got a BUY with
+    # value 50 + a named setup must OPEN, on live defaults, whatever its size, age, stage, call score or signal.
+    heavy = dict(TAPE, **{"30s": {"buyers": 2, "sellers": 6, "sol_bought": 1.0, "sol_sold": 3.0}})
+    cases = [
+        ("mid graduated", dict(COIN), {"signal": "scan", "call_score": 60}, TAPE),
+        ("big old graduated", dict(COIN, mcap=1_500_000, pair_age_min=2200.0), {"signal": "scan", "call_score": 85}, TAPE),
+        ("big young", dict(COIN, mcap=400_000, pair_age_min=40.0), {"signal": "scan", "call_score": 70}, TAPE),
+        ("small old curve", dict(COIN, stage="bonding_curve", dex="pumpfun", mcap=16000, liq_usd=None, pair_age_min=480.0),
+         {"signal": "scan", "call_score": 50}, TAPE),
+        ("low call score", dict(COIN), {"signal": "scan", "call_score": 20}, TAPE),
+        ("watch entry", dict(COIN, mcap=900_000, pair_age_min=500.0), {"signal": "watch_entry"}, TAPE),
+        ("two red flags", dict(COIN, pair_age_min=60.0, chg_1h=80.0), {"signal": "scan", "call_score": 60}, heavy),
+        ("other launchpad curve", dict(COIN, mint="OtherPad111paid", stage="bonding_curve", dex="pumpfun", mcap=8000,
+                                       liq_usd=None, pair_age_min=120.0), {"signal": "scan", "call_score": 60}, TAPE),
+    ]
+    failed = []
+    for i, (name, coin, src, tape) in enumerate(cases):
+        coin["mint"] = coin["mint"][:-4] + f"{i:02d}" + coin["mint"][-4:] if coin["mint"].endswith("pump") else coin["mint"] + str(i)
+        monkeypatch.setattr(A, "tape_view", lambda d, m, now=None, _t=tape: dict(_t))
+        ai = _live_ai(desk, monkeypatch, [dict(BUY50)])
+        monkeypatch.setattr(A, "tape_view", lambda d, m, now=None, _t=tape: dict(_t))
+        ai._entry(dict(coin, _src=dict(src)), {"coin": {}})
+        if coin["mint"] not in ai.state["open"]:
+            failed.append((name, {k: v for k, v in ai.pipe.items() if k.startswith("out:")}, len(ai.client.calls)))
+        ai.state["open"].clear()   # the paper wallet persists through the desk: keep slots free for the next case
+        ai._save()
+    assert not failed, failed
