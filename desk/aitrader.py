@@ -212,6 +212,52 @@ def _pnl_ring_authors(texts):
     return out
 
 
+# ENTRY RED FLAGS (Jack Dec 10 6:25 PM CT "Fix the entries ... deep deep dive"; 302 AI closes Dec 9 16:40Z-Dec 11 00:24Z,
+# rugs at -99): 0 flags n218 -$1.75/tr win 34%, 1 flag n40 -$2.35, 2 flags n28 -$4.79 win 14%, 3+ n16 -$8.50 win 12%. 2+ flags
+# = 15% of trades and 36% of the loss. Each flag alone: young & 30 s sold >= 0.6x bought n28 -$6.25 win 11%; young & 1h
+# already +30..+300% n26 -$6.23; young & 5m >= +60% n13 -$6.51; young one-sided 30 s n6 -$6.29; graduated pool < $20k n33
+# -$4.89; young & 5m sold >= 0.8x bought n41 -$4.22. Young = under 3 h (old coins: n126 -$0.94/tr vs young -$3.57).
+# A weight for the AI and a size cap, never a gate (Jack: only rug mechanics are hard gates).
+ENTRY_FLAG_WHY = {
+    "sellers_30s": "sellers already hitting it: last 30 s SOL sold >= 0.6x of bought (n28, -$6.25/tr, 11% win)",
+    "ran_1h": "already ran +30..+300% this hour on a young coin (n26, -$6.23/tr, 19% win)",
+    "vertical_5m": "vertical 5m candle (+60% or more) on a young coin (n13, -$6.51/tr, 15% win)",
+    "one_sided_30s": "one-sided 30 s burst (2+ SOL in, nobody selling yet) on a young coin (n6, -$6.29/tr)",
+    "thin_pool": "graduated pool under $20k (n33, -$4.89/tr, 27% win)",
+    "sellers_5m": "5m SOL sold >= 0.8x of bought on a young coin (n41, -$4.22/tr, 27% win)",
+}
+
+
+def entry_flags(tok, tape, young_min=180.0):
+    """Red flags at the moment of entry, from the Dec 9-11 entry study. Returns a list of flag names."""
+    def f(x):
+        try:
+            return float(x)
+        except (TypeError, ValueError):
+            return None
+    tape = tape or {}
+    t30, t5 = tape.get("30s") or {}, tape.get("5m") or {}
+    age = f(tok.get("pair_age_min"))
+    young = age is not None and age < young_min
+    b30, s30 = f(t30.get("sol_bought")) or 0.0, f(t30.get("sol_sold")) or 0.0
+    b5, s5 = f(t5.get("sol_bought")) or 0.0, f(t5.get("sol_sold")) or 0.0
+    c1, c5, lq = f(tok.get("chg_1h")), f(tok.get("chg_5m")), f(tok.get("liq_usd"))
+    out = []
+    if young and b30 > 0 and s30 >= 0.6 * b30:
+        out.append("sellers_30s")
+    if young and b5 > 0 and s5 >= 0.8 * b5:
+        out.append("sellers_5m")
+    if young and c1 is not None and 30 <= c1 < 300:
+        out.append("ran_1h")
+    if young and c5 is not None and c5 >= 60:
+        out.append("vertical_5m")
+    if young and b30 >= 2 and s30 < 0.01 * b30:
+        out.append("one_sided_30s")
+    if tok.get("stage") == "graduated" and lq is not None and 0 < lq < 20000:
+        out.append("thin_pool")
+    return out
+
+
 def conf(cfg):
     return {**DEFAULTS, **((cfg or {}).get("ai_trader") or {})}
 
@@ -1735,6 +1781,20 @@ class AITrader:
             notes_.append(f"CALLER-RING PNL TEMPLATES: {len(ring_)} X accounts posted 'entry -> now / Nx' brag posts. That is "
                           "a call group showing off a pump it already sold into, and their followers are the exit liquidity. "
                           "If you still BUY, use about half your normal size and plan to sell all at the first green.")
+        efl_ = entry_flags(tok, snap.get("live_tape"), float(self.cfg.get("entry_flags_young_min", 180)))
+        tok["_eflags"] = efl_
+        if efl_ and isinstance(tok.get("_src"), dict):
+            tok["_src"]["entry_flags"] = efl_   # missing = clean (or no tape); graded by CT day
+        if len(efl_) >= int(self.cfg.get("entry_flags_watch", 2)):
+            notes_.append("ENTRY CHECK - WORST PROFILE (" + "; ".join(ENTRY_FLAG_WHY[k] for k in efl_) + "). Coins with 2+ of "
+                          "these flags were our worst entries: 44 trades, 13% win, -$6.15 per trade, 12 rugs. The coin may "
+                          "still be good, the moment is bad: answer WATCH with what would fix it (sellers easing, a higher "
+                          "low) so the watchlist re-looks. BUY now only for a real news/story reason, at the smallest size.")
+        elif efl_:
+            notes_.append("ENTRY CHECK - one red flag: " + ENTRY_FLAG_WHY[efl_[0]] + ". Weigh it; a real setup can beat it.")
+        elif snap.get("live_tape"):
+            notes_.append("ENTRY CHECK - clean: none of our losing entry flags (sellers hitting it, already ran, vertical "
+                          "candle, one-sided burst, thin pool) are on. Clean entries were our best group.")
         if notes_:
             snap["size_notes"] = notes_
         self._pipe("ai_asked")
@@ -1855,6 +1915,11 @@ class AITrader:
                 size_pct = min(int(self.cfg["max_size_pct"]), floor_)
                 if isinstance(tok.get("_src"), dict):
                     tok["_src"]["conf_size"] = val_
+        if not manual_ and len(tok.get("_eflags") or []) >= int(self.cfg.get("entry_flags_watch", 2)):
+            # ENTRY RED FLAGS (Dec 9-11 study, 2+ flags n44 -$6.15/tr, 13% win): a BUY through them fills smallest size
+            size_pct = min(size_pct, int(fl_.get("small_size_pct", 4)))
+            if isinstance(tok.get("_src"), dict):
+                tok["_src"]["entry_flags_cap"] = True
         plan = "flip"   # one way to trade (Jack Dec 9 5:10 PM CT): half at +15%, trail the rest
         # X HEAT (Grok #8 16:41Z, 557 desk trades, both halves): "hot" CA talk -$0.09/trade vs -$0.63 for the rest; X may only
         # ADD size or hold time, never be the reason to skip, so it is read only after a BUY (keeps the X spend small).
