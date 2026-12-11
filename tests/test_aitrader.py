@@ -3,6 +3,7 @@ import json
 import time
 
 from desk.aitrader import AITrader
+import desk.aitrader as A
 
 
 class _Blk:
@@ -1459,3 +1460,34 @@ def test_young_curve_steady_climb_re_looks_and_a_spike_is_flagged(desk, monkeypa
     ai.watch_trigger = lambda *a, **k: "buying speeding up"
     ai.watch_tick({"AIm1nt": dict(young, price_usd=young["price_usd"] * 2, buys_5m=260)})
     assert seen[-1][0]["climb"] == "pop" and "SPIKE WARNING" in seen[-1][1]
+
+
+def test_heavy_sellers_count_double_and_a_pass_re_looks_when_sellers_ease(desk, monkeypatch):
+    # Grok #8 00:30Z: young r30 >= 1x n11 -$9.32/tr; sellers >= buyers n8 0 wins -> counts as two flags (worst profile).
+    # A pass made into it re-looks once 30 s SOL sold < 0.4x bought and buyers outnumber sellers.
+    heavy = {"30s": {"buyers": 4, "sellers": 6, "sol_bought": 3.0, "sol_sold": 2.0}}
+    fl = A.entry_flags({"pair_age_min": 30, "stage": "bonding_curve"}, heavy)
+    assert "sellers_30s" in fl and "sellers_30s_heavy" in fl
+    assert A.entry_flags({"pair_age_min": 300, "stage": "bonding_curve"}, heavy) == []   # old coins left out
+    ai = _ai(desk, monkeypatch, [])
+    ai.cfg["watch_pass_min"] = 30
+    tok = dict(TOK, pair_age_min=30, _eflags=fl)
+    assert ai._watch_pass(dict(tok), {"value": 40, "reason": "sellers hitting it"}, "watch")
+    w = ai.state["watch"]["AIm1nt"]
+    assert w["eflags"] == fl
+    ai.watch_trigger = lambda *a, **k: None
+    seen = []
+    ai.consider = lambda t, src=None, watch_note=None: seen.append((src, watch_note)) or True
+    tape = {"live": True, "30s": dict(heavy["30s"])}
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: tape)
+    monkeypatch.setattr(A, "trust_tape", lambda tv, cv: tv)
+    w["last_look"] = 0
+    ai.watch_tick({"AIm1nt": dict(TOK, pair_age_min=31)})
+    assert not seen                                              # still heavy: no look
+    tape["30s"] = {"buyers": 7, "sellers": 2, "sol_bought": 4.0, "sol_sold": 1.0}
+    w["last_look"] = 0
+    ai.watch_tick({"AIm1nt": dict(TOK, pair_age_min=32)})
+    assert seen and seen[0][0]["eased"] and "sellers eased" in seen[0][1]
+    w["last_look"] = 0
+    ai.watch_tick({"AIm1nt": dict(TOK, pair_age_min=33)})
+    assert len(seen) == 1                                        # once
