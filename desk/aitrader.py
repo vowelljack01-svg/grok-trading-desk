@@ -590,6 +590,49 @@ def launch_block(tok, rb=None):
     return None
 
 
+def px_bars(desk, mint):
+    """The stream's last few 1-minute bars for a coin: [[minute, open, high, low, close], ...] oldest first."""
+    sm = getattr(desk, "smart", None)
+    led = getattr(sm, "led", None)
+    if led is None or not mint:
+        return []
+    try:
+        with (getattr(sm, "lock", None) or threading.RLock()):
+            return [list(b) for b in ((led.mints.get(mint) or {}).get("bars") or ())]
+    except Exception:
+        return []
+
+
+def spike_recent(bars, now, pct=15.0, within_min=2):
+    """SPIKE AT THE BUY (Grok #8 20:29Z, 429 AI entries since Dec 9): a 1-min close >= +15% over the prior close in the
+    last 2 minutes (the live minute counts). Returns the spike % or None."""
+    nm = int(now // 60)
+    best = None
+    for i in range(1, len(bars)):
+        if bars[i][0] >= nm - within_min and bars[i - 1][4] > 0 and bars[i][4] >= bars[i - 1][4] * (1 + pct / 100.0):
+            best = max(best or 0.0, round((bars[i][4] / bars[i - 1][4] - 1) * 100, 1))
+    return best
+
+
+def calm_step(w, bars, now, up_max_pct=8.0):
+    """Walks the completed 1-min bars into the wait record (local high, red candle since it) and says whether the CALM
+    BASE is in: last close <= +8% over the prior close, its low >= the prior low (higher low), a red candle since the
+    local high, and still under that high (Grok #8 20:29Z, Claude's rule)."""
+    done = [b for b in bars if b[0] < int(now // 60)]
+    for b in done:
+        if b[0] < w["since_min"] or b[0] <= w.get("seen_min", -1):
+            continue
+        w["seen_min"] = b[0]
+        if b[2] > w["hi"]:
+            w["hi"], w["red"] = b[2], b[4] < b[1]
+        elif b[4] < b[1]:
+            w["red"] = True
+    if len(done) < 2 or done[-1][0] < w["since_min"]:
+        return False
+    b, pb = done[-1], done[-2]
+    return bool(b[4] <= pb[4] * (1 + up_max_pct / 100.0) and b[3] >= pb[3] and w.get("red") and b[4] < w["hi"])
+
+
 def rug_block(tv, soft=None, rb=None):
     """RUG SCREEN before any AI buy (Jack Dec 9 5:16 PM CT: "we cannot buy rugs and get rugged"). Dec 9 AI trades: 7 of 54
     closed at -40% or worse = -$68.31 of the day's -$133.14. From the live tape at the buy, all with zero winners:
@@ -686,6 +729,7 @@ class AITrader:
         self._cov_t = time.time()
         self.cov_day = {"day": None, "runners": 0, "early": 0, "late": 0, "never": 0}
         self._open_fail = None
+        self.spike_wait = {}      # mint -> AI BUY held after a +15% 1-min spike, bought at the first calm base (30 min max)
         self._mm_check = []       # price-mismatch skips re-checked 60 s later: quote caught up (missed) or live fell (dodged)
         self.exit_log = []        # AI sells waiting for their 30-min after-exit price (did the sell help?)
         self.x_reads = {"day": None, "n": 0}
@@ -2572,6 +2616,30 @@ class AITrader:
                          "first_post_min_ago": (xs_ or {}).get("first_post_min_ago"), "mcap0": tok.get("mcap")}
         tok["_exit_plan"] = str(out.get("exit_plan") or "")[:200]
         tok["_reoffer"] = int(reoffer)
+        sw_ = self.cfg.get("spike_wait") or {}
+        if sw_.get("on", True) and not manual_:
+            # WAIT FOR THE CALM AFTER A SPIKE (Jack Dec 11 2:08 PM CT "your entries are bad, they never gained anything after
+            # you bought"; 11 of 19 closes never above +3%). Grok #8 20:29Z, 429 AI entries since Dec 9, 1-min candles:
+            # buys within 2 min of a +15% candle lose more than the rest in both halves; for those, buying the first calm
+            # higher low instead (max 30 min) beat our actual closes in both halves (-10.5 -> -9.8 and -8.3 -> -4.3 per
+            # $100) and still trades 96-98% of them. Calm entries on non-spike buys were worse, so only spikes wait.
+            now_ = time.time()
+            bars_ = px_bars(self.desk, m_)
+            sp_ = spike_recent(bars_, now_, float(sw_.get("spike_pct", 15.0)), int(sw_.get("within_min", 2)))
+            if sp_ is not None:
+                rec_ = [b for b in bars_ if b[0] >= int(now_ // 60) - 2]
+                hi_ = max([b[2] for b in rec_] or [0.0])
+                w_ = {"since": now_, "since_min": int(now_ // 60), "hi": hi_, "red": False, "seen_min": int(now_ // 60) - 1,
+                      "spike": sp_, "tok": dict(tok), "size_pct": size_pct, "plan": plan, "reason": out.get("reason") or "",
+                      "x": xh, "tape": snap.get("live_tape"), "soft": snap.get("soft_flags"), "dev_seller": dev_seller,
+                      "size_mult": 0.5 if half else 1.0, "half": half}
+                with self.lock:
+                    self.spike_wait[m_] = w_
+                log.info("AI_SPIKE_WAIT %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "spike_pct": sp_,
+                                                         "value": val_, "size_pct": size_pct}))
+                self._pipe("spike_wait")
+                self._nope("spike_wait")
+                return
         self._pipe("ai_buy")
         self._open_fail = None
         if not self.open(tok, size_pct, plan, out.get("reason") or "", x=xh, tape=snap.get("live_tape"), dev_seller=dev_seller,
@@ -3083,6 +3151,58 @@ class AITrader:
             pass
         return None
 
+    def _spike_wait_sweep(self, lookup=None, now=None):
+        """Held spike buys: buy at the first calm base, drop after max_wait_s, re-run the rug screen before the fill."""
+        if not self.spike_wait:
+            return
+        now = time.time() if now is None else now
+        sw_ = self.cfg.get("spike_wait") or {}
+        due = []
+        with self.lock:
+            for m, w in list(self.spike_wait.items()):
+                if m in self.state["open"]:
+                    self.spike_wait.pop(m, None)
+                elif now - w["since"] > float(sw_.get("max_wait_s", 1800)):
+                    self.spike_wait.pop(m, None)
+                    log.info("AI_SPIKE_WAIT_END %s", json.dumps({"symbol": w["tok"].get("symbol"), "mint": m, "why": "no_base",
+                                                                 "spike_pct": w["spike"]}))
+                    self._pipe("spike_wait_nobase")
+                elif calm_step(w, px_bars(self.desk, m), now, float(sw_.get("calm_up_max_pct", 8.0))):
+                    self.spike_wait.pop(m, None)
+                    due.append((m, w))
+        if not due:
+            return
+        try:
+            toks = (lookup or self.desk.md.lookup)([m for m, _ in due]) or {}
+        except Exception:
+            toks = {}
+        for m, w in due:
+            fresh = toks.get(m) or {}
+            sym = w["tok"].get("symbol")
+            if not fresh.get("price_usd"):
+                log.info("AI_SPIKE_WAIT_END %s", json.dumps({"symbol": sym, "mint": m, "why": "no_quote"}))
+                continue
+            tok = {**w["tok"], **{k: v for k, v in fresh.items() if not str(k).startswith("_")}}
+            tv = None
+            try:
+                tv = trust_tape(tape_view(self.desk, m), None)
+            except Exception:
+                pass
+            why = rug_block(tv or w["tape"], w["soft"], self.cfg.get("rug_screen"))
+            if why:
+                log.info("AI_SPIKE_WAIT_END %s", json.dumps({"symbol": sym, "mint": m, "why": "rug_screen", "rug": str(why)[:120]}))
+                continue
+            src = tok.get("_src") if isinstance(tok.get("_src"), dict) else {}
+            tok["_src"] = dict(src, spike_wait={"spike_pct": w["spike"], "wait_s": round(now - w["since"])})
+            ok = self.open(tok, w["size_pct"], w["plan"], w["reason"], x=w["x"], tape=tv or w["tape"],
+                           dev_seller=w["dev_seller"], size_mult=w["size_mult"], half_why=w["half"])
+            log.info("AI_SPIKE_WAIT_BUY %s", json.dumps({"symbol": sym, "mint": m, "ok": bool(ok), "spike_pct": w["spike"],
+                                                         "wait_s": round(now - w["since"]), "hi": w["hi"],
+                                                         "px": fresh.get("price_usd")}))
+            if ok:
+                self._pipe("spike_wait_buy")
+                self._count_call("bought", src.get("signal") or "scan")
+
     def _mismatch_sweep(self, lookup=None, now=None):
         now = time.time() if now is None else now
         due = [r for r in self._mm_check if r["due"] <= now]
@@ -3129,6 +3249,10 @@ class AITrader:
             self._mismatch_sweep(lookup)
         except Exception:
             log.exception("price mismatch sweep failed")
+        try:
+            self._spike_wait_sweep(lookup)
+        except Exception:
+            log.exception("spike wait sweep failed")
         if not mints:
             return
         try:
