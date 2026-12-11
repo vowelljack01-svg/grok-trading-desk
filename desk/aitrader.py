@@ -224,7 +224,7 @@ ENTRY_SCHEMA = {"type": "object", "properties": {
                 "SOL in lead sellers on the live tape; wallets_clean = buyer wallets, holders, dev and bundles look clean; "
                 "volume_live = volume is live and rising, not fading; pool_ok = the pool is deep enough for the market cap; "
                 "not_pumped = early, it has NOT already made its run; hold_reason = there is a reason this can run for "
-                "hours (story + crowd still arriving), not just a 2-minute flip. A BUY needs at least 5 yes.",
+                "hours (story + crowd still arriving), not just a 2-minute flip. A BUY needs at least 5 yes, or 4 with buyers_leading.",
                 "properties": {k: {"type": "boolean"} for k in REASON_KEYS},
                 "required": list(REASON_KEYS), "additionalProperties": False},
     "setup": {"type": "string", "description": "BUY only: the basis for this trade in one line (story/talk + what the chart "
@@ -2127,6 +2127,13 @@ class AITrader:
             tok["_src"]["reasons"] = rs_yes_
             tok["_src"]["reasons_miss"] = [k for k in REASON_KEYS if rs_.get(k) is not True]
         rs_ok_ = rs_yes_ is None or rs_yes_ >= int(self.cfg.get("reasons_convert", 5))
+        if rs_ and not rs_ok_ and rs_.get("buyers_leading") is True and rs_yes_ >= int(self.cfg.get("reasons_buyers_lead", 4)):
+            # BUYERS LEADING IS THE BACKBONE (Grok #8 16:29Z, 2,980 first-awake coins, halves): buyers leading the stream
+            # flow was the only reason that separated in $ in both halves (-$1.59/-$1.67 vs -$4.93/-$4.85 a trade);
+            # 4-5 reasons did as well as 6+ (-1.93/-2.62 vs -2.29/-2.18), 0-3 was worst (-4.45/-3.65). So 4 yes counts
+            # as enough when buyers_leading is one of them.
+            rs_ok_ = True
+            rs_yes_ = max(rs_yes_, int(self.cfg.get("reasons_buy", 5)))
         try:
             mc_r_ = float(tok.get("mcap") or 0)
         except (TypeError, ValueError):
