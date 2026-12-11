@@ -24,7 +24,7 @@ from .coinstudy import _ts
 
 log = logging.getLogger("desk.callfit")
 
-FLAG = "callfit_dec11_v1"
+FLAG = "callfit_dec11_v2"   # v2: clean20/clean50 (+20/+50 before -20) + candidate score variants
 COLS = ["mint", "symbol", "ts", "stage", "verdict", "price", "mcap", "liq", "vol_5m", "vol_1h", "chg_5m", "chg_1h",
         "buys_5m", "sells_5m", "buys_1h", "sells_1h", "pair_age_min", "signal_strength", "sm_n", "sm_q", "sm_out",
         "flow_buy_sol", "flow_sell_sol", "flow_n", "flow_buyers", "top1_pct", "top10_pct", "holders", "p_runner"]
@@ -92,20 +92,45 @@ def features(r):
         f["score"], _ = callscore.score(tok, {"top10_pct": r.get("top10_pct")})
     except Exception:
         f["score"] = None
+    if f["score"] is not None:
+        f.update(variants(f, str(r.get("stage") or "")))
     return f
 
 
+def variants(f, stage):
+    """Candidate call-score changes graded next to the live score (same moments, same halves)."""
+    s0 = f["score"]
+    curve = stage == "bonding_curve"
+    mc, c1, age, net = f.get("mcap"), f.get("chg1h"), f.get("age"), f.get("net_sol")
+    dead = -15 if curve and mc is not None and mc < 2500 else 0                      # tiny curve coin: r50 6/5%
+    flat = -10 if curve and c1 is not None and c1 < 10 and (age or 0) >= 10 else 0   # curve coin not moving
+    strong = 10 if curve and net is not None and net >= 12 else 0
+    g = 0
+    if not curve:
+        v5m = f.get("v5_mcap")
+        g += 10 if age is not None and age < 75 else 0
+        g += -15 if v5m is not None and v5m < 0.005 else 0
+    cl = lambda x: max(0, min(100, x))
+    return {"v3a": cl(s0 + dead + flat), "v3b": cl(s0 + dead + flat + strong), "v3g": cl(s0 + g)}
+
+
 class Moment:
-    __slots__ = ("mint", "t0", "p0", "kind", "stage", "f", "peak", "low", "last", "sim", "sim_open")
+    __slots__ = ("mint", "t0", "p0", "kind", "stage", "f", "peak", "low", "last", "sim", "sim_open", "c50")
 
     def __init__(self, mint, t0, p0, kind, stage, f):
         self.mint, self.t0, self.p0, self.kind, self.stage, self.f = mint, t0, p0, kind, stage, f
         self.peak = self.low = self.last = 0.0
         self.sim, self.sim_open = None, True
+        self.c50 = None   # True = +50% came before -20% (a runner you could have held), False = -20% first
 
     def see(self, t, px):
         pct = (px / self.p0 - 1) * 100
         self.peak, self.low, self.last = max(self.peak, pct), min(self.low, pct), pct
+        if self.c50 is None:
+            if pct >= 50:
+                self.c50 = True
+            elif pct <= -20:
+                self.c50 = False
         if self.sim_open:
             if pct >= 20:
                 self.sim, self.sim_open = 20.0, False
@@ -116,7 +141,8 @@ class Moment:
 
     def out(self):
         sim = self.sim if self.sim is not None else self.last
-        return {"r50": self.peak >= 50, "r100": self.peak >= 100, "rug": self.low <= -80,
+        return {"r50": self.peak >= 50, "r100": self.peak >= 100, "rug": self.low <= -80, "c20": self.sim == 20.0,
+                "c50": bool(self.c50),
                 "usd": round(20 * ((1 + sim / 100) * (1 - COST) - 1), 3), "peak": self.peak}
 
 
@@ -182,12 +208,13 @@ def _agg(items):
     n = len(items)
     if not n:
         return None
-    # compact: [n, r50 %, r100 %, rug %, $ per $20 trade]
+    # compact: [n, r50 %, r100 %, rug %, $ per $20 trade, +20 before -20 %, +50 before -20 %]
     return [n, round(100 * sum(o["r50"] for o in items) / n), round(100 * sum(o["r100"] for o in items) / n),
-            round(100 * sum(o["rug"] for o in items) / n), round(sum(o["usd"] for o in items) / n, 2)]
+            round(100 * sum(o["rug"] for o in items) / n), round(sum(o["usd"] for o in items) / n, 2),
+            round(100 * sum(o.get("c20", False) for o in items) / n), round(100 * sum(o.get("c50", False) for o in items) / n)]
 
 
-FEATS = ("score", "age", "mcap", "liq", "v5", "chg5", "chg1h", "liq_mcap", "v5_mcap", "pace", "bs5", "trades5", "per_trade",
+FEATS = ("score", "v3a", "age", "mcap", "liq", "v5", "chg5", "chg1h", "liq_mcap", "v5_mcap", "pace", "bs5", "trades5", "per_trade",
          "net_sol", "sol_share", "buy_sol", "flow_buyers", "flow_n", "top10", "top1", "holders", "sm_n", "sm_q", "p_runner",
          "sig")
 
@@ -267,11 +294,14 @@ def run(desk, hours=40.0):
             head = {"kind": kind, "stage": stage, "n": len(P), "split": time.strftime("%H:%MZ", time.gmtime(split)),
                     "H1": _agg([o for _, o in H1]), "H2": _agg([o for _, o in H2])}
             log.info("CALLFIT_SCORE %s", json.dumps(dict(head, by_score=_score_rows(P, split))))
+            for key in ("v3a", "v3b", "v3g"):
+                log.info("CALLFIT_VARIANT %s", json.dumps({"kind": kind, "stage": stage, "variant": key,
+                                                           "by_score": _score_rows(P, split, key)}))
             for ft, tab in tables(P, split).items():
+                if ft not in ("score", "net_sol", "sol_share", "mcap", "age", "chg5", "chg1h", "flow_buyers", "v5_mcap"):
+                    continue
                 log.info("CALLFIT_FEAT %s", json.dumps({"kind": kind, "stage": stage, "feat": ft, **tab}))
                 time.sleep(0.05)
-            log.info("CALLFIT_MODEL %s", json.dumps({"kind": kind, "stage": stage, "fit_H1_test_H2": fit(H1, H2),
-                                                     "fit_H2_test_H1": fit(H2, H1)}))
     try:
         desk.db.set_meta(FLAG, {"done": time.time(), "n": len(pairs)})
     except Exception:
@@ -279,10 +309,10 @@ def run(desk, hours=40.0):
     log.info("CALLFIT_DONE %s", json.dumps({"moments": len(pairs), "secs": round(time.time() - t_start, 1)}))
 
 
-def _score_rows(P, split):
+def _score_rows(P, split, key="score"):
     out = {}
-    for lo, hi in ((0, 25), (25, 35), (35, 50), (50, 65), (65, 80), (80, 101)):
-        sel = [(mo, o) for mo, o in P if mo.f.get("score") is not None and lo <= mo.f["score"] < hi]
+    for lo, hi in ((0, 25), (25, 35), (35, 50), (50, 70), (70, 101)):
+        sel = [(mo, o) for mo, o in P if mo.f.get(key) is not None and lo <= mo.f[key] < hi]
         out[f"{lo}-{hi}"] = [_agg([o for mo, o in sel if mo.t0 < split]), _agg([o for mo, o in sel if mo.t0 >= split])]
     return out
 

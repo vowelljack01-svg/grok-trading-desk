@@ -15,7 +15,8 @@ def test_runner_and_rug_outcomes():
             _row("B", t0, 1.0), _row("B", t0 + 60, 0.15)]
     out = {(mo.mint, mo.kind): o for mo, o in callfit.collect(iter(rows))}
     a, b = out[("A", "cand")], out[("B", "cand")]
-    assert a["r50"] and a["r100"] and not a["rug"]
+    assert a["r50"] and a["r100"] and not a["rug"] and a["c50"] and a["c20"]
+    assert not out[("B", "cand")]["c50"]
     assert round(a["usd"], 2) == round(20 * (1.2 * 0.95 - 1), 2)   # +20% take, 5% cost
     assert b["rug"] and not b["r50"] and b["usd"] < -15            # gapped stop filled at the price seen
     assert ("A", "first") in out
