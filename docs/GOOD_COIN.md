@@ -1,5 +1,7 @@
 # What a good coin looks like (call bot guide)
 
+> Dec 11: read with [PLAYBOOK.md](PLAYBOOK.md) sections 2-3 (where good entries come from, and the ten-question read).
+
 Jack, Dec 9 4:52 PM CT: "make the call bot as smart as possible about what a good coin is." No new spend: free data only
 (DexScreener pair, RugCheck holders, our own trade stream). The call bot scores every call 0-100 with `desk/callscore.py`,
 drops copies of a ticker swarm and calls below `call_bot.min_score`, and hands the AI the score and its parts.

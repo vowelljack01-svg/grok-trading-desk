@@ -1,5 +1,9 @@
 # Mission (Jack, Dec 8 2026). Read this first, every run.
 
+> **Dec 11: the operating baseline is [docs/PLAYBOOK.md](PLAYBOOK.md).** It is the single source of truth for how
+> Gronkbot finds, reads, enters, sizes, holds and exits, plus Jack's rules (with where each lives in code) and the
+> change log every fix is added to. If anything here or in another doc disagrees with it, the playbook wins.
+
 ## Goal
 Build the deepest-thinking, best trading bot possible. It's a **conviction brain**: an ultra-disciplined, human-like trader that never sleeps and acts at machine speed. It reads who is in the coin, enters A+ setups, holds real runners, harvests, and learns from every trade.
 
