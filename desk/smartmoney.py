@@ -130,6 +130,15 @@ class Ledger:
         st = self.mint(m, ts)
         if ev.get("px"):
             st["px"] = ev["px"]
+            # 1-MIN BARS (spike wait, Grok #8 20:29Z): last 6 minutes of [minute, open, high, low, close] per coin
+            mn_, bars_ = int(ts // 60), st.get("bars")
+            if bars_ is None:
+                bars_ = st["bars"] = collections.deque(maxlen=6)
+            if bars_ and bars_[-1][0] == mn_:
+                b_ = bars_[-1]
+                b_[2], b_[3], b_[4] = max(b_[2], ev["px"]), min(b_[3], ev["px"]), ev["px"]
+            elif not bars_ or mn_ > bars_[-1][0]:
+                bars_.append([mn_, ev["px"], ev["px"], ev["px"], ev["px"]])
             if ev.get("venue", "curve") == "curve":
                 # COVERAGE (Jack Dec 10 6:39 PM CT "Are we seeing everything?"): running low, best run off that low and
                 # when it peaked, on the pump.fun curve where the stream sees every trade.
