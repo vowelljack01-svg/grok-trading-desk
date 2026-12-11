@@ -186,6 +186,7 @@ h2{margin:0;font-size:16px}.big{font-size:30px;font-weight:700;margin:4px 0 0}.k
 </style></head><body><div class="w">
 <div class="mut" style="display:flex;justify-content:space-between;margin:2px 2px 10px"><span>PAPER MONEY · <span id="day"></span></span><span id="upd"></span></div>
 <div class="two"><div class="card" id="ai"></div><div class="card" id="rules"></div></div>
+<div class="card" id="perps" style="margin-top:10px"></div>
 <div class="card" id="book" style="margin-top:10px"></div>
 <div class="mut" id="alltime" style="text-align:center;padding:10px 14px 0"></div>
 <div class="mut" style="text-align:center;padding:14px"><a class="mut" href="/more">More charts</a> · <a class="mut" href="/full">Full details</a><br>Net after costs. Refreshes every 10 s.</div>
@@ -231,12 +232,16 @@ return `<h2>📣 ${esc(S.name)}</h2><div class="big">${C.offered||0}</div><div c
 <h4>By source: reached +15% before -15%</h4>${(C.hits||[]).length?C.hits.map(h=>`<div class="it"><span>${esc(String(h[0]).replace("_"," "))}<span class="why">${h[1]} calls · ${h[2]} hit +15 · ${h[3]} hit -15</span></span><span class="${h[2]>h[3]?"g":h[2]<h[3]?"r":""}">${h[1]?Math.round(100*h[2]/h[1])+"%":"–"}</span></div>`).join(""):'<div class="mut">First grades 30 min after the first calls</div>'}
 <h4>How the AI did on each call type today</h4>${rs.length?rs.map(r=>`<div class="it"><span>${esc(String(r[0]).replace("_"," "))}<span class="why">${r[1]} trades · ${r[2]} won</span></span><span class="${sg(r[3])}">${m(r[3])}</span></span></div>`).join(""):'<div class="mut">No closed AI trades yet today</div>'}
 <div class="mut" style="margin-top:8px">The call bot finds and checks coins and posts them to the AI. It doesn't trade.</div>`}
+function perps(P){if(!P)return "";const O=P.open||[],R=P.recent||[];
+return `<h2>📈 ${esc(P.name)}</h2><div class="mut">Today ${m(P.today_pnl_usd)} · ${P.today_trades} closed · all-time ${m(P.total_pnl_usd)}</div>
+${O.map(o=>`<div class="it"><span><b>${esc(o.coin)}</b> ${esc(o.side)} ${o.lev}x<span class="why">entry ${o.entry} · now ${o.mark} · liq ${o.liq}</span></span><span class="${sg(o.upnl_usd)}">${m(o.upnl_usd)}</span></div>`).join("")}
+${R.length?`<h4>Last closes</h4>`+R.map(r=>`<div class="it"><span><b>${esc(r.coin)}</b> ${esc(r.side||"")} ${r.lev?r.lev+"x":""}<span class="why">${esc(r.why||"")}</span></span><span class="${sg(r.net_usd)}">${m(r.net_usd)}</span></div>`).join(""):""}`}
 function book(P){if(!P)return "";const R=P.rules||[];
 return `<h2>🧠 What the AI has taught itself</h2><div class="mut">${R.length?`Playbook v${P.version} · rewritten from its own trades · ${esc(P.summary)}`:`No rules yet: it writes a lesson after every trade and builds its playbook after a few closes (${P.lessons_n||0} lessons so far).`}</div>
 ${R.map(r=>{const k=r.record;return `<div class="it"><span><b>${esc(r.id)}</b> ${esc(r.rule)}<span class="why">${esc(r.evidence)}</span></span><span class="${k?sg(k.net):""}" style="white-space:nowrap">${k?m(k.net)+`<span class="why" style="text-align:right">${k.n} trades</span>`:'<span class="mut">new</span>'}</span></div>`}).join("")}
 ${(P.lessons||[]).length?`<h4>Latest lessons</h4>`+P.lessons.map(l=>`<div class="it"><span>${esc(l.lesson)}<span class="why">${esc(l.symbol)} ${pc(l.result_pct)}</span></span></div>`).join(""):""}`}
 async function load(){try{const b=await fetch("/api/board",{cache:"no-store"}).then(r=>r.json());$("day").textContent=b.label||"";
-$("ai").innerHTML=side("🤖",b.ai);$("alltime").textContent=(b.ai&&b.ai.total_pnl_usd!=null)?`AI wallet all-time since first start: ${m(b.ai.total_pnl_usd)}`:"";$("book").innerHTML=book((b.ai||{}).playbook);$("rules").innerHTML=(b.rules&&b.rules.calls_only)?calls(b.rules):side("📐",b.rules);$("upd").textContent=new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}
+$("ai").innerHTML=side("🤖",b.ai);$("alltime").textContent=(b.ai&&b.ai.total_pnl_usd!=null)?`AI wallet all-time since first start: ${m(b.ai.total_pnl_usd)}`:"";$("book").innerHTML=book((b.ai||{}).playbook);$("rules").innerHTML=(b.rules&&b.rules.calls_only)?calls(b.rules):side("📐",b.rules);$("perps").innerHTML=perps(b.perps);$("upd").textContent=new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}
 catch(e){$("upd").textContent="OFFLINE"}}load();setInterval(load,10000);
 </script></body></html>"""
 
