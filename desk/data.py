@@ -280,6 +280,7 @@ def build_token(mint, pairs, now_ms=None):
         "website": bool((best.get("info") or {}).get("websites")),
         "boosts": int(((best.get("boosts") or {}).get("active")) or 0),
         # DEX PAID: the pair's 'info' block (image/header/links) only exists once someone paid for the DexScreener profile
+        "image_url": (best.get("info") or {}).get("imageUrl"),   # paid-profile picture (meme read fallback)
         "dex_paid": bool((best.get("info") or {}).get("imageUrl") or (best.get("info") or {}).get("header")
                          or (best.get("info") or {}).get("socials") or (best.get("info") or {}).get("websites")),
     }
