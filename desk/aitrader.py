@@ -2001,7 +2001,11 @@ class AITrader:
             wv_ = 0
         if (out.get("action") == "WATCH" and self.cfg.get("watch40_buy", True) and wv_ >= int(self.cfg.get("watch40_min", 40))
                 and len(efl_) < int(self.cfg.get("entry_flags_watch", 2))
+                and not (self.cfg.get("watch40_no_thin_burst", True) and (tok.get("_src") or {}).get("thin_burst"))
                 and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
+            # NOT ON A ONE-SIDED THIN BURST (Jack Dec 11 11:13 PM CT "Why'd we buy this", AU79: the AI said WATCH 42 and
+            # its own reason was "one-sided thin burst ... dropped 10-30% on 4 of 4 prior entries", yet watch40 turned it
+            # into a buy). Tonight's thin-burst watch40 buys: TripleT -0.79, TWO +0.53, UEI -0.64, LIANG -0.71, AU79.
             # WATCH AT 40+ BUYS SMALL (Jack Dec 10 7:32 PM CT "No trades?", card): the AI rated coins 35-48 and said WATCH
             # on nearly every look. Confidence study (79 valued calls): watch at 40-49 went good 4 of 6; passes under 40
             # were right ~4 of 5. A WATCH at value 40+ without 2+ red flags opens at the smallest size and stays graded
@@ -2815,6 +2819,13 @@ class AITrader:
             if r < float(self.cfg["rug_flow_ratio"]):
                 continue
             sol_usd = getattr(sm, "sol_usd", None)
+            if sol_usd and sold > float(liq) / 2 / float(sol_usd):
+                # IMPOSSIBLE SELL (AU79 Dec 11 05:10Z: 3,622 SOL 'sold' in 20 s from a $493k pool, ~1,250 SOL a side, and
+                # booked -97.5%): sellers can't take out more SOL than the pool holds, so this is a bad stream print
+                # (crossed pool map or decoder), not a rug. The mark loop's quote-banded price still guards the trade.
+                log.warning("AI_RUG_BAD_PRINT %s", json.dumps({"mint": m, "sold_sol": round(sold, 2), "liq_usd": liq,
+                                                               "pool_sol": round(float(liq) / 2 / float(sol_usd), 1)}))
+                continue
             live = spx * sol_usd if spx and sol_usd else None
             # TWO-SIDED VOLUME IS NOT A RUG (Dec 9 5:50-6:00 PM CT, first hour of #190): DEKO (25.2 sold vs 25.0 bought,
             # price +4%) and $1 (18.6 vs 17.4, stream price +35% over the mark) were closed 30-50 s after buying on busy
@@ -3497,7 +3508,9 @@ class AITrader:
 
     # ---------------------------------------------------------------- reporting
     FAKE_CLOSES = {"AI-call-8H6a-1796930770",   # Dec 10 19:26Z: "+2056%" in 6 s on a stream outlier (stream 21x the quote)
-                   "AI-BITPE-4y9v-1796953299"}  # Dec 11 01:49Z: "+168.75%" on a stream px 2.96x the quote ($1M coin)
+                   "AI-BITPE-4y9v-1796953299",  # Dec 11 01:49Z: "+168.75%" on a stream px 2.96x the quote ($1M coin)
+                   "AI-AU79-CQAQ-1796965769"}   # Dec 11 05:10Z: "-97.5%" rug exit on 3,622 SOL 'sold' from a $493k pool
+                                                #   (more SOL than the pool holds: a bad stream print, not a rug)
 
     def _void_fake_closes(self):
         """Book known fake-print closes at entry (0 $) once, so the scoreboard only counts real wins and losses."""
