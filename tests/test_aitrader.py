@@ -356,6 +356,23 @@ def test_fresh_graduation_becomes_a_call(desk):
     assert any(c.signal.get("source") == "graduation" for c in cands)
 
 
+def test_stream_hot_coin_becomes_a_call_not_a_graduation(desk):
+    from conftest import tok as mk
+    from desk import data
+    t = mk(stage="graduated", pair_age_min=20.0)   # test config trades graduated only (prod also trades the curve)
+    t["mint"] = "HOTmint"
+    data.LAST_SRC["HOTmint"] = "stream:hot"
+    import desk.strategy as st
+    orig = st.signal
+    st.signal = lambda tok, cfg: (None, "no momentum")
+    try:
+        cands, _ = desk.scout.scan([t], set(), set())
+    finally:
+        st.signal = orig
+    srcs = [c.signal.get("source") for c in cands if c.mint == "HOTmint"]
+    assert srcs == ["stream_hot"]
+
+
 def test_reoffer_skip_keeps_original_skip_price(desk, monkeypatch):
     # Grok #8 17:45Z: a skipped re-offer must re-queue at the ORIGINAL skip price/time, or the floor above the dip never fires
     ai = _ai(desk, monkeypatch, [{"action": "SKIP", "size_pct": 4, "plan": "scalp", "rules_used": [], "reason": "vertical candle"},

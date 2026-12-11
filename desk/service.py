@@ -217,13 +217,16 @@ class Desk:
         self.cycle_no += 1
         self.brain.new_scan()
         self.db.set_meta("cycle_no", self.cycle_no)
-        extra = self.feed.recent_migrations() if self.feed else []
+        # each extra coin keeps its own source tag (stream coins are not migrations: see data.discover)
+        extra = {m: "pumpportal:migration" for m in (self.feed.recent_migrations() if self.feed else [])}
         if self.smart is not None:   # coins tracked smart wallets just bought (and still hold) join the scan universe
-            extra = list(extra) + [m for m in self.smart.recent_mints() if m not in extra]
+            for m in self.smart.recent_mints():
+                extra.setdefault(m, "stream:smart")
             try:   # the busiest pump.fun coins on our own stream (Jack 2:39 PM CT "Look at the volume")
                 hc = (self.cfg.get("universe") or {}).get("stream_hot_top", 15)
                 if hc:
-                    extra = list(extra) + [m for m in self.smart.hot_mints(top=int(hc)) if m not in extra]
+                    for m in self.smart.hot_mints(top=int(hc)):
+                        extra.setdefault(m, "stream:hot")
             except Exception:
                 log.exception("stream hot mints failed")
         mints, src, errs = self.md.discover(self.cfg["universe"], extra)

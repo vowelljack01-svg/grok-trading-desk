@@ -443,7 +443,13 @@ LAST_SRC = {}   # mint -> the discovery source that found it this cycle (Grok #8
 
 
 def discover(ucfg, extra_mints=()):
-    """Candidate mints from DexScreener + GeckoTerminal (+ PumpPortal migrations passed in). (mints, by_source, errors)"""
+    """Candidate mints from DexScreener + GeckoTerminal (+ PumpPortal migrations passed in). (mints, by_source, errors)
+
+    extra_mints: a list (all tagged pumpportal:migration, the old shape) or a dict mint -> source label. STREAM COINS ARE NOT
+    MIGRATIONS (Dec 11 04:30Z, Jack "can the call bot feed more coins?"): the stream's hot list and smart-wallet coins used
+    to be passed in the same list as PumpPortal migrations, so every busy pump.fun CURVE coin was tagged
+    'pumpportal:migration' and launch_block refused it as "migrated coin priced off its finished bonding curve" (38 coins
+    in one hour: Motion, NOVA, BRUV...), and young ones were called "just graduated"."""
     mints, src, errs = {}, {}, []
 
     def add(m, s):
@@ -451,8 +457,12 @@ def discover(ucfg, extra_mints=()):
             mints[m] = s
             src[s] = src.get(s, 0) + 1
 
-    for m in extra_mints:
-        add(m, "pumpportal:migration")
+    if isinstance(extra_mints, dict):
+        for m, lab in extra_mints.items():
+            add(m, lab or "pumpportal:migration")
+    else:
+        for m in extra_mints:
+            add(m, "pumpportal:migration")
     for q in ucfg.get("search_queries", []):
         try:
             for p in get_json(f"{DEX}/latest/dex/search?q=" + urllib.parse.quote(q), ttl=90).get("pairs", []) or []:
@@ -510,7 +520,8 @@ def discover(ucfg, extra_mints=()):
     LAST_SRC.update(mints)
     # MOVERS FIRST (Jack Dec 9 6:45 PM CT "missing tons of opportunities"): the universe cap used to cut the gecko
     # trending/gainer lists, which were added last. Migrations and trending pools now go first, then the rest.
-    order = sorted(mints, key=lambda m: 0 if mints[m] == "pumpportal:migration" else 1 if "trending" in mints[m] else 2)
+    order = sorted(mints, key=lambda m: 0 if mints[m] in ("pumpportal:migration", "stream:hot", "stream:smart")
+                   else 1 if "trending" in mints[m] else 2)
     return order[: ucfg.get("max_universe", 90)], src, errs
 
 

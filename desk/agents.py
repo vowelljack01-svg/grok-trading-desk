@@ -126,6 +126,13 @@ class Scout(_Agent):
                 sig = {"strength": 0.0, "source": "graduation", "text": f"just graduated from pump.fun "
                                                                          f"({float(tok.get('pair_age_min') or 0):.0f}m ago)"}
                 verdict, reasons = "candidate", [sig["text"]]
+            elif not sig and data_.LAST_SRC.get(tok["mint"]) == "stream:hot":
+                # STREAM HOT CALLS (Jack Dec 11 10:29 PM CT "can the call bot feed more coins?"): one of the busiest coins
+                # on our own pump.fun stream (real-size wallets). These used to ride in as fake 'migrations'.
+                sig = {"strength": 0.0, "source": "stream_hot", "text": f"busiest on the pump.fun stream: 5m vol "
+                       f"${tok.get('vol_5m') or 0:,.0f}, 5m buys {tok.get('buys_5m')} / sells {tok.get('sells_5m')}, "
+                       f"1h {tok.get('chg_1h') or 0:+.0f}%"}
+                verdict, reasons = "candidate", [sig["text"]]
             elif not sig and self._awake(tok):
                 # WIDE CALLS (Jack Dec 9 6:45 PM CT "we need way more calls"): an awake coin with buyers in front goes to
                 # the AI even when the 1h/5m momentum lines say no; dips and bases were never called before.
@@ -139,10 +146,10 @@ class Scout(_Agent):
                 verdict, reasons = "candidate", [sig["text"]]
             rows.append({"tok": tok, "sig": sig, "verdict": verdict, "reasons": reasons})
             if verdict == "candidate":
-                (smart_cands if sig.get("source") in ("smart_money", "graduation") else cands).append(
+                (smart_cands if sig.get("source") in ("smart_money", "graduation", "stream_hot") else cands).append(
                     Candidate(tok["mint"], tok["symbol"], tok["stage"], tok, sig, clock.iso()))
         cands.sort(key=lambda c: -c.signal["strength"])
-        cands = cands[: self.cfg["scout"]["max_candidates_per_cycle"]] + smart_cands[:4]
+        cands = cands[: self.cfg["scout"]["max_candidates_per_cycle"]] + smart_cands[:6]
         try:   # FUNNEL + MOVERS: what the scout saw and why the biggest movers were or weren't called
             import json as _j, logging as _lg
             fun = collections.Counter(r["verdict"] for r in rows)
