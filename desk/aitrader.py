@@ -29,7 +29,7 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 3.00, "monthly_usd": 60.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 6.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "rebuy_win_block_min": 15.0, "watch_min": 120.0, "watch_looks": 16, "watch_gap_s": 60, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "watch_x_daily": 250, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 500, "reread_s": 1800, "only": True, "best_min": 0, "min_value": 40, "small_value": 50, "small_size_pct": 4, "confident_value": 60, "confident_size_pct": 10, "strong_value": 70, "strong_size_pct": 12, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "old_mcap_min": 50000, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 1.0, "first_take_frac_hold": 0.5, "runner_trail_pct": 15.0, "runner_trail_pct_flip": 40.0, "moon_bag": True, "moon_bag_cover": 1.06, "moon_steady": {"min_s": 30, "max_s": 120, "max_pct": 25.0}, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 360.0, "rebuy_win_block_min": 360.0, "loss_memory": {"on": True, "hours": 24, "n": 10, "kill_usd": -1.0, "always_kill": ["copy", "playbook_low"]}, "watch_min": 120.0, "watch_looks": 16, "watch_gap_s": 60, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "watch_x_daily": 250, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 500, "reread_s": 1800, "only": True, "best_min": 0, "min_value": 40, "small_value": 50, "small_size_pct": 4, "confident_value": 60, "confident_size_pct": 10, "strong_value": 70, "strong_size_pct": 12, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "old_mcap_min": 50000, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 1.0, "first_take_frac_hold": 0.5, "runner_trail_pct": 15.0, "runner_trail_pct_flip": 40.0, "moon_bag": True, "moon_bag_cover": 1.06, "moon_steady": {"min_s": 30, "max_s": 120, "max_pct": 25.0}, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 1000, "live_hold_s": 300.0, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
@@ -1813,6 +1813,12 @@ class AITrader:
         # SIZE IS THE AI'S CALL (Jack Dec 10 7:57 AM CT): the soft cautions that used to halve size in code after the
         # buy are shown to the AI before it decides; it sizes from the whole picture. Rug-linked halvings stay in code.
         notes_ = []
+        try:
+            lmn_ = self._loss_memory_note()
+            if lmn_:
+                notes_.append(lmn_)
+        except Exception:
+            log.exception("loss memory note failed")
         lt0 = snap.get("live_tape") if isinstance(snap.get("live_tape"), dict) else {}
         b30_, b5_ = int(((lt0.get("30s") or {}).get("buyers")) or 0), int(((lt0.get("5m") or {}).get("buyers")) or 0)
         if b30_ >= 15 and b5_ and b30_ >= 0.6 * b5_:
@@ -2169,6 +2175,17 @@ class AITrader:
         if pb_ and isinstance(tok.get("_src"), dict):
             tok["_src"]["playbook"] = sum(1 for v in pb_.values() if v is True)   # Jack's 5-point read, graded by CT day
             tok["_src"]["playbook_miss"] = [k for k, v in pb_.items() if v is not True]
+        if not manual_:
+            shp_ = self._shapes(tok.get("_src"))
+            dead_ = [k for k in shp_ if k in (self.loss_memory().get("killed") or set())
+                     and not (k == "copy" and val_ >= int(fl_.get("small_value", 50)))]   # a real 50+ BUY on a news coin (Eisenkot) still goes
+            if dead_:
+                # LIVE LOSS MEMORY (Jack Dec 11 5:41-5:43 AM CT "why do you keep repeating bad trades", "Why isn't the bot
+                # learning"): a buy whose entry shape lost in both halves of the last 24 h is refused at once.
+                log.info("AI_REPEAT_LOSER %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "value": val_,
+                                                          "killed": dead_, "shapes": shp_}))
+                self._nope("repeat_loser")
+                return
         size_pct = max(4, min(int(self.cfg["max_size_pct"]), int(out.get("size_pct") or 8)))
         if not manual_ and val_ < int(fl_.get("small_value", 50)):
             # SMALL-SIZE BUYS AT 45-49 (Jack Dec 10 4:47 PM CT "Need to be trading more. Get on the horse"): the 40-49 band
@@ -2502,6 +2519,86 @@ class AITrader:
             return "first coin with this name we have seen in 14 days (an original idea, or one nobody has tried yet)"
         return (f"done before: {len(others)}{'+' if len(others) >= 20 else ''} other coins with this name since "
                 f"{time.strftime('%b %d %H:%MZ', time.gmtime(first))}" if first else f"{len(others)} other coins with this name")
+
+    SHAPE_KEYS = ("watch40", "old_flip", "flip_path", "two_sided", "thin_burst", "young_curve", "dev_sold", "dust_buyers",
+                  "other_pad", "stream_hot", "small_value", "tell", "copy_ran")
+
+    @staticmethod
+    def _shapes(src):
+        """Entry shapes of a trade (from its src), for the live loss memory (Jack Dec 11 5:41 AM CT: "why do you keep
+        repeating bad trades", 5:43 "Why isn't the bot learning")."""
+        src = src if isinstance(src, dict) else {}
+        out = [k for k in AITrader.SHAPE_KEYS if src.get(k)]
+        if src.get("meta_wave") or "meta:" in str(src.get("news_override") or ""):
+            out.append("copy")
+        pb = src.get("playbook")
+        if isinstance(pb, (int, float)) and pb <= 1:
+            out.append("playbook_low")
+        if len(src.get("entry_flags") or []) >= 2:
+            out.append("flags2")
+        sig = src.get("signal")
+        if sig:
+            out.append("sig:" + str(sig))
+        return out
+
+    def loss_memory(self, now=None):
+        """LIVE LOSS MEMORY: every entry shape graded on the trades closed in the last loss_mem_h hours, recomputed at most
+        once a minute. A shape with n >= loss_mem_n, $/trade <= loss_mem_kill_usd and red in BOTH halves of its own trades
+        is KILLED: no buy carries it until the rolling window clears it. No day-end wait, no human."""
+        now = now or time.time()
+        c = self.cfg.get("loss_memory") or {}
+        if not c.get("on", True):
+            return {"stats": {}, "killed": set(c.get("always_kill") or [])}
+        cache = getattr(self, "_lossmem", None)
+        if cache and now - cache["t"] < 60:
+            return cache
+        win = float(c.get("hours", 24)) * 3600
+        now_c = clock.now().timestamp()
+        rows = []
+        for r in (self.state.get("closed") or [])[-400:]:
+            try:
+                ts = clock.parse(r["closed_at"]).timestamp()
+            except Exception:
+                continue
+            if now_c - ts <= win and not r.get("void"):
+                rows.append((ts, float(r.get("pnl_usd") or 0), self._shapes(r.get("src"))))
+        rows.sort()
+        stats = {}
+        for ts, pnl, shp in rows:
+            for k in shp:
+                stats.setdefault(k, []).append(pnl)
+        killed = set(c.get("always_kill") or [])
+        out = {}
+        for k, v in stats.items():
+            n = len(v)
+            h1, h2 = v[: n // 2], v[n // 2:]
+            per = sum(v) / n
+            out[k] = {"n": n, "usd": round(sum(v), 2), "per": round(per, 2), "win": round(sum(1 for x in v if x > 0) / n * 100)}
+            if (n >= int(c.get("n", 10)) and per <= float(c.get("kill_usd", -1.0)) and h1 and h2
+                    and sum(h1) < 0 and sum(h2) < 0 and not k.startswith("sig:")):
+                killed.add(k)
+        prev = set((cache or {}).get("killed") or [])
+        if killed != prev:
+            log.info("AI_LOSS_MEMORY %s", json.dumps({"killed": sorted(killed), "added": sorted(killed - prev),
+                                                      "cleared": sorted(prev - killed),
+                                                      "stats": {k: out[k] for k in sorted(killed) if k in out}}))
+        self._lossmem = {"t": now, "stats": out, "killed": killed}
+        return self._lossmem
+
+    def _loss_memory_note(self):
+        lm = self.loss_memory()
+        st = lm.get("stats") or {}
+        worst = sorted(((k, v) for k, v in st.items() if v["n"] >= 5 and not k.startswith("sig:")), key=lambda kv: kv[1]["per"])[:5]
+        if not worst:
+            return None
+        bits = "; ".join(f"{k} {v['n']} trades {v['per']:+.2f}$/trade {v['win']}% wins" for k, v in worst)
+        losers = [r for r in (self.state.get("closed") or [])[-40:] if float(r.get("pnl_usd") or 0) < 0][-5:]
+        lb = "; ".join(f"{r.get('symbol')} {float(r.get('pnl_pct') or 0):+.0f}% (setup: {str(r.get('setup') or '')[:70]})"
+                       for r in losers)
+        return ("WHAT LOST FOR US IN THE LAST 24 H (live, updates every minute): " + bits +
+                (". Latest losers: " + lb if lb else "") +
+                ". Shapes already killed by the loss memory are refused in code: " + (", ".join(sorted(lm.get("killed") or [])) or "none") +
+                ". Do not repeat these: if this coin looks like them, say WATCH or SKIP.")
 
     def _meta_wave(self, tok):
         """Free news tell: the coin's own SYMBOL word on 3+ coins seen in the last 2 h (a fresh wave, not a side word like
