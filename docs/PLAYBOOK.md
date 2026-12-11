@@ -334,3 +334,4 @@ or prompt that enforces it. **Gap** means the bot doesn't fully follow it yet; t
 | Dec 11 | #375 fresh curve coins with 0 X but net flow 6+ SOL and 30+ buyers go to the AI | young-coin entry test | pulled if Grok's $ replay is red both halves |
 | Dec 11 | #376 4 yes including buyers leading is enough | Grok 16:29Z: buyers-leading is the only reason green-leaning both halves | grading |
 | Dec 11 | #378 raw scan BUY becomes a WATCH (re-look buys); SYSTEM prompt points at the playbook backbone | playbook section 2: scan buys +50% 16%/9% vs watch_entry 36%/27%; under-5-min buys +2-3% median | grading (count AI_SCAN_TO_WATCH vs later watch_entry buys) |
+| Dec 11 | #379 PULLED #375 quiet-flow fresh call (fresh_lane.quiet_flow_ask off) | Grok $ replay 212 call moments: net flow >= 6 SOL red both halves (b>=30 -$1.55/-$1.63/tr, b>=55 -$1.27/-$1.51), red before costs; coins dip -35% first ~half the time | killed proven loser; re-test only with a sellers-ahead wait |
