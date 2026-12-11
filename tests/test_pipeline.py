@@ -25,6 +25,7 @@ def _live_ai(desk, monkeypatch, bodies):
     ai._x_heat = lambda tok: None
     ai._chart = lambda tok, **kw: None
     ai.pace_ahead = lambda: False
+    ai.cfg["scan_buy_watch"] = False   # scan->watch has its own end-to-end test; these check what a BUY does after
     return ai
 
 
@@ -828,3 +829,13 @@ def test_four_reasons_with_buyers_leading_is_enough(desk, monkeypatch):
     ai2 = _live_ai(desk, monkeypatch, [dict(BUY50, value=55, reasons=no_lead)])
     ai2._entry(dict(COIN, mint="Four4nolead1pump", _src={"signal": "watch_entry"}), {"coin": {}})
     assert not ai2.state["open"] and ai2.pipe.get("few_reasons") == 1
+
+
+def test_raw_scan_buy_becomes_a_watch_and_buys_on_the_relook(desk, monkeypatch):
+    # PLAYBOOK section 2: raw scan buys +50% 16%/9% vs watch_entry 36%/27% (both halves)
+    ai = _live_ai(desk, monkeypatch, [dict(BUY50, value=55), dict(BUY50, value=55)])
+    ai.cfg["scan_buy_watch"] = True
+    ai._entry(dict(COIN, mint="Scan2watchcoinpump", _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    assert not ai.state["open"] and ai.pipe.get("scan_watch") == 1 and "Scan2watchcoinpump" in ai.state["watch"]
+    ai._entry(dict(COIN, mint="Scan2watchcoinpump", _src={"signal": "watch_entry"}), {"coin": {}})
+    assert "Scan2watchcoinpump" in ai.state["open"]                    # the re-look buys

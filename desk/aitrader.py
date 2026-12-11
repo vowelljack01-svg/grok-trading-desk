@@ -150,6 +150,9 @@ SYSTEM = (
     "a strong story/meta or real X build can carry a so-so chart, and a clean floor with buyers leading can carry a quiet "
     "story. Rug mechanics are already screened by code before you see a coin; do not re-litigate them as fear. Being "
     "wrong on a small flip is cheap; sitting out every good-but-imperfect coin is the real loss. "
+    "PLAYBOOK (docs/PLAYBOOK.md, Dec 11): the backbone of every buy is BUYERS LEADING THE LIVE FLOW right now (the only "
+    "reason that separated in $ in both halves); the other reasons set size and story; zero X talk NEVER counts against a "
+    "coin, and an X post burst usually peaks just before the price top (a sell-into signal for a moon bag, not a buy). "
     "HOW WE WIN (Jack Dec 11 9:48 AM CT: 'care about winning ... thrive on winning'): our 162 trades to this morning lost "
     "because of the PICKS, not the exits - holding them 1-2 h made it 3-4x worse. Today's runners were mostly brand-new "
     "curve coins caught early, while we kept buying 85-minute-old $25k coins that had already moved. Early is ONE reason, "
@@ -2206,6 +2209,18 @@ class AITrader:
                                                      "miss": (tok.get("_src") or {}).get("reasons_miss")}))
             self._pipe("few_reasons")
             out = dict(out, action="WATCH", watch_for=str(out.get("watch_for") or "") or "more reasons to line up")
+        if (out.get("action") == "BUY" and self.cfg.get("scan_buy_watch", True)
+                and (tok.get("_src") or {}).get("signal") == "scan"):
+            # A SCAN IS A REASON TO WATCH, NOT TO BUY (docs/PLAYBOOK.md section 2; 403 entries priced on Gecko, halves):
+            # raw scan -> buy reached +50% within 2 h 16% / 9% of the time vs 36% / 27% for coins the AI watched first and
+            # bought on a re-look (watch_entry); +20% before -20% 19% / 30% vs 48% / 43%. Under-5-min buys (launch pop)
+            # had a median best of only +2-3% after entry. The AI's BUY becomes a WATCH with its setup as the entry it
+            # wants; the watch re-look offers it again with what changed. Pipe scan_watch keeps the count visible.
+            log.info("AI_SCAN_TO_WATCH %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "value": wv_,
+                                                        "age_min": tok.get("pair_age_min"), "setup": str(out.get("setup") or "")[:160]}))
+            self._pipe("scan_watch")
+            out = dict(out, action="WATCH",
+                       watch_for=str(out.get("watch_for") or "") or ("the same setup still there on a re-look: " + str(out.get("setup") or "")[:140]))
         watching = m_ in self.state["watch"]
         if out.get("action") == "WATCH":
             with self.lock:
