@@ -1,0 +1,6 @@
+{"id":"s-355","ts":"2026-12-11T13:14:00Z","kind":"shipped","text":"The AI reads X again (it had run out at 12:30 AM), and the wait to re-buy a coin after a loss is back to 60 minutes.","pr":355,"effect":"overnight re-buys after a loss were near flat (14 trades, -$2.80)"}
+{"id":"s-356","ts":"2026-12-11T13:57:00Z","kind":"shipped","text":"One price check on every sell, and impossible trades are quarantined at $0 automatically.","pr":356,"effect":"caught all 4 known fake trades, 0 false alarms on 174 real ones"}
+{"id":"s-357","ts":"2026-12-11T14:02:00Z","kind":"shipped","text":"The thin-playbook block now applies to old coins only, so young coins can be bought again.","pr":357,"effect":"young coins on it made +$9.50 over 15 trades; old coins lost $22"}
+{"id":"s-358","ts":"2026-12-11T14:21:00Z","kind":"shipped","text":"Perps only use coins whose single contract fits the margin cap, so gold no longer takes slots from crypto.","pr":358,"effect":null}
+{"id":"f-watch-1","ts":"2026-12-11T14:23:00Z","kind":"fixing","text":"Checking which coins the AI scored 'watch' that went on to run, to find the entry it keeps passing on.","pr":null,"effect":null}
+{"id":"f-young-1","ts":"2026-12-11T14:23:00Z","kind":"fixing","text":"Checking whether new coins that run are gone before the 8-minute wait ends.","pr":null,"effect":null}
