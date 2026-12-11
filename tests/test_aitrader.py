@@ -1632,3 +1632,16 @@ def test_catastrophe_floor_skips_impossible_print_on_graduated_pool(desk, monkey
     now = time.time()
     led.mints["AIm1nt"]["flow"].extend([(now, False, 30.0)])                    # 30 SOL net sold from a 100 SOL pool
     assert _tick(ai, led, 0.60) == ["AIm1nt"] and "catastrophe floor" in ai.state["closed"][-1]["exit_reason"]
+
+
+def test_quote_outlier_does_not_book_a_fake_rug_floor(desk, monkeypatch):
+    # Jimothy Dec 11 07:53Z: stream flat at entry on a deep pool, a 0.35x quote booked the rug floor at -66.6%
+    ai = _ai(desk, monkeypatch, [])
+    ai.open(dict(TOK), 5, "scalp", "test")
+    led = _live(desk, 1.0)                                              # stream says 1.00 (entry), no SOL sold
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 0.35, "liq_usd": 30000}})
+    assert "AIm1nt" in ai.state["open"] and abs(ai.state["open"]["AIm1nt"]["last_px"] - 1.0) < 1e-6
+    led.mints["AIm1nt"]["flow"].append((time.time(), False, 40.0))     # real dump: 40 SOL net sold from 100 SOL
+    led.mints["AIm1nt"]["last"] = time.time()
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 0.35, "liq_usd": 30000}})
+    assert "AIm1nt" not in ai.state["open"]
