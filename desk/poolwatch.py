@@ -115,6 +115,20 @@ class PoolWatch:
                 last = f"{url.split('/')[2]}: {str(e)[:80]}"
         raise RuntimeError(last or "no rpc")
 
+    def _get_tx(self, sig, diag=None):
+        """getTransaction for any tx version. Dec 11 00:45Z: every resolve failed with 'Transaction version (1) is not
+        supported by the request' (maxSupportedTransactionVersion 0), so no vault ever resolved. Ask for the newest version
+        first and fall back to 0 for an RPC that rejects the higher value."""
+        last = None
+        for v in (int(self.cfg.get("max_tx_version", 1)), 0):
+            try:
+                return self._rpc("getTransaction", [sig, {"encoding": "jsonParsed", "maxSupportedTransactionVersion": v}])
+            except RuntimeError as e:
+                last = e
+                if diag is not None:
+                    diag["error"] = str(e)[:120]
+        raise last
+
     def resolve(self, mint, pair, diag=None):
         diag = diag if diag is not None else {}
         sigs = self._rpc("getSignaturesForAddress", [pair, {"limit": 10}]) or []
@@ -123,7 +137,7 @@ class PoolWatch:
         for s in sigs:
             if s.get("err"):
                 continue
-            tx = self._rpc("getTransaction", [s["signature"], {"encoding": "jsonParsed", "maxSupportedTransactionVersion": 0}])
+            tx = self._get_tx(s["signature"], diag)
             if not tx:
                 continue
             diag["txs"] += 1
