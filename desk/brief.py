@@ -178,6 +178,45 @@ def outlook(desk, b, talk):
     return out
 
 
+def watchlist(desk, n=8):
+    """RANKED WATCHLIST (Jack Dec 11 8:28 AM CT: "rank our watch list too"): coins the AI is watching for an entry, best
+    first. Rank = the AI's score when it passed (else the call bot's score), nudged by what the tape says now: buyers
+    leading, how awake the coin is, already pumped. Each row says what would trigger the buy."""
+    ai = getattr(desk, "aitrader", None)
+    try:
+        with ai.lock:
+            W = {m: dict(w) for m, w in (ai.state.get("watch") or {}).items()}
+    except Exception:
+        return []
+    now = time.time()
+    rows = []
+    for m, w in W.items():
+        nw = w.get("now") or {}
+        src = w.get("src") or {}
+        score = w.get("value0") if w.get("value0") is not None else src.get("call_score")
+        b5, s5 = nw.get("b5"), nw.get("s5")
+        act = nw.get("act")
+        rank = float(score if score is not None else 40)
+        if b5 is not None and s5 is not None:
+            rank += 6 if b5 > s5 * 1.2 else (-6 if s5 > b5 * 1.2 else 0)
+        rank += {"busy": 5, "normal": 2, "quiet": -2, "asleep": -10}.get(act, 0)
+        if w.get("pumped"):
+            rank -= 5
+        xa = w.get("x_authors0")
+        x = (f"{xa} account{'s' if xa != 1 else ''} posting" if xa else "no X talk yet" if xa == 0 else None)
+        if w.get("news0"):
+            x = (x + ", " if x else "") + "in the news (" + ", ".join(map(str, w["news0"][:2])) + ")"
+        age = nw.get("age") if nw.get("age") is not None else (
+            (float(w["age0"]) + (now - float(w.get("t0") or now)) / 60) if w.get("age0") is not None else None)
+        rows.append({"symbol": w.get("symbol"), "mint": m, "rank": round(rank), "score": score, "mcap": nw.get("mcap"),
+                     "age_min": round(age) if age is not None else None, "buys_5m": b5, "sells_5m": s5, "activity": act,
+                     "move_pct": nw.get("pct"), "x": x, "watch_for": w.get("watch_for"), "why": w.get("why"),
+                     "watching_min": round((now - float(w.get("t0") or now)) / 60), "looks": w.get("looks", 0),
+                     "url": f"https://dexscreener.com/solana/{m}"})
+    rows.sort(key=lambda r: -r["rank"])
+    return rows[:n]
+
+
 def fixes(status, commits):
     """What Claude + Grok are fixing now and what shipped (status.jsonl from the trading thread; merged PRs as fallback)."""
     status = status or []
@@ -252,7 +291,7 @@ def build(desk, board=None):
     commits = [] if status else (_fetch(COMMITS, 600, _commits) or [])
     out = {"label": b.get("label"), "updated": _local(desk, clock.iso())}
     for key, fn in (("headline", lambda: headline(b)), ("open", lambda: open_trades(desk, b)),
-                    ("outlook", lambda: outlook(desk, b, talk)), ("fixes", lambda: fixes(status, commits)),
+                    ("outlook", lambda: outlook(desk, b, talk)), ("watch", lambda: watchlist(desk)), ("fixes", lambda: fixes(status, commits)),
                     ("health", lambda: health(desk, b))):
         try:
             out[key] = fn()

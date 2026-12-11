@@ -24,3 +24,15 @@ def test_headline_sentence_today_first():
                 "last10": {"trades": 10, "pnl_usd": 4.0}, "prev10": {"trades": 10, "pnl_usd": -6.0}}, "perps": {"open": []}}
     h = brief.headline(b)
     assert h["sentence"].startswith("Down $3.50 since 8 AM on 4 trades.") and "doing better" in h["sentence"] and "1 trade open" in h["sentence"]
+
+
+def test_watchlist_ranked_best_first():
+    import threading, types
+    W = {"A": {"symbol": "LOW", "t0": time.time() - 300, "value0": 40, "now": {"b5": 2, "s5": 9, "act": "asleep", "mcap": 9000}},
+         "B": {"symbol": "TOP", "t0": time.time() - 600, "value0": 55, "now": {"b5": 30, "s5": 10, "act": "busy", "mcap": 60000, "age": 25},
+               "watch_for": "floor holds and buyers return", "x_authors0": 4},
+         "C": {"symbol": "MID", "t0": time.time(), "src": {"call_score": 50}}}
+    desk = types.SimpleNamespace(aitrader=types.SimpleNamespace(lock=threading.RLock(), state={"watch": W}))
+    r = brief.watchlist(desk)
+    assert [x["symbol"] for x in r] == ["TOP", "MID", "LOW"]
+    assert r[0]["x"] == "4 accounts posting" and r[0]["age_min"] == 25 and r[0]["watch_for"].startswith("floor")

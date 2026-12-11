@@ -1253,6 +1253,10 @@ class AITrader:
                 if px and w.get("px0"):
                     pct = (px / w["px0"] - 1) * 100
                     w["hi"], w["lo"] = round(max(w.get("hi", 0), pct), 1), round(min(w.get("lo", 0), pct), 1)
+                if tok:   # dashboard ranked watchlist reads the latest quote (display only)
+                    w["now"] = {"mcap": tok.get("mcap"), "age": tok.get("pair_age_min"), "b5": tok.get("buys_5m"),
+                                "s5": tok.get("sells_5m"), "act": activity(tok), "chg_5m": tok.get("chg_5m"),
+                                "pct": round((px / w["px0"] - 1) * 100, 1) if px and w.get("px0") else None, "ts": now}
                 lq = (tok or {}).get("liq_usd")
                 why_end = ("time" if age >= float(c["watch_min"]) else "looks" if w["looks"] >= int(c["watch_looks"])
                            else "pool pulled" if lq and w.get("liq0") and lq < 0.6 * float(w["liq0"]) else None)
