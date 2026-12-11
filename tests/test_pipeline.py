@@ -662,3 +662,35 @@ def test_thin_playbook_kill_hits_old_coins_only(desk, monkeypatch):
     monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(TAPE))
     ai2._entry(dict(COIN, mint="Old1111pump", pair_age_min=300.0, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
     assert "Old1111pump" not in ai2.state["open"] and ai2.pipe.get("out:repeat_loser")
+
+
+def test_scam_link_promo_is_refused_before_the_ai(desk, monkeypatch):
+    # PINO Dec 11 14:31Z: X posts linked wallet-drainer pages dressed as gmgn/pump.fun; they were read as NEWS links
+    from desk.xread import scam_domain
+    for d in ("gmgncomactiv.top", "pumq-live.pro", "pumpfun-christmas-reward.onrender.com"):
+        assert scam_domain(d), d
+    for d in ("nypost.com", "youtube.com", "reuters.com", "zoo.ichikawa.jp", "bbc.co.uk"):
+        assert not scam_domain(d), d
+    ai = _live_ai(desk, monkeypatch, [dict(BUY50)])
+    ai._x_heat = lambda tok: {"heat": "ordinary", "authors": 17, "posts": 20, "texts": [], "news_domains": [],
+                              "scam_domains": ["gmgncomactiv.top"], "first_post_min_ago": 700}
+    ai._entry(dict(COIN, _src={"signal": "watch_entry"}), {"coin": {}})
+    assert not ai.state["open"] and not ai.client.calls and ai.pipe.get("out:scam_x") == 1
+
+
+def test_smallest_size_buy_is_not_sized_back_up_by_x(desk, monkeypatch):
+    # puchi Dec 11 14:36Z: value 48 capped to 4%, then 5 bot-template X authors sized it to 5% ($25), lost -$7.84
+    buy48 = dict(BUY50, value=48, size_pct=8)
+    ai = _live_ai(desk, monkeypatch, [buy48])
+    ai._x_heat = lambda tok: {"heat": "ordinary", "authors": 5, "posts": 5, "texts": [], "news_domains": [],
+                              "scam_domains": [], "first_post_min_ago": 10}
+    ai._entry(dict(COIN, pair_age_min=30.0, _src={"signal": "watch_entry"}), {"coin": {}})
+    p = ai.state["open"][COIN["mint"]]
+    assert p["size_pct"] == 4
+    ai.state["open"].clear()
+    ai._save()
+    # a real 50+ BUY still gets the X size-up
+    ai2 = _live_ai(desk, monkeypatch, [dict(BUY50, value=55, size_pct=6)])
+    ai2._x_heat = ai._x_heat
+    ai2._entry(dict(COIN, mint="Xsize11coinpump", pair_age_min=30.0, _src={"signal": "watch_entry"}), {"coin": {}})
+    assert ai2.state["open"]["Xsize11coinpump"]["size_pct"] > 6
