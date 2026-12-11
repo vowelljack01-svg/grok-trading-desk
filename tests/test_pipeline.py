@@ -13,7 +13,7 @@ COIN = {"mint": "E2Ecoin1111pump", "symbol": "E2E", "name": "End To End", "stage
         "sells_5m": 150, "chg_5m": 4.0, "chg_1h": 30.0, "pair_age_min": 90.0}
 TAPE = {"live": True, "last_trade_s_ago": 2, "dev": {"bought_sol": 1.0, "sold_sol": 0.0},
         "30s": {"buyers": 6, "sellers": 2, "sol_bought": 4.0, "sol_sold": 1.0},
-        "5m": {"buyers": 60, "sellers": 30, "sol_bought": 40.0, "sol_sold": 20.0}}
+        "5m": {"buyers": 60, "sellers": 30, "sol_bought": 40.0, "sol_sold": 15.0}}
 
 
 def _live_ai(desk, monkeypatch, bodies):

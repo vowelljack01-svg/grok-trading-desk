@@ -265,7 +265,9 @@ def entry_flags(tok, tape, young_min=180.0):
         n_b, n_s = f(t30.get("buyers")) or 0.0, f(t30.get("sellers")) or 0.0
         if s30 >= b30 or (n_s > 0 and n_s >= n_b):
             out.append("sellers_30s_heavy")
-    if young and b5 > 0 and s5 >= 0.8 * b5:
+    # Dec 10 day-end + Grok #8 03:53Z: young coins with 5m SOL sold >= 0.5x bought lost -$4.2/tr on Dec 9 AND Dec 10
+    # (vs -$1.2..-1.9 under 0.5x; old coins no edge). Was 0.8x. A weight (size/WATCH note), never a skip.
+    if young and b5 > 0 and s5 >= 0.5 * b5:
         out.append("sellers_5m")
     if young and c1 is not None and 30 <= c1 < 300:
         out.append("ran_1h")
