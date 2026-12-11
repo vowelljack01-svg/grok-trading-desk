@@ -768,7 +768,7 @@ def test_hold_experiment_keeps_red_trades_and_sells_back_at_even(desk, monkeypat
 
 
 def _reasons(n):
-    ks = list(A.REASON_KEYS)
+    ks = [k for k in A.REASON_KEYS if k != "buyers_leading"] + ["buyers_leading"]   # buyers_leading last (4+lead = enough)
     return {k: i < n for i, k in enumerate(ks)}
 
 
@@ -812,4 +812,19 @@ def test_micro_curve_coin_counts_tape_reasons_not_x(desk, monkeypatch):
     weak = dict(tape, buyers_leading=False)                             # 2 tape reasons: stays a watch
     ai2 = _live_ai(desk, monkeypatch, [dict(BUY50, value=55, reasons=weak)])
     ai2._entry(dict(micro, mint="Micro5kweakpump"), {"coin": {}})
+    assert not ai2.state["open"] and ai2.pipe.get("few_reasons") == 1
+
+
+def test_four_reasons_with_buyers_leading_is_enough(desk, monkeypatch):
+    # Grok #8 16:29Z: buyers leading is the only reason that separates in $ both halves; 4-5 reasons = 6+
+    four = {k: False for k in A.REASON_KEYS}
+    four.update(buyers_leading=True, floor=True, story=True, volume_live=True)
+    ai = _live_ai(desk, monkeypatch, [dict(BUY50, value=55, reasons=four)])
+    ai._entry(dict(COIN, mint="Four4buyleadpump", _src={"signal": "watch_entry"}), {"coin": {}})
+    assert ai.state["open"] and ai.pipe.get("few_reasons") is None
+    ai.state["open"].clear()
+    ai._save()
+    no_lead = dict(four, buyers_leading=False, x_talk=True)
+    ai2 = _live_ai(desk, monkeypatch, [dict(BUY50, value=55, reasons=no_lead)])
+    ai2._entry(dict(COIN, mint="Four4nolead1pump", _src={"signal": "watch_entry"}), {"coin": {}})
     assert not ai2.state["open"] and ai2.pipe.get("few_reasons") == 1
