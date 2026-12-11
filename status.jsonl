@@ -15,3 +15,4 @@
 {"id": "s-373", "ts": "2026-12-11T15:59:00Z", "kind": "shipped", "text": "Restored 252 real Dec 9-10 trades that the self-check had wrongly voided.", "pr": 373, "effect": "+$106 back in history"}
 {"id": "f-374", "ts": "2026-12-11T16:04:00Z", "kind": "fixing", "text": "Call score now ranks young coins on live SOL flow and unique buyers (49-53% runners vs 12-13%).", "pr": 374, "effect": null}
 {"id": "s-375", "ts": "2026-12-11T16:33:00Z", "kind": "shipped", "text": "Brand-new coins with 6+ SOL flowing in and 30+ buyers now go to the AI right away instead of waiting for X posts.", "pr": 375, "effect": null}
+{"id": "s-376", "ts": "2026-12-11T16:38:00Z", "kind": "shipped", "text": "Buyers leading is now the backbone of every buy: 4 reasons including buyers leading is enough (Grok data: the only reason that separates in $ both halves).", "pr": 376, "effect": null}
