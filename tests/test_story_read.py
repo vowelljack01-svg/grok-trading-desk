@@ -72,3 +72,22 @@ def test_other_launchpad_curve_coins_reach_the_ai_graduated_ones_stay_blocked():
     assert launch_block(curve) is None
     assert launch_block(dict(curve, stage="graduated", liq_usd=50000))           # graduated non-pump pool: LP can be pulled
     assert launch_block(curve, {"other_curves": False})                           # the switch turns it off
+
+
+def test_stream_hot_curve_coins_are_not_tagged_as_migrations(monkeypatch):
+    """Dec 11 04:30Z: stream hot/smart coins rode in as 'pumpportal:migration', so busy curve coins were refused as
+    'migrated coin priced off its finished bonding curve' (38 coins/h). Each extra coin keeps its own tag now."""
+    from desk import data
+    from desk.aitrader import launch_block
+    monkeypatch.setattr(data, "get_json", lambda url, ttl=None: {"pairs": []} if "search" in url else [])
+    data._GECKO_CACHE.clear()
+    ucfg = {"search_queries": [], "gecko_sources": [], "gecko_calls_per_cycle": 0, "max_universe": 10}
+    mints, src, _ = data.discover(ucfg, {"MIGpump": "pumpportal:migration", "HOTpump": "stream:hot", "SMpump": "stream:smart"})
+    assert set(mints) == {"MIGpump", "HOTpump", "SMpump"}
+    assert data.LAST_SRC["HOTpump"] == "stream:hot" and data.LAST_SRC["MIGpump"] == "pumpportal:migration"
+    hot = {"mint": "HOTpump", "stage": "bonding_curve", "_src": {"found_by": data.LAST_SRC["HOTpump"]}}
+    mig = {"mint": "MIGpump", "stage": "bonding_curve", "_src": {"found_by": data.LAST_SRC["MIGpump"]}}
+    assert launch_block(hot) is None
+    assert launch_block(mig)                       # a real migration priced off the curve is still refused
+    mints, _, _ = data.discover(ucfg, ["OLDpump"])  # the old list shape still means migrations
+    assert data.LAST_SRC["OLDpump"] == "pumpportal:migration"
