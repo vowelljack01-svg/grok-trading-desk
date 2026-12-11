@@ -742,3 +742,26 @@ def test_curve_coin_that_already_ran_is_not_bought(desk, monkeypatch):
     ai2 = _live_ai(desk, monkeypatch, [dict(BUY50, value=60)])
     ai2._entry(dict(ran, mint="Cool20coinpump", chg_1h=20.0), {"coin": {}})
     assert ai2.pipe.get("out:curve_ran") is None and ai2.client.calls       # cooled: asked as usual
+
+
+def test_hold_experiment_keeps_red_trades_and_sells_back_at_even(desk, monkeypatch):
+    # Jack Dec 11 9:30 AM CT: "holding for a minute to 5 minutes ... then a loss. Experiment ... hold a little bit longer"
+    ai = _live_ai(desk, monkeypatch, [dict(BUY50, value=60), {"verdict": "SELL", "reason": "never green, tape soft"}])
+    desk.smart = None
+    ai._entry(dict(COIN, pair_age_min=30.0, _src={"signal": "watch_entry"}), {"coin": {}})
+    m = COIN["mint"]
+    p = ai.state["open"][m]
+    snap = {"position": {"symbol": "E2E", "pnl_pct": -8.0}, "coin_now": {}}
+    ai._hold(m, snap)                                  # AI says SELL at -8% after a minute: held instead
+    assert m in ai.state["open"] and p["src"]["hold_exp"]
+    ai.mark(lookup=lambda ms: {m: dict(COIN, price_usd=p["entry_px"] * 1.02)})   # back above entry: out at even
+    assert m not in ai.state["open"] and "back to even" in ai.state["closed"][-1]["exit_reason"]
+    assert ai.state["closed"][-1]["src"]["hold_exp"]
+    # a clear seller takeover still sells at once
+    ai2 = _live_ai(desk, monkeypatch, [dict(BUY50, value=60), {"verdict": "SELL", "reason": "sellers took over"}])
+    ai2._entry(dict(COIN, mint="Dump11coinpump", pair_age_min=30.0, _src={"signal": "watch_entry"}), {"coin": {}})
+    assert "Dump11coinpump" in ai2.state["open"]
+    dump = dict(TAPE, **{"30s": {"buyers": 1, "sellers": 9, "sol_bought": 0.5, "sol_sold": 6.0}})
+    monkeypatch.setattr(A, "tape_view", lambda d, mm, now=None: dict(dump))
+    ai2._hold("Dump11coinpump", {"position": {"symbol": "E2E", "pnl_pct": -8.0}, "coin_now": {}})
+    assert "Dump11coinpump" not in ai2.state["open"]
