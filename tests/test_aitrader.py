@@ -1717,3 +1717,22 @@ def test_x_reads_are_paced_through_the_day(desk, monkeypatch):
     ai.x_reads = {"day": "2026-12-11", "n": 79}
     assert ai._x_heat(dict(TOK, pair_age_min=10)) is not None
     assert ai._x_heat(dict(TOK, pair_age_min=10)) is None
+
+
+def test_quiet_fresh_coin_with_money_pouring_in_goes_to_the_ai(desk, monkeypatch):
+    # Grok #8 15:57Z: curve call moments with net flow >= 6 SOL ran +50% 41-53% both halves; 0 X on a 3-min coin is normal
+    from desk import xread
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "watch_for": "", "rules_used": [], "value": 55,
+                                  "exit_plan": "x", "setup": "floor + buyers leading", "reason": "money in"}])
+    ai.cfg["fresh_lane"] = dict(ai.cfg["fresh_lane"], need_talk=True, quiet_recheck_s=0)
+    monkeypatch.setattr(xread, "enabled", lambda: True)
+    monkeypatch.setattr(xread, "early_authors", lambda m, since, cfg=None, **kw: {"authors": 0, "posts": 0, "heat": "none"})
+    young = dict(TOK, stage="bonding_curve", pair_age_min=3, liq_usd=0, flow_buy_sol=12.0, flow_sell_sol=3.0, flow_buyers=60)
+    ai._entry(dict(young), {"coin": {}})
+    assert ai.client.calls and "MONEY BEFORE TALK" in json.dumps(ai.client.calls[0])
+    p = ai.state["open"]["AIm1nt"]
+    assert p["src"]["fresh_flow"] == 9.0 and "fresh_flow" in ai._shapes(p["src"])
+    ai2 = _ai(desk, monkeypatch, [])
+    ai2.cfg["fresh_lane"] = dict(ai2.cfg["fresh_lane"], need_talk=True, quiet_recheck_s=0)
+    ai2._entry(dict(young, mint="Weakflowmint", flow_buy_sol=3.0), {"coin": {}})
+    assert not ai2.client.calls                                     # weak flow + no talk: still waits
