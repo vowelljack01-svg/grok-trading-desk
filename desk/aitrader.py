@@ -2558,6 +2558,16 @@ class AITrader:
                     return None
                 if q > 0 and q < lp <= q * 3:
                     tok = dict(tok, price_usd=lp, quote_px=q)
+                elif (q > 0 and lp < q * 0.995 and lp >= q * float(c.get("fill_below_min", 0.8))
+                      and n15 >= int(c.get("fill_real_swaps", 2)) and c.get("fill_below_quote", True)):
+                    # QUOTE ABOVE THE CHAIN (Koji Dec 11 10:47Z: filled at a DexScreener quote 12% over the live pool,
+                    # tape30 read -11.9% at second 2, AI trimmed -17%). A real buy fills at the pool price, and mark()
+                    # already marks on the stream, so a fill at a stale high quote books a fake instant loss. Fill at the
+                    # live price when 2+ swaps in 15 s back it and it is within fill_below_min of the quote.
+                    log.info("AI_FILL_LIVE_BELOW %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"),
+                                                                  "quote": q, "live": lp, "swaps_15s": n15,
+                                                                  "gap_pct": round((lp / q - 1) * 100, 1)}))
+                    tok = dict(tok, price_usd=lp, quote_px=q)
         except Exception:
             pass
         with self.lock:

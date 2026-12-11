@@ -974,6 +974,26 @@ def test_buy_fills_at_fresh_live_price_when_quote_lags(desk, monkeypatch):
     assert ai.green_watch() == [] and not p.get("first_take")
 
 
+def test_buy_fills_at_live_price_when_quote_sits_above_the_pool(desk, monkeypatch):
+    # Koji Dec 11: quote 12% over the live pool -> instant fake -12% on the stream marks
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "watch_for": "", "rules_used": [], "reason": "x"}])
+    ai._x_heat = lambda tok: None
+    ai._chart = lambda tok, **kw: None
+    now = time.time()
+    _live(desk, 0.88, flow=[(now - 3, True, 1.0, "w1"), (now - 2, False, 0.5, "w2")])
+    ai._entry(dict(TOK), {"coin": {}})
+    p = ai.state["open"]["AIm1nt"]
+    assert abs(p["entry_px"] - 0.88) < 1e-9
+    # one isolated swap is not enough: keep the quote
+    ai2 = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "watch_for": "", "rules_used": [], "reason": "x"}])
+    ai2._x_heat = lambda tok: None
+    ai2._chart = lambda tok, **kw: None
+    ai2.state["open"] = {}
+    _live(desk, 0.88, flow=[(now - 3, True, 1.0, "w1")])
+    ai2._entry(dict(TOK), {"coin": {}})
+    assert abs(ai2.state["open"]["AIm1nt"]["entry_px"] - TOK["price_usd"]) < 1e-9
+
+
 def test_buyer_burst_goes_in_at_half_size(desk, monkeypatch):
     ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "watch_for": "", "rules_used": [], "reason": "x"}])
     ai._x_heat = lambda tok: None
