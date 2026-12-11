@@ -30,7 +30,7 @@ def _live_ai(desk, monkeypatch, bodies):
 
 def test_call_watch_ai_buy_exit_on_live_defaults(desk, monkeypatch):
     ai = _live_ai(desk, monkeypatch, [
-        {"action": "WATCH", "value": 45, "story_score": 40, "watch_for": "higher low with buyers back", "rules_used": [],
+        {"action": "WATCH", "value": 38, "story_score": 40, "watch_for": "higher low with buyers back", "rules_used": [],
          "reason": "good crowd, wait for the floor"},
         {"action": "BUY", "value": 62, "setup": "higher low, buyers leading", "story_score": 40, "mode": "flip",
          "size_pct": 6, "exit_plan": "half into the first push", "watch_for": "", "rules_used": [], "reason": "floor held"}])
@@ -146,7 +146,7 @@ def test_watch_look_shows_the_money_catching_up_tell(desk, monkeypatch):
     # Grok #8 17:35Z: count lead + SOL accelerating from 3+ wallets + new watch high = entry tell, shown to the AI
     import collections
     import time as _t
-    ai = _live_ai(desk, monkeypatch, [{"action": "WATCH", "value": 40, "story_score": 30, "watch_for": "money",
+    ai = _live_ai(desk, monkeypatch, [{"action": "WATCH", "value": 38, "story_score": 30, "watch_for": "money",
                                        "rules_used": [], "reason": "wait"}])
     jobs = []
     ai._put = lambda job: jobs.append(job) or True
@@ -515,3 +515,25 @@ def test_every_ai_buy_fills_whatever_the_coin(desk, monkeypatch):
         ai.state["open"].clear()   # the paper wallet persists through the desk: keep slots free for the next case
         ai._save()
     assert not failed, failed
+
+
+def test_ai_watch_at_40_plus_buys_smallest_size(desk, monkeypatch):
+    # Jack Dec 10 7:32 PM CT "No trades?": the AI said WATCH at 35-48 on nearly every look
+    w = lambda v: {"action": "WATCH", "value": v, "story_score": 30, "watch_for": "higher low with buyers back",
+                   "rules_used": [], "reason": "decent, not perfect"}
+    ai = _live_ai(desk, monkeypatch, [w(42), w(38)])
+    ai._entry(dict(COIN, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    p = ai.state["open"][COIN["mint"]]
+    assert p["src"]["watch40"] == 42 and p["size_pct"] <= 4
+    ai.state["open"].clear()
+    ai._save()
+    ai.asked.clear()
+    ai.state["watch"].clear()
+    ai._entry(dict(COIN, mint="Low38coin11pump", _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    assert not ai.state["open"] and "Low38coin11pump" in ai.state["watch"]      # under 40 stays a watch
+    heavy = dict(TAPE, **{"30s": {"buyers": 2, "sellers": 6, "sol_bought": 1.0, "sol_sold": 3.0}})
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(heavy))
+    ai2 = _live_ai(desk, monkeypatch, [w(45)])
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(heavy))
+    ai2._entry(dict(COIN, mint="Flag2coin11pump", pair_age_min=60.0, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    assert not ai2.state["open"]                                                 # 2+ red flags: WATCH stays WATCH
