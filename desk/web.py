@@ -390,12 +390,17 @@ def make_handler(desk):
                     cols = {"snapshots": "id, ts, cycle, mint, symbol, stage, price, mcap, liq, vol_5m, vol_1h, chg_5m, chg_1h, "
                                          "buys_5m, sells_5m, buys_1h, sells_1h, pair_age_min, verdict, signal_strength, sm_n, sm_q, sm_out, "
                                          "flow_buy_sol, flow_sell_sol, flow_n, flow_buyers, top1_pct, top10_pct, holders, p_runner",
-                            "brain_obs": "*", "shadow": "*", "shadow_lab": "*", "r5_rt": "*"}.get(table)
+                            "brain_obs": "*", "shadow": "*", "shadow_lab": "*", "r5_rt": "*", "call_book": "*"}.get(table)
                     if not cols:
-                        return self._send(400, json.dumps({"error": "table must be snapshots|brain_obs|shadow|shadow_lab|r5_rt"}))
+                        return self._send(400, json.dumps({"error": "table must be snapshots|brain_obs|shadow|shadow_lab|r5_rt|call_book"}))
                     since = int(q.get("since_id", ["0"])[0] or 0)
                     lim = max(1, min(int(q.get("limit", ["5000"])[0] or 5000), 20000))
-                    rows = [dict(r) for r in desk.db.query(f"SELECT {cols} FROM {table} WHERE id > ? ORDER BY id ASC LIMIT {lim}", (since,))]
+                    sts = q.get("since_ts", [""])[0]
+                    if sts and table in ("snapshots", "call_book"):   # first page by time (ISO), then page on since_id
+                        rows = [dict(r) for r in desk.db.query(
+                            f"SELECT {cols} FROM {table} WHERE id > ? AND ts >= ? ORDER BY id ASC LIMIT {lim}", (since, sts))]
+                    else:
+                        rows = [dict(r) for r in desk.db.query(f"SELECT {cols} FROM {table} WHERE id > ? ORDER BY id ASC LIMIT {lim}", (since,))]
                     return self._send(200, json.dumps(rows, default=str))
                 if path == "/api/audit/verify":
                     ok, msg = desk.audit.verify()

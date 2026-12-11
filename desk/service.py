@@ -74,6 +74,8 @@ class Desk:
                 from . import prerun
                 prerun.start_once(self)   # one-time "what did coins look like BEFORE a 300% run" study (Jack, Dec 10)
                 prerun.start_x_once(self)   # + early X authors on young curve coins vs outcome (Jack 6:34 AM CT Dec 10)
+                from . import callfit
+                callfit.start_once(self)   # one-time call-score fit on real call moments (Jack Dec 11 2:31 PM CT)
             except Exception as e:
                 log.warning("hold check start failed: %s", e)
         from .roundguard import RoundGuard
@@ -513,6 +515,9 @@ class Desk:
                 if rinfo.get("trusted"):
                     sc, parts = sc + 10, dict(parts, room_trusted=10)
             src["call_score"], src["score_parts"] = sc, parts
+            if isinstance(tv_, dict) and tv_.get("live"):   # call-time tape for the call book (desk/callfollow.py)
+                src["tape"] = {k: tv_.get(k) for k in ("30s", "5m", "new_buyers_10m", "new_buyers_prev_10m", "pool_sol", "dev",
+                                                       "last_trade_s_ago") if tv_.get(k) is not None}
             exempt = src["signal"] in ("manual", "desk_call") or bool(rinfo)
             if src["signal"] == "awake" and (tok.get("chg_1h") or 0) <= float(cb.get("awake_min_chg_1h", -10)):
                 # DUMPING 'AWAKE' COINS (Jack Dec 10 9:53 AM CT "Come on"; 15:19-15:53Z call grades: awake calls 1 hit +15
