@@ -573,3 +573,21 @@ def test_watch40_skips_one_sided_thin_burst(desk, monkeypatch):
     ai2.asked.clear()
     ai2._entry(dict(COIN, _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
     assert COIN["mint"] in ai2.state["open"]                                     # same answer without the burst buys
+
+
+def test_watch40_waits_while_30s_tape_is_sell_led(desk, monkeypatch):
+    # Grok #8 06:53Z Dec 11 (young sell-led coins already carry 2 entry flags; this is for old coins): WATCH-40 bought into a sell-led 30s tape (JOB, TWO) went red; wait for the flip
+    w = {"action": "WATCH", "value": 42, "story_score": 30, "watch_for": "30s flips back to buyers", "rules_used": [],
+         "reason": "30s sell burst"}
+    sold_tape = dict(TAPE, **{"30s": {"buyers": 4, "sellers": 5, "sol_bought": 2.0, "sol_sold": 3.0}})
+    ai = _live_ai(desk, monkeypatch, [dict(w)])
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(sold_tape))
+    ai._entry(dict(COIN, pair_age_min=900.0, _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
+    assert not ai.state["open"]
+    assert COIN["mint"] in ai.state["watch"]                                      # still watched, re-asked later
+    ai2 = _live_ai(desk, monkeypatch, [dict(w)])
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(sold_tape))
+    ai2.asked.clear()
+    ai2.cfg["watch40_wait_flip"] = False
+    ai2._entry(dict(COIN, pair_age_min=900.0, _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
+    assert COIN["mint"] in ai2.state["open"]                                     # flag off = old behavior
