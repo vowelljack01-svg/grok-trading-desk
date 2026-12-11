@@ -471,6 +471,15 @@ class SmartMoney:
                     if not m:
                         continue
                     ev["mint"] = m
+                    if ev["pool"] in getattr(self, "_tape_pools", ()) and ev.get("px"):
+                        # SECOND POOL PRICES ONLY NEAR THE QUOTE (TAPPR/QGUY Dec 11 08:40Z: the stream sat 0.6x the quote
+                        # from the first second on a flat pool; the catastrophe floor fired on it). A coin's extra
+                        # PumpSwap pool (mapped when its best pool is Raydium/Meteora, #327) always gives flow, but its
+                        # price only within 0.8-1.25x of the main pool's quote.
+                        tq = self.desk_price(m)
+                        r_ = (ev["px"] * self.sol_usd / tq) if (tq and self.sol_usd) else None
+                        if r_ is None or not (0.8 <= r_ <= 1.25):
+                            ev = dict(ev, px=None)
                     tp = self.desk_price(m)
                     if tp and ev.get("px"):
                         est = tp / ev["px"]
@@ -528,8 +537,10 @@ class SmartMoney:
                     if now - getattr(self, "_last_save", 0) >= 600:
                         self._last_save = now
                         self.save_state()
-                    log.info("smart money: %d tracked wallets, %d wallets scored, %d open positions, %d coins, %d events",
-                             len(self.led.tracked), len(self.led.wallets), len(self.led.pos), len(self.led.mints), self.led.events)
+                    log.info("smart money: %d tracked wallets, %d wallets scored, %d open positions, %d coins, %d events, "
+                             "sol_usd %s, tape-only pools %d",
+                             len(self.led.tracked), len(self.led.wallets), len(self.led.pos), len(self.led.mints), self.led.events,
+                             round(self.sol_usd, 2) if self.sol_usd else None, len(getattr(self, "_tape_pools", ()) or ()))
             except Exception:
                 log.exception("smart-money maintenance failed")
 
@@ -559,10 +570,16 @@ class SmartMoney:
                         self.pool_mint.pop(old, None)
                     mp[m] = t["pair"]
                     self.pool_mint[t["pair"]] = m
+                    tpools = getattr(self, "_tape_pools", None)
+                    if tpools is None:
+                        tpools = self._tape_pools = set()
+                    tpools.discard(t["pair"])
                     psp = t.get("pumpswap_pair")
                     if psp and psp != t["pair"]:
                         # best pool is not on PumpSwap: also map the coin's PumpSwap pool so the stream gives it a tape
+                        # (flow only: its price can sit far off the main pool)
                         self.pool_mint[psp] = m
+                        tpools.add(psp)
                 if t.get("liq_usd"):
                     self.liq_usd[m] = t["liq_usd"]
                 if t.get("price_usd"):

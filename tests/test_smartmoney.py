@@ -196,5 +196,9 @@ def test_pumpswap_pool_feeds_the_tape_when_best_pool_is_elsewhere(tmp_path):
     d = types.SimpleNamespace(db=DB(url="", sqlite_path=str(tmp_path / "p.sqlite3")))
     sm = SmartMoney(d, {})
     sm.on_scan({mint: t})
+    sm.sol_usd = 150.0
     sm.handle([{"ev": "trade", "venue": "amm", "pool": "PS_POOL", "user": "W", "buy": True, "sol": 0.5, "tok": 1.0, "px": 0.007}])
+    assert sm.led.mints[mint]["px"] == 0.007                                  # 1.05x the quote: priced
+    # TAPPR/QGUY Dec 11: the second pool 0.6x off the quote gives flow, not the price
+    sm.handle([{"ev": "trade", "venue": "amm", "pool": "PS_POOL", "user": "W2", "buy": False, "sol": 0.5, "tok": 1.0, "px": 0.004}])
     assert sm.led.mints[mint]["px"] == 0.007
