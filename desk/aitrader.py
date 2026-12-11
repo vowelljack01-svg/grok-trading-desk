@@ -1880,6 +1880,19 @@ class AITrader:
                           "pool; copies come minutes later with fewer authors and often a dev bag. Runs that last hours keep "
                           "adding NEW authors after 15-30 min; a 20-min pop peaks in authors in the first 10. These add size "
                           "or hold time to the main ticker; they never make a copy a skip on their own.")
+            try:
+                ch1_ = float(tok.get("chg_1h") or 0)
+            except (TypeError, ValueError):
+                ch1_ = 0.0
+            if ch1_ >= float(self.cfg.get("copy_ran_1h", 300)) and "meta:" in str(snap.get("news_override")):
+                # COPY THAT ALREADY RAN (Grok #8 11:23Z): watch entries at 1h +300%+ were green when not a copy (n19
+                # +$0.53/tr, both halves) and red on meta-wave copies (n5 -$6.54/tr: Punch, Jack rugs, QLINK), all from
+                # the last 6 h, so a weight and a log (src.copy_ran), not a gate. Grade by CT day.
+                if isinstance(tok.get("_src"), dict):
+                    tok["_src"]["copy_ran"] = round(ch1_)
+                notes_.append(f"COPY THAT ALREADY RAN: one of several same-name coins and already 1h +{ch1_:.0f}%. "
+                              "Tonight these lost (5 trades, -$6.54 each, 2 rugs) while 300%+ coins that were not "
+                              "copies made money. Unless this is clearly the main ticker, lean WATCH or the smallest size.")
         lt_ = snap.get("live_tape") if isinstance(snap.get("live_tape"), dict) else {}
         if lt_.get("dev_exit_survivor"):
             # DEV EXIT SURVIVOR (Eisenkot Dec 10): the dev sold the whole bag and the crowd kept buying after. Logged on

@@ -221,6 +221,20 @@ def test_meta_wave_flags_a_news_coin_on_every_ask(desk, monkeypatch):
     desk.metawave = None
 
 
+def test_copy_that_already_ran_gets_a_note_and_tag(desk, monkeypatch):
+    # Grok #8 11:23Z: 1h +300%+ meta-wave copies lost (n5 -$6.54/tr) while 300%+ non-copies were green
+    now = time.time()
+    for ch1, want in ((400, True), (50, False)):
+        ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "plan": "flip", "reason": "news"}])
+        ai._x_heat = lambda tok: None
+        desk.metawave = type("M", (), {"seen": {"aic": {"a": now, "b": now - 60, "c": now - 600}}})()
+        tok = dict(TOK, pair_age_min=15, chg_1h=ch1, mcap=8000, _src={"signal": "watch_entry"})
+        ai._entry(tok, {"coin": {}})
+        assert ai.client.calls, ch1
+        assert ("COPY THAT ALREADY RAN" in str(ai.client.calls[0])) is want
+        desk.metawave = None
+
+
 def test_one_sided_thin_burst_is_a_note_not_a_gate(desk, monkeypatch):
     # Dec 10 deep dive: Carlow/QuantOS/qSOL/trust bought into 4-9 wallets buying 2+ SOL in 30 s with 0 sellers: 0/4 wins
     import collections
