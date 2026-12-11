@@ -92,7 +92,18 @@ def headline(b):
     T = b.get("total") or {}
     ai = b.get("ai") or {}
     pp = b.get("perps") or {}
-    pnl, n = T.get("today_pnl_usd"), T.get("today_trades") or 0
+    closed, n = T.get("today_pnl_usd"), T.get("today_trades") or 0
+    # OPEN COUNTS (Jack Dec 11 8:53 AM CT: perps shorts up ~+$80 open "needs to be reflected at the top instead of -12"):
+    # the big number = closed since 8 AM + what the open trades are up or down right now (AI meme + perps engine snapshot)
+    def _f(v):
+        try:
+            return float(v or 0)
+        except (TypeError, ValueError):
+            return 0.0
+    open_ai = sum(_f(o.get("pnl_usd")) for o in (ai.get("open") or []))
+    open_pp = sum(_f(o.get("upnl_usd")) for o in (pp.get("open") or []))
+    open_usd = round(open_ai + open_pp, 2)
+    pnl = round(_f(closed) + open_usd, 2)
     lh, l10, p10 = ai.get("last_hour") or {}, ai.get("last10"), ai.get("prev10")
     n_open = len(ai.get("open") or []) + len(pp.get("open") or [])
     trend = None
@@ -100,10 +111,11 @@ def headline(b):
         d = l10["pnl_usd"] - p10["pnl_usd"]
         trend = "better" if d > 0.5 else "worse" if d < -0.5 else "steady"
     bits = []
-    if n:
-        bits.append(f"{'Up' if (pnl or 0) >= 0 else 'Down'} {_m(pnl).lstrip('+-')} since 8 AM on {n} trade{'s' if n != 1 else ''}.")
+    if n or open_usd:
+        bits.append(f"{'Up' if pnl >= 0 else 'Down'} {_m(pnl).lstrip('+-')} since 8 AM counting open trades"
+                    f" ({_m(closed)} banked on {n} closed, {_m(open_usd)} open now).")
     else:
-        bits.append("No closed trades since 8 AM yet.")
+        bits.append("No trades since 8 AM yet.")
     if lh.get("trades"):
         bits.append(f"Last hour {_m(lh.get('pnl_usd'))} on {lh['trades']}.")
     if trend:
@@ -111,7 +123,8 @@ def headline(b):
                      "worse": "The last 10 trades are doing worse than the 10 before.",
                      "steady": "The last 10 trades are about even with the 10 before."}[trend])
     bits.append(f"{n_open} trade{'s' if n_open != 1 else ''} open now." if n_open else "Nothing open right now.")
-    return {"sentence": " ".join(bits), "pnl_usd": pnl, "trades": n, "parts": T.get("parts") or [], "trend": trend,
+    return {"sentence": " ".join(bits), "pnl_usd": pnl, "closed_usd": closed, "open_usd": open_usd,
+            "open_parts": [{"name": "AI open", "pnl_usd": round(open_ai, 2)}, {"name": "Perps open", "pnl_usd": round(open_pp, 2)}], "trades": n, "parts": T.get("parts") or [], "trend": trend,
             "last_hour": lh or None, "last10": l10, "n_open": n_open}
 
 

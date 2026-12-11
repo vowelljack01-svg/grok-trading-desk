@@ -23,7 +23,7 @@ def test_headline_sentence_today_first():
          "ai": {"open": [{}], "last_hour": {"trades": 2, "wins": 1, "pnl_usd": 1.2},
                 "last10": {"trades": 10, "pnl_usd": 4.0}, "prev10": {"trades": 10, "pnl_usd": -6.0}}, "perps": {"open": []}}
     h = brief.headline(b)
-    assert h["sentence"].startswith("Down $3.50 since 8 AM on 4 trades.") and "doing better" in h["sentence"] and "1 trade open" in h["sentence"]
+    assert h["sentence"].startswith("Down $3.50 since 8 AM counting open trades (-$3.50 banked on 4 closed, +$0.00 open now).") and "doing better" in h["sentence"] and "1 trade open" in h["sentence"]
 
 
 def test_watchlist_ranked_best_first():
@@ -36,3 +36,11 @@ def test_watchlist_ranked_best_first():
     r = brief.watchlist(desk)
     assert [x["symbol"] for x in r] == ["TOP", "MID", "LOW"]
     assert r[0]["x"] == "4 accounts posting" and r[0]["age_min"] == 25 and r[0]["watch_for"].startswith("floor")
+
+
+def test_headline_counts_open_perps_and_ai():
+    b = {"total": {"today_pnl_usd": -12.5, "today_trades": 6, "parts": []},
+         "ai": {"open": [{"pnl_usd": -1.5}]}, "perps": {"open": [{"upnl_usd": 60.0}, {"upnl_usd": 22.0}]}}
+    h = brief.headline(b)
+    assert h["pnl_usd"] == 68.0 and h["closed_usd"] == -12.5 and h["open_usd"] == 80.5
+    assert h["sentence"].startswith("Up $68.00 since 8 AM counting open trades (-$12.50 banked on 6 closed, +$80.50 open now).")

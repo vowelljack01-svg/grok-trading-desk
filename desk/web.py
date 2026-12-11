@@ -248,7 +248,9 @@ ${R.map(r=>{const k=r.record;return `<div class="it"><span><b>${esc(r.id)}</b> $
 ${(P.lessons||[]).length?`<h4>Latest lessons</h4>`+P.lessons.map(l=>`<div class="it"><span>${esc(l.lesson)}<span class="why">${esc(l.symbol)} ${pc(l.result_pct)}</span></span></div>`).join(""):""}`}
 function brief(B){if(!B)return '<div class="mut">Briefing unavailable</div>';const H=B.headline||{},O=B.outlook||{},F=B.fixes||{};let h="";
 h+=`<div class="row" style="display:flex;justify-content:space-between;align-items:baseline"><h3>Live briefing</h3><span class="mut">updated ${esc(B.updated||"")}</span></div>`;
-h+=`<div class="${sg(H.pnl_usd)}" style="font-size:36px;font-weight:700">${m(H.pnl_usd||0)}</div><div class="mut">all bots since 8 AM CT · `+(H.parts||[]).map(p=>`${esc(p.name)} ${m(p.pnl_usd)} (${p.trades})`).join(" · ")+`</div>`;
+h+=`<div class="${sg(H.pnl_usd)}" style="font-size:36px;font-weight:700">${m(H.pnl_usd||0)}</div><div class="mut">all bots since 8 AM CT, open trades included</div>
+<div class="hl" style="margin-top:6px"><div class="hc"><span class="mut">Banked (closed)</span><b class="${sg(H.closed_usd)}" style="font-size:18px">${m(H.closed_usd||0)}</b><span class="mut">`+(H.parts||[]).map(p=>`${esc(p.name)} ${m(p.pnl_usd)} (${p.trades})`).join(" · ")+`</span></div>
+<div class="hc"><span class="mut">Open right now</span><b class="${sg(H.open_usd)}" style="font-size:18px">${m(H.open_usd||0)}</b><span class="mut">`+(H.open_parts||[]).map(p=>`${esc(p.name.replace(" open",""))} ${m(p.pnl_usd)}`).join(" · ")+`</span></div></div>`;
 h+=`<div class="say">${esc(H.sentence||"")}</div>`;
 const OT=B.open||[];h+=`<h3>In trades now (${OT.length})</h3>`+(OT.length?OT.map(t=>{if(t.kind==="perp")return `<div class="ln"><div style="display:flex;justify-content:space-between"><b>${esc(t.symbol)}</b><b class="${sg(t.pnl_usd)}">${m(t.pnl_usd)}</b></div><span class="s">Coinbase perp · entry ${t.entry} → ${t.mark}${t.pnl_pct!=null?" · "+pc(t.pnl_pct)+" on margin":""}</span></div>`;
 const r=t.ai_read;const rv=r?({HOLD:"✋ HOLD",SELL:"🔻 SELL",TRIM:"✂️ TRIM"}[r.verdict]||esc(r.verdict)):"";
