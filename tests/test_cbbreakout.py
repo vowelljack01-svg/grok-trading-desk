@@ -106,3 +106,18 @@ def test_max_open_caps_new_positions(monkeypatch):
     b = cb.CbBreakout(None, {"setups": ["break1h"], "max_open": 1}, api=api)
     monkeypatch.setattr(b, "bars", lambda pid, *a: _bars(last={"high": 103.5, "low": 100.5, "close": 103.0, "volume": 20.0}))
     assert b.tick() == ["BTC"]
+
+
+def test_break1h_skips_breakouts_against_the_1h_trend(monkeypatch):
+    api = _Api()
+    b = cb.CbBreakout(None, {"coins": ["BTC"], "setups": ["break1h"]}, api=api)
+    # down trend (falling closes) then an upside breakout = against the trend -> no order
+    dn = [{"start": i, "high": 200 - i + 0.5, "low": 200 - i - 0.5, "close": 200 - i, "volume": 10.0} for i in range(69)]
+    dn.append({"start": 69, "high": 160.0, "low": 131.0, "close": 158.0, "volume": 30.0})
+    monkeypatch.setattr(b, "bars", lambda pid, *a: dn)
+    assert b.tick() == [] and not api.orders
+    # same shape as a down break with the trend -> short
+    dn2 = dn[:-1] + [{"start": 69, "high": 131.0, "low": 120.0, "close": 121.0, "volume": 30.0}]
+    b2 = cb.CbBreakout(None, {"coins": ["BTC"], "setups": ["break1h"]}, api=api)
+    monkeypatch.setattr(b2, "bars", lambda pid, *a: dn2)
+    assert b2.tick() == ["BTC"] and api.orders[-1]["side"] == "sell"
