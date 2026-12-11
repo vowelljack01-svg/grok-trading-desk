@@ -2564,6 +2564,17 @@ class AITrader:
         return p
 
     # ---------------------------------------------------------------- holding
+    def _px_band(self, p):
+        """How far a stream price may sit from the quote and still mark this position. Curve coins really move 1.8x+ in a
+        burst while the quote lags (RISKYGIGA), so 0.5-3x. A graduated coin with a real pool can't: BITPE Dec 11 01:49Z
+        ($1M mcap, $69k pool) marked a stream px 2.96x the quote, the AI judge 'trimmed' it at "+182%" = +$33.75 fake while
+        the quote showed -5% (3.13x prints were already rejected as outliers). Graduated at mcap >= band_mcap: up to 1.5x (down to 0.5x)."""
+        try:
+            big = p.get("stage0") == "graduated" and float(p.get("mcap0") or 0) >= float(self.cfg.get("band_mcap", 100000))
+        except (TypeError, ValueError):
+            big = False
+        return (0.5, 1.5) if big else (0.5, 3.0)   # downside stays wide: a real crash must still hit the floor
+
     def _live_px(self, m, max_age_s=15.0):
         """Fresh stream price in USD for a mint (<= max_age_s old), else None."""
         try:
@@ -2642,7 +2653,8 @@ class AITrader:
             # marks an open position for live_hold_s; the quote is the fallback only after that (0.5-3x band still on).
             lv = (self._live_px(m, float(self.cfg.get("live_hold_s", 300.0)))
                   if self.cfg.get("mark_live", True) else None)
-            if lv and px and not (px * 0.5 <= lv <= px * 3):
+            lo_, hi_ = self._px_band(p)
+            if lv and px and not (px * lo_ <= lv <= px * hi_):
                 # STREAM OUTLIER (Dec 10 19:26Z, 'call': stream px 21x the DexScreener quote 6 s after the buy; mark took it,
                 # the green watch's 0.5-3x band then compared against that fake mark and booked "+2056%" = +$487.70 fake).
                 # A stream price more than 3x off the quote (or under half) never marks a position: the quote does.
@@ -2857,7 +2869,9 @@ class AITrader:
             if not lpx or not live or not (lpx * 0.5 <= live <= lpx * 3):
                 continue
             qx = Q.get(m)
-            if qx and not (qx * 0.5 <= live <= qx * 3):
+            with self.lock:
+                lo_, hi_ = self._px_band(self.state["open"].get(m) or {})
+            if qx and not (qx * lo_ <= live <= qx * hi_):
                 continue
             with (lock if lock is not None else threading.RLock()):
                 tick_id = (led.mints.get(m) or {}).get("last") if m not in stale else ("dex", getattr(self, "_gw_lookup_ts", 0))
@@ -3386,7 +3400,8 @@ class AITrader:
                 "lessons": (self.state.get("lessons") or [])[-5:][::-1], "lessons_n": len(self.state.get("lessons") or [])}
 
     # ---------------------------------------------------------------- reporting
-    FAKE_CLOSES = {"AI-call-8H6a-1796930770"}   # Dec 10 19:26Z: "+2056%" in 6 s on a stream outlier (stream 21x the quote)
+    FAKE_CLOSES = {"AI-call-8H6a-1796930770",   # Dec 10 19:26Z: "+2056%" in 6 s on a stream outlier (stream 21x the quote)
+                   "AI-BITPE-4y9v-1796953299"}  # Dec 11 01:49Z: "+168.75%" on a stream px 2.96x the quote ($1M coin)
 
     def _void_fake_closes(self):
         """Book known fake-print closes at entry (0 $) once, so the scoreboard only counts real wins and losses."""

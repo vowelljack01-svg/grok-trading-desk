@@ -537,3 +537,26 @@ def test_ai_watch_at_40_plus_buys_smallest_size(desk, monkeypatch):
     monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(heavy))
     ai2._entry(dict(COIN, mint="Flag2coin11pump", pair_age_min=60.0, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
     assert not ai2.state["open"]                                                 # 2+ red flags: WATCH stays WATCH
+
+
+def test_big_graduated_coin_never_marks_a_stream_px_3x_the_quote(desk, monkeypatch):
+    # BITPE Dec 11 01:49Z: $1M graduated coin, stream px 2.96x the quote (inside the old 0.5-3x band) marked the
+    # position and the AI judge "trimmed" it at +182% = +$33.75 fake while the quote showed -5%
+    import time as _t
+    buy = {"action": "BUY", "value": 55, "setup": "floor", "story_score": 25, "mode": "flip", "size_pct": 5,
+           "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x"}
+    ai = _live_ai(desk, monkeypatch, [buy])
+    desk.smart = None
+    big = dict(COIN, mcap=1_000_000)
+    ai._entry(dict(big, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
+    p = ai.state["open"][COIN["mint"]]
+    st = {"px": 2.96, "last": _t.time()}
+    desk.smart = type("S", (), {"led": type("L", (), {"mints": {COIN["mint"]: st}})(), "sol_usd": 1.0})()
+    ai.mark(lookup=lambda ms: {COIN["mint"]: dict(big, price_usd=0.95)})
+    assert p["last_px"] == 0.95
+    for _ in range(3):
+        st["last"] += 0.01
+        assert ai.green_watch() == []
+    # a curve coin keeps the wide band (real bursts outrun the lagging quote)
+    assert ai._px_band({"stage0": "bonding_curve", "mcap0": 9000}) == (0.5, 3.0)
+    assert ai._px_band({"stage0": "graduated", "mcap0": 1_000_000}) == (0.5, 1.5)
