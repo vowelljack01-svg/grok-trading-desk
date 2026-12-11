@@ -29,3 +29,12 @@ A running list of mistakes the bot has made more than once: the coins, what happ
 - **Count:** 23 trades never above +2%, -$58.57 (h1 15 / -$39.76, h2 8 / -$18.81).
 - **Fix:** #201 cuts at -10% on the live tape when sellers lead (graduated); #204 caps curve coins at -15%.
 - **Still open:** no entry tell separates these yet (Grok: split on tape0 once Dec 10 has ~40 closes).
+
+## Never went green, again (Dec 10 replay) - TOP PRIORITY (repeat of Dec 9)
+- **Day:** Dec 10 CT (8 AM-9:50 PM CT), 73 AI trades (fake 'call' and BITPE voided), -$100.20 net, 33 wins. By half (split 21:00Z): 21 trades -$67.21, then 52 trades -$32.99.
+- **Count:** 21 trades never reached +2%, -$99.80, which is the whole day's loss. No rugs at -99% today.
+- **Exits:** first green 19/19 wins, +$60.95. Push fading 12 trades, 11 wins, +$3.03. AI sells 28 trades, 1 win, -$97.93. Catastrophe floor 3 trades -$29.29. Safety 5 trades -$23.63. Grok replayed 47 early red AI sells: holding them to entry loses more in both halves, so exits stay and the work is entries.
+- **Only split that holds in both halves:** 5m SOL sold >= 0.5x bought at entry. H1: 9 trades -$29.9 vs 7 trades -$10.3 under 0.5x. H2: 33 trades -$32.6 vs 19 trades -$0.4. Small n; asked Grok before it becomes an entry-check weight (never a gate).
+- **Didn't split both halves:** 30s sold/bought, 5m change at entry (25%+ bad in H1, fine in H2; red 5m bad in H2), stage, age, AI value.
+- **Tags today (H2, net $):** watch40 11 trades +$0.95, old_flip 10 trades -$0.23, thin_burst 11 trades +$5.17, tell 5 trades +$5.43, dev_sold 6 trades +$0.07, young_curve 7 trades -$14.53, two_sided 23 trades -$6.50.
+- **Fix:** none shipped tonight (evidence thin). #328 logs the 30 s tape while held, to test exit timing on Dec 11.
