@@ -3757,7 +3757,12 @@ class AITrader:
                     and held_ < float(he_.get("min", 20))):
                 t30_ = ((tape_view(self.desk, m) or {}).get("30s") or {})
                 sold_, bought_ = float(t30_.get("sol_sold") or 0), float(t30_.get("sol_bought") or 0)
-                takeover_ = sold_ >= float(he_.get("takeover_x", 2.0)) * bought_ and sold_ >= float(he_.get("takeover_sol", 1.0))
+                # Takeover escape OFF by default (Grok #8 17:07Z/17:25Z: the replayed "room to breathe" exit that beat actual in
+                # both halves has no takeover sell; DONATEGG -$4.41 sold on a 30s burst, B would have been -$0.80 at even).
+                # Rug safety (rug_watch dump) and the -35% floor still act in code. Re-enable with hold_exp.takeover_x.
+                tx_ = he_.get("takeover_x")
+                takeover_ = (tx_ is not None and sold_ >= float(tx_) * bought_
+                             and sold_ >= float(he_.get("takeover_sol", 1.0)))
                 if not takeover_:
                     # HOLD-TO-EVEN EXPERIMENT (Jack Dec 11 9:30 AM CT "every trade ... $20, holding for a minute to 5 minutes
                     # ... then a loss. Experiment with trying to get your money back, hold a little bit longer"): an AI sell
