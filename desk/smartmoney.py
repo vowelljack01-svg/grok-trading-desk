@@ -27,6 +27,13 @@ PUMP = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
 AMM = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"
 _D = {hashlib.sha256(f"event:{n}".encode()).digest()[:8]: n for n in ("TradeEvent", "CreateEvent", "BuyEvent", "SellEvent")}
 _A = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+# QUOTED CURVES (Grok #8 21:24Z): pump.fun curves can be quoted in another token (ECASH/QBADGER: Wormhole WBTC on
+# Token-2022 vanity mints). Same TradeEvent discriminator, 399 bytes, sol fields 0; quote mint at 303, quote_amount at
+# 335, virtual/real quote reserves at 343/351. mint -> (decimals, ticker for its USD price; "USD" = 1.0)
+QUOTES = {"3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh": (8, "BTC"),     # WBTC (Wormhole)
+          "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v": (6, "USD"),     # USDC
+          "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB": (6, "USD"),     # USDT
+          "USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB": (6, "USD")}      # USD1
 
 DEFAULTS = {"enabled": True, "rpc_ws": "wss://api.mainnet-beta.solana.com", "rpc_ws_fallbacks": ["wss://solana-rpc.publicnode.com"], "min_buy_sol": 0.05, "horizon_min": 30,
             "hit_ret": 0.30, "min_n": 3.0, "min_hit": 0.45, "min_avg": 0.15, "max_tracked": 60, "half_life_days": 3.0,
@@ -56,6 +63,13 @@ def parse_event(raw):
         if name == "TradeEvent" and len(raw) >= 129:
             sol, tok = struct.unpack_from("<QQ", raw, 40)
             ts, vsr, vtr, rsr = struct.unpack_from("<qQQQ", raw, 89)
+            if sol == 0 and len(raw) >= 359 and raw[303:335] != bytes(32):
+                qm = b58(raw[303:335])
+                if qm != WSOL_MINT:
+                    qa, vq, rq = struct.unpack_from("<QQQ", raw, 335)
+                    return {"ev": "trade", "venue": "curve", "mint": b58(raw[8:40]), "sol": 0.0, "tok": tok / 1e6,
+                            "buy": bool(raw[56]), "user": b58(raw[57:89]), "ts": float(ts), "liq_sol": None, "px": None,
+                            "quote_mint": qm, "q_amt": qa, "vq": vq, "rq": rq, "vtr": vtr}
             return {"ev": "trade", "venue": "curve", "mint": b58(raw[8:40]), "sol": sol / 1e9, "tok": tok / 1e6,
                     "buy": bool(raw[56]), "user": b58(raw[57:89]), "ts": float(ts), "liq_sol": rsr / 1e9,
                     "px": (vsr / 1e9) / (vtr / 1e6) if vtr else None}
@@ -128,6 +142,8 @@ class Ledger:
         self.events += 1
         m, w, ts = ev["mint"], ev["user"], ev["ts"]
         st = self.mint(m, ts)
+        if ev.get("quote_sym"):
+            st["quote"] = ev["quote_sym"]   # curve quoted in another token (graded on its own)
         if ev.get("px"):
             st["px"] = ev["px"]
             # 1-MIN BARS (spike wait, Grok #8 20:29Z): last 6 minutes of [minute, open, high, low, close] per coin
@@ -477,6 +493,8 @@ class SmartMoney:
                 if ev["ev"] == "create":
                     self.led.on_create(ev, now)
                     continue
+                if ev.get("quote_mint") and not self._quoted_to_sol(ev):
+                    continue
                 if ev["sol"] <= 0 or ev["tok"] <= 0:
                     continue
                 ev["ts"] = now    # receive time (block time is seconds-precision anyway)
@@ -537,6 +555,39 @@ class SmartMoney:
     # price 15% at once: fake first takes, fake floors). Coinbase's public SOL-USD ticker (no key) anchors it; the
     # estimate is the fallback when the ticker is stale (> 5 min) or out of 20-2000.
     SOL_TICKER = "https://api.exchange.coinbase.com/products/SOL-USD/ticker"
+    QUOTE_TICKERS = {"BTC": "https://api.exchange.coinbase.com/products/BTC-USD/ticker"}
+
+    def _quoted_to_sol(self, ev):
+        """A pump.fun curve trade quoted in WBTC/USDC/... -> SOL amounts and SOL price, so the tape, bars, flow and rug
+        screen work on it like any curve coin. False (skip) when the quote or a price is unknown."""
+        q = QUOTES.get(ev.get("quote_mint"))
+        su = self.sol_usd
+        if not q or not su:
+            return False
+        dec, tkr = q
+        qusd = 1.0 if tkr == "USD" else (getattr(self, "_quote_usd", {}) or {}).get(tkr)
+        if not qusd:
+            return False
+        k = qusd / su / (10 ** dec)          # raw quote units -> SOL
+        ev["sol"] = ev["q_amt"] * k
+        ev["liq_sol"] = ev["rq"] * k
+        ev["px"] = (ev["vq"] * k) / (ev["vtr"] / 1e6) if ev.get("vtr") else None
+        ev["quote_sym"] = tkr
+        return True
+
+    def _fetch_quote_usd(self, now=None):
+        now = now or time.time()
+        for tkr, url in self.QUOTE_TICKERS.items():
+            try:
+                import urllib.request
+                req = urllib.request.Request(url, headers={"User-Agent": "paper-desk/1.0"})
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    v = float(json.loads(r.read().decode()).get("price") or 0)
+                if v > 0:
+                    with self.lock:
+                        self._quote_usd = dict(getattr(self, "_quote_usd", {}) or {}, **{tkr: v})
+            except Exception:
+                pass
 
     def _sol_ext_fresh(self, now=None):
         now = now or time.time()
@@ -576,6 +627,10 @@ class SmartMoney:
         while not self._stop.is_set():
             try:
                 self._fetch_sol_usd()
+            except Exception:
+                pass
+            try:
+                self._fetch_quote_usd()
             except Exception:
                 pass
             self._stop.wait(60)

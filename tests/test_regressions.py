@@ -17,6 +17,7 @@ KNOWN_FAKES = {"AI-call-8H6a-1796930770", "AI-BITPE-4y9v-1796953299", "AI-AU79-C
 
 # bug class -> the test(s) that keep it dead (module, function)
 BUG_CLASSES = {
+    "pump.fun curves quoted in WBTC/USDC read as empty trades, so no live tape and rug-blocked (ECASH +172%)": [("tests.test_regressions", "test_pump_curve_quoted_in_wbtc_gets_a_live_tape")],
     "curve buy filled at a stale quote far above the live curve price, instant fake floor loss (QUANTA)": [("tests.test_regressions", "test_curve_buy_fills_at_the_live_curve_price_below_a_stale_quote")],
     "held spike buys silently dropped on every deploy (in-memory only) and at the 30-min expiry": [("tests.test_spike_wait", "test_spike_wait_survives_a_restart_and_buys_at_expiry")],
     "raw scan straight to a buy (worst entry path: +50% 16%/9% vs watch_entry 36%/27%)": [("tests.test_pipeline", "test_raw_scan_buy_becomes_a_watch_and_buys_on_the_relook")],
@@ -200,3 +201,38 @@ def test_curve_buy_fills_at_the_live_curve_price_below_a_stale_quote(desk, monke
     ai = _ai(desk, monkeypatch, [])
     p = ai.open(dict(TOK, stage="bonding_curve", price_usd=1.0), 4, "flip", "t")
     assert p and abs(ai.state["open"]["AIm1nt"]["entry_px"] / 0.64 - 1) < 0.01
+
+
+def test_pump_curve_quoted_in_wbtc_gets_a_live_tape():
+    """ECASH/QBADGER Dec 11: pump.fun curves quoted in WBTC (399-byte TradeEvent, sol fields 0) were read as empty,
+    so the rug screen blocked them 16-19x as 'no live tape' while ECASH ran +172% (Grok #8 21:24Z layout)."""
+    import struct
+    from desk import smartmoney as S
+    disc = next(k for k, v in S._D.items() if v == "TradeEvent")
+    mint, user = b"\x05" * 32, b"\x06" * 32
+    wbtc = [k for k, v in S.QUOTES.items() if v[1] == "BTC"][0]
+
+    def b58d(s):
+        n = 0
+        for ch in s:
+            n = n * 58 + S._A.index(ch)
+        return n.to_bytes(32, "big")
+    raw = bytearray(399)
+    raw[0:8] = disc
+    raw[8:40] = mint
+    struct.pack_into("<QQ", raw, 40, 0, 5_000_000_000)          # sol 0, 5,000 tokens
+    raw[56] = 1
+    raw[57:89] = user
+    struct.pack_into("<qQQQ", raw, 89, 1_700_000_000, 0, 1_000_000_000_000_000, 0)   # vtr 1e9 tokens
+    raw[303:335] = b58d(wbtc)
+    struct.pack_into("<QQQ", raw, 335, 100_000, 7_335_516, 2_000_000)   # 0.001 WBTC in, v quote 0.0733 WBTC
+    ev = S.parse_event(bytes(raw))
+    assert ev and ev["quote_mint"] == wbtc and ev["sol"] == 0
+    sm = S.SmartMoney.__new__(S.SmartMoney)
+    sm.sol_usd, sm._quote_usd = 100.0, {"BTC": 100000.0}
+    assert sm._quoted_to_sol(ev)
+    assert abs(ev["sol"] - 1.0) < 1e-9                             # 0.001 BTC x $100k / $100 = 1 SOL
+    assert abs(ev["px"] - (0.07335516 * 1000 / 1e9)) < 1e-15        # SOL per token
+    sm._quote_usd = {}
+    ev2 = S.parse_event(bytes(raw))
+    assert not sm._quoted_to_sol(ev2)                               # no BTC price yet -> skipped, never mispriced
