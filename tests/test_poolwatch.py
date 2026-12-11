@@ -61,3 +61,27 @@ def test_find_vaults_usdc_pool():
               {"accountIndex": 3, "mint": "COIN", "owner": "pool"},
               {"accountIndex": 4, "mint": usdc, "owner": "pool"}]}}
     assert pw.find_vaults(tx, "COIN") == ("v1", "v2")
+
+
+def test_resolve_asks_for_v1_transactions_and_falls_back_to_v0():
+    # Dec 11 00:45Z: every resolve failed 'Transaction version (1) is not supported' (we asked for max version 0)
+    pw = PoolWatch(None, {"max_pools": 10})
+    asked = []
+
+    def rpc(method, params):
+        if method == "getSignaturesForAddress":
+            return [{"signature": "S1"}]
+        v = params[1]["maxSupportedTransactionVersion"]
+        asked.append(v)
+        return _tx() if v == 1 else None
+    pw._rpc = rpc
+    assert pw.resolve("MINT", "PAIR") == ("VCOIN", "VSOL") and asked == [1]
+
+    def rpc_old(method, params):
+        if method == "getSignaturesForAddress":
+            return [{"signature": "S1"}]
+        if params[1]["maxSupportedTransactionVersion"] == 1:
+            raise RuntimeError("invalid params: version 1")
+        return _tx()
+    pw._rpc = rpc_old
+    assert pw.resolve("MINT", "PAIR") == ("VCOIN", "VSOL")
