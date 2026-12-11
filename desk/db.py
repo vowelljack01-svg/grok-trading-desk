@@ -48,6 +48,10 @@ SCHEMA = [
     """CREATE INDEX IF NOT EXISTS ix_shadow_lab_ts ON shadow_lab(ts)""",
     """CREATE TABLE IF NOT EXISTS r5_rt (id {pk}, ts TEXT, trade_id TEXT, symbol TEXT, stage TEXT, rule TEXT, reason TEXT,
         at_min {real}, rt_pct {real}, actual_pct {real}, actual_reason TEXT)""",
+    # CALL BOOK (Dec 11, call-bot dial-in): one row per followed call at its 2 h verdict, with the call-time features
+    # (scan pair, stream flow, holders, score parts) next to the outcome, so the call score can be re-fit on real calls.
+    """CREATE TABLE IF NOT EXISTS call_book (id {pk}, ts TEXT, mint TEXT, symbol TEXT, verdict TEXT, data TEXT)""",
+    """CREATE INDEX IF NOT EXISTS ix_call_book_ts ON call_book(ts)""",
     """CREATE TABLE IF NOT EXISTS regime_obs (id {pk}, ts TEXT, heat {real}, mult {real}, paused TEXT, components TEXT)""",
     """CREATE INDEX IF NOT EXISTS ix_regime_obs_ts ON regime_obs(ts)""",
     """CREATE TABLE IF NOT EXISTS audit_log (

@@ -25,6 +25,22 @@ WATCH_EVENTS = ("AI_SHADOW_PATH", "AI_FRESH_WAIT", "AI_SKIP", "AI_WATCH", "AI_LO
                 "AI_FRESH")
 
 
+FEAT_KEYS = ("price_usd", "mcap", "liq_usd", "vol_5m", "vol_1h", "chg_5m", "chg_1h", "buys_5m", "sells_5m", "buys_1h",
+             "sells_1h", "pair_age_min", "stage", "flow_buy_sol", "flow_sell_sol", "flow_n", "flow_buyers", "sm_n", "sm_q",
+             "sm_out", "top1_pct", "top10_pct", "holders", "dex_paid", "p_runner_scan")
+
+
+def _feat(tok, src):
+    """Call-time facts kept with the follow record (call book): what the call bot knew when it made the call."""
+    t, s = tok or {}, src or {}
+    f = {k: t.get(k) for k in FEAT_KEYS if t.get(k) is not None}
+    for k in ("call_score", "score_parts", "found_by", "lane", "tape"):
+        if s.get(k) is not None:
+            f[k] = s.get(k)
+    f["called_ts"] = time.time()
+    return f
+
+
 def _ct_day(ts=None):
     try:
         from zoneinfo import ZoneInfo
@@ -77,7 +93,7 @@ class CallFollow:
             self.recs[m] = {"mint": m, "symbol": tok.get("symbol"), "t0": now, "px0": px, "mcap0": tok.get("mcap"),
                             "stage": tok.get("stage"), "age0": tok.get("pair_age_min"),
                             "signal": (src or {}).get("signal"), "score": (src or {}).get("call_score"),
-                            "calls": 1, "hi": 0.0, "hi_min": 0.0, "lo": 0.0, "last": 0.0, "fates": {}, "fate": None,
+                            "feat": _feat(tok, src), "calls": 1, "hi": 0.0, "hi_min": 0.0, "lo": 0.0, "last": 0.0, "fates": {}, "fate": None,
                             "ai": None, "bought": False}
 
     def fate(self, mint, why):
@@ -213,7 +229,19 @@ class CallFollow:
                     del ex[:-8]
                 out.append(g)
                 log.info("CALL_FOLLOW %s", json.dumps(g, default=str))
+                self._book(dict(g, t0=r.get("t0"), hi_mcap=r.get("hi_mcap"), feat=r.get("feat")), now)
         return out
+
+    def _book(self, row, now):
+        """CALL BOOK: the finished call with its call-time features, stored for the call-score fit (/api/export call_book)."""
+        if self.db is None:
+            return
+        try:
+            self.db.insert("call_book", {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)), "mint": row.get("mint"),
+                                         "symbol": row.get("symbol"), "verdict": row.get("verdict"),
+                                         "data": json.dumps(row, default=str)})
+        except Exception:
+            log.exception("call book insert failed")
 
     def _log_day(self, now):
         if now - self._day_log < 1800:
