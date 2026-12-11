@@ -34,9 +34,11 @@ DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "d
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
 MOON_NOTE = ("MOON BAG (stake already sold back, this rest is free profit; Jack: 'idk how high you ride it'): no fixed "
-             "target or trail. Ride it while the run is alive (buyers still paying up, new wallets arriving, X talk "
-             "growing, higher lows); SELL when the run is over (sellers own the tape, crowd stopped arriving, story "
-             "fading, lower highs). A normal dip on a live run is not a reason to sell. Moment: ")
+             "target or trail, and no entry floor. Ride it while the run is alive (buyers still paying up, new wallets "
+             "arriving, X talk growing); SELL when the run is clearly over (sellers own the tape window after window, the "
+             "crowd stopped arriving, the story is dead). Do NOT sell on chart shape alone: Dec 11 replay, 25%+ pullbacks "
+             "after a take made a new high 8 of 21 times, and 3 lower highs in a row came back 6 of 11 (keith twice). "
+             "The bag is free money; riding a pullback costs little, selling a runner early costs the 2-3x. Moment: ")
 
 JUDGE_NOTE = ("EXIT JUDGE (Jack Dec 10 7:38 AM CT: no one-dimensional, arbitrary trade rules). The code no longer sells on "
               "fixed percents. Only rug safety is automatic (price under half of entry, pool pulled, dump into the pool, dev "
@@ -3271,7 +3273,10 @@ class AITrader:
         'two sell-led 30s windows in a row' against the AI's actual sells in net $. Log only, never a trade decision."""
         rows = p.setdefault("tape30", [])
         t0 = p.get("opened_ts") or p.get("t0") or now
-        if now - t0 > 1200 or (rows and now - p.get("tape30_ts", 0) < 30):
+        # MOON BAGS KEEP LOGGING (Grok #8 05:09Z): bags outlive 20 min; the day-end grade needs their tape to test
+        # 'sellers own 2+ windows' / 'new buyers falling' against the bag's real exit. Capped at 240 rows (2 h).
+        bag = bool(p.get("first_take") and self._moon(p))
+        if (now - t0 > 1200 and not bag) or len(rows) >= 240 or (rows and now - p.get("tape30_ts", 0) < 30):
             return
         tv = tape_view(self.desk, m, now) or {}
         w = tv.get("30s")
