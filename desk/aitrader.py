@@ -225,6 +225,8 @@ ENTRY_FLAG_WHY = {
     "one_sided_30s": "one-sided 30 s burst (2+ SOL in, nobody selling yet) on a young coin (n6, -$6.29/tr)",
     "thin_pool": "graduated pool under $20k (n33, -$4.89/tr, 27% win)",
     "sellers_5m": "5m SOL sold >= 0.8x of bought on a young coin (n41, -$4.22/tr, 27% win)",
+    "sellers_30s_heavy": "sellers out-selling buyers in the last 30 s (SOL sold >= bought, or as many sellers as buyers): "
+                         "the early buyers leaving at once (n11, -$9.32/tr, 9% win; sellers >= buyers n8, 0 wins)",
 }
 
 
@@ -245,6 +247,10 @@ def entry_flags(tok, tape, young_min=180.0):
     out = []
     if young and b30 > 0 and s30 >= 0.6 * b30:
         out.append("sellers_30s")
+        # graded (Grok #8 00:30Z): r30 >= 1x or 30 s sellers >= buyers by count counts double
+        n_b, n_s = f(t30.get("buyers")) or 0.0, f(t30.get("sellers")) or 0.0
+        if s30 >= b30 or (n_s > 0 and n_s >= n_b):
+            out.append("sellers_30s_heavy")
     if young and b5 > 0 and s5 >= 0.8 * b5:
         out.append("sellers_5m")
     if young and c1 is not None and 30 <= c1 < 300:
@@ -646,6 +652,7 @@ class AITrader:
                                        "watch_for": str(out.get("watch_for") or out.get("setup") or
                                                         "momentum turning: a floor holding with buyers and 5m money coming in")[:160],
                                        "why": str(out.get("reason") or "")[:200],
+                                       "eflags": list(tok.get("_eflags") or []),
                                        "src": {k: v_ for k, v_ in (tok.get("_src") or {}).items() if k != "score_parts"}}
         log.info("AI_WATCH %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "look": 0, "pass": how, "value": v,
                                              "watch_for": self.state["watch"][m_]["watch_for"]}))
@@ -1101,6 +1108,23 @@ class AITrader:
                     w["steady_asked"] = True
                     trig = (f"steady climb: price {(px / w['px0'] - 1) * 100:+.0f}% since the call with buys_5m up only "
                             f"{w['climb_db']} (no spike)")
+                # SELLERS EASED (Grok #8 00:30Z): a pass made while sellers were hitting a young coin re-looks once the
+                # 30 s tape turns: SOL sold under 0.4x of bought and more buyers than sellers (his 5-min wait replay:
+                # 53% / 43% hit +15% first vs 30% / 25% with no wait, at a -3..-4% better price). Never a gate.
+                if (not trig and "sellers_30s" in (w.get("eflags") or []) and not w.get("eased_asked") and isinstance(tv, dict)
+                        and not (ym and ag is not None and float(ag) < float(ym))):
+                    t30_ = tv.get("30s") if isinstance(tv.get("30s"), dict) else {}
+                    try:
+                        b_, s_ = float(t30_.get("sol_bought") or 0), float(t30_.get("sol_sold") or 0)
+                        nb_, ns_ = int(t30_.get("buyers") or 0), int(t30_.get("sellers") or 0)
+                    except (TypeError, ValueError):
+                        b_, s_, nb_, ns_ = 0.0, 0.0, 0, 0
+                    if tv.get("live") and b_ > 0 and s_ < 0.4 * b_ and nb_ > ns_:
+                        w["eased_asked"] = True
+                        trig = (f"sellers eased: last 30 s {s_:.1f} SOL sold vs {b_:.1f} bought, {nb_} buyers vs "
+                                f"{ns_} sellers (the pass was made while sellers were hitting it)")
+                        if isinstance(w.get("src"), dict):
+                            w["src"]["eased"] = True
                 if trig:
                     w["looks"] += 1
                     w["last_look"] = now
