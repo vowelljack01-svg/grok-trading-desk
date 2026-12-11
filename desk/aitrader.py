@@ -1999,7 +1999,28 @@ class AITrader:
             wv_ = int(out.get("value")) if out.get("value") is not None else 0
         except (TypeError, ValueError):
             wv_ = 0
+        # WAIT FOR THE FLIP (Grok #8 06:53Z Dec 11): a WATCH-40 bought while the 30s tape is sell-led (SOL sold > bought)
+        # was 2 of 26 watch40 buys, both red (TWO -1.22, JOB -1.97, JOB's own setup said "wait for 30s to flip back to
+        # buyers"). All AI buys Dec 10 CT: 30s sell-led n21 -$3.46/tr, never green 43%, vs buy-led n177 -$1.02/tr; curve
+        # sell-led n7 -$6.87/tr. Grok replay: curve entries that waited for buyers to lead hit +15 first 53/43% vs 30/25%
+        # and filled ~3-4% cheaper. So a sell-led WATCH-40 stays a WATCH (the watch re-look re-asks it); a later buy carries
+        # src.watch40_wait. Pipe count watch40_wait so trade count stays visible. Flip off: ai_trader.watch40_wait_flip.
+        try:
+            t30w_ = ((snap.get("live_tape") or {}).get("30s") or {})
+            sell_led_ = float(t30w_.get("sol_sold") or 0) > float(t30w_.get("sol_bought") or 0)
+        except (TypeError, ValueError):
+            sell_led_ = False
+        w40_wait_ = bool(self.cfg.get("watch40_wait_flip", True) and sell_led_)
         if (out.get("action") == "WATCH" and self.cfg.get("watch40_buy", True) and wv_ >= int(self.cfg.get("watch40_min", 40))
+                and w40_wait_ and len(efl_) < int(self.cfg.get("entry_flags_watch", 2))
+                and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
+            if isinstance(tok.get("_src"), dict):
+                tok["_src"]["watch40_wait"] = True
+            self._pipe("watch40_wait")
+            log.info("AI_WATCH40_WAIT %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "value": wv_,
+                                                       "t30": t30w_}, default=str))
+        if (out.get("action") == "WATCH" and self.cfg.get("watch40_buy", True) and wv_ >= int(self.cfg.get("watch40_min", 40))
+                and not w40_wait_
                 and len(efl_) < int(self.cfg.get("entry_flags_watch", 2))
                 and not (self.cfg.get("watch40_no_thin_burst", True) and (tok.get("_src") or {}).get("thin_burst"))
                 and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
