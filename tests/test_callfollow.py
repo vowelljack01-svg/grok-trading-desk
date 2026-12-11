@@ -72,3 +72,19 @@ def test_record_from_before_n_px_keeps_its_real_verdict():
     f.recs["OLDpump"] = {"mint": "OLDpump", "symbol": "OLD", "t0": 0, "px0": 1.0, "hi": 150.0, "hi_min": 5, "lo": 0.0,
                          "last": 20.0, "last_t": 50, "fates": {}, "fate": None, "ai": None, "bought": False, "calls": 1}
     assert f.finish([], now=101)[0]["verdict"] == "big_miss"
+
+
+def test_after_exit_snapshots_at_5_15_30_min():
+    # Jack Dec 10 6:20 PM CT "Are we not holding long enough?": price vs our exit at 5/15/30 min, with best/worst by then
+    f = cf.CallFollow(follow_s=3600)
+    f.called(_tok(1.0), now=0)
+    f.event("AI_OPEN", {"mint": "M1pump"})
+    f.event("AI_CLOSE", {"mint": "M1pump", "exit_px": 1.0, "pnl_pct": -10.0, "exit_reason": "cut"})
+    f.recs["M1pump"]["exit_t"] = 0
+    f.tick({"M1pump": _tok(1.3)}, now=120)
+    f.tick({"M1pump": _tok(0.9)}, now=310)
+    f.tick({"M1pump": _tok(0.5)}, now=910)
+    f.tick({"M1pump": _tok(0.6)}, now=1810)
+    ax = f.finish([], now=3601)[0]["after_exit"]
+    assert ax["5"] == {"at": -10.0, "hi": 30.0, "lo": -10.0}
+    assert ax["15"] == {"at": -50.0, "hi": 30.0, "lo": -50.0} and ax["30"]["at"] == -40.0
