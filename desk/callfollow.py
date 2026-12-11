@@ -45,6 +45,7 @@ class CallFollow:
         self._saved = 0.0
         self._day_log = 0.0
         self._looked = {}         # mint -> last lookup time (rotate the lookups)
+        self.called_t = {}        # mint -> first call time, kept 24 h (COVERAGE: did the call bot ever call a runner?)
         if db is not None:
             try:
                 st = db.get_meta("call_follow") or {}
@@ -63,6 +64,10 @@ class CallFollow:
             return
         now = time.time() if now is None else now
         with self.lock:
+            self.called_t.setdefault(m, now)
+            if len(self.called_t) > 20000:
+                cut = now - 86400
+                self.called_t = {k: v for k, v in self.called_t.items() if v >= cut}
             r = self.recs.get(m)
             if r:
                 r["calls"] = r.get("calls", 1) + 1

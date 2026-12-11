@@ -432,3 +432,15 @@ def test_confident_value_sizes_up(desk, monkeypatch):
     assert p["size_pct"] == 10 and p["src"]["conf_size"] == 63
     ai._entry(dict(COIN, mint="E2Ecoin3333pump", _src={"signal": "watch_entry"}), {"coin": {}, "note": "watched"})
     assert ai.state["open"]["E2Ecoin3333pump"]["size_pct"] == 12
+
+
+def test_other_launchpad_curve_coin_gets_the_note_and_smallest_size(desk, monkeypatch):
+    ai = _live_ai(desk, monkeypatch, [
+        {"action": "BUY", "value": 70, "setup": "curve floor with buyers", "story_score": 50, "mode": "flip",
+         "size_pct": 12, "exit_plan": "sell all into the first push", "watch_for": "", "rules_used": [], "reason": "ok"}])
+    m = "PIXIEcoin1111111111111111111111111pix"
+    tok = dict(COIN, mint=m, stage="bonding_curve", dex="launchlab", chg_1h=5.0, pair_age_min=250.0,
+               _src={"signal": "watch_entry"})
+    ai._entry(tok, {"coin": {}, "note": "watched"})
+    assert "OTHER LAUNCHPAD" in json.dumps(ai.client.calls[0]) and tok["_src"]["other_pad"] == "launchlab"
+    assert ai.state["open"][m]["size_pct"] <= 4

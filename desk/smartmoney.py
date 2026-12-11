@@ -125,6 +125,15 @@ class Ledger:
         st = self.mint(m, ts)
         if ev.get("px"):
             st["px"] = ev["px"]
+            if ev.get("venue", "curve") == "curve":
+                # COVERAGE (Jack Dec 10 6:39 PM CT "Are we seeing everything?"): running low, best run off that low and
+                # when it peaked, on the pump.fun curve where the stream sees every trade.
+                px_ = ev["px"]
+                if st.get("lo") is None or px_ < st["lo"]:
+                    st["lo"], st["lo_t"] = px_, ts
+                elif st["lo"] > 0 and px_ / st["lo"] > st.get("run", 1.0):
+                    st["run"], st["run_t"], st["run_px"], st["run_lo_t"] = px_ / st["lo"], ts, px_, st["lo_t"]
+        st["vol_sol"] = st.get("vol_sol", 0.0) + float(ev.get("sol") or 0)
         if ev.get("liq_sol") is not None:
             st["liq_sol"] = ev["liq_sol"]
         st["last"] = ts
@@ -170,6 +179,17 @@ class Ledger:
         if p is not None and p["n"] >= self.cfg["bot_trades_per_coin"]:
             p["flags"].add("bot")
         return self.tracked.get(w)
+
+    def runners(self, since, min_run=2.0, min_vol_sol=20.0):
+        """Curve coins whose best run off their low reached min_run (2.0 = +100%) at or after `since`, with real volume.
+        Returns [(mint, run, run_t, run_px, lo_t, vol_sol, seen)]."""
+        out = []
+        for m, st in self.mints.items():
+            if (st.get("run", 1.0) >= min_run and float(st.get("run_t") or 0) >= since
+                    and float(st.get("vol_sol") or 0) >= min_vol_sol):
+                out.append((m, st["run"], st["run_t"], st.get("run_px"), st.get("run_lo_t"), st.get("vol_sol"),
+                            st.get("seen")))
+        return out
 
     def flow(self, m, now):
         st = self.mints.get(m)

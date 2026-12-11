@@ -1491,3 +1491,30 @@ def test_heavy_sellers_count_double_and_a_pass_re_looks_when_sellers_ease(desk, 
     w["last_look"] = 0
     ai.watch_tick({"AIm1nt": dict(TOK, pair_age_min=33)})
     assert len(seen) == 1                                        # once
+
+
+def test_coverage_splits_stream_runners_into_called_early_late_never(desk, monkeypatch):
+    # Jack Dec 10 6:39 PM CT "Are we seeing everything?": curve runners the stream saw vs what the call bot called
+    import threading
+    from desk.smartmoney import Ledger
+    ai = _ai(desk, monkeypatch, [])
+    led = Ledger({"max_mints": 1000, "min_buy_sol": 0.1, "bundle_s": 5, "fast_flip_s": 10, "bot_trades_per_coin": 50})
+    t0 = 1_000_000.0
+
+    def run(m, p0, p1):
+        led.on_trade({"mint": m, "user": "w1", "buy": True, "sol": 15.0, "tok": 1.0, "ts": t0, "px": p0})
+        led.on_trade({"mint": m, "user": "w2", "buy": True, "sol": 15.0, "tok": 1.0, "ts": t0 + 600, "px": p1})
+    run("EARLYpump", 1e-7, 3e-7)      # +200%, called before the peak
+    run("LATEpump", 1e-7, 2.5e-7)     # +150%, called after the peak
+    run("NEVERpump", 1e-7, 4e-7)      # +300%, never called
+    run("FLATpump", 1e-7, 1.5e-7)     # +50%: not a runner
+    run("TINYpump", 1e-9, 4e-9)       # runner but peak mcap ~$600: noise
+    sm = type("SM", (), {})()
+    sm.led, sm.lock, sm.sol_usd = led, threading.RLock(), 150.0
+    ai.desk.smart = sm
+    ai.follow.called_t = {"EARLYpump": t0 + 100, "LATEpump": t0 + 900}
+    ai._cov_t = t0 - 1
+    out = ai.coverage_check(now=t0 + 1800)
+    assert [r["mint"] for r in out["early"]] == ["EARLYpump"] and [r["mint"] for r in out["late"]] == ["LATEpump"]
+    assert [r["mint"] for r in out["never"]] == ["NEVERpump"] and out["never"][0]["run_pct"] == 300
+    assert ai.cov_day["runners"] == 3 and ai.coverage_check(now=t0 + 1900) is None   # every 30 min only
