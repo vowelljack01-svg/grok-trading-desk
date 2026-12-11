@@ -202,3 +202,18 @@ def test_pumpswap_pool_feeds_the_tape_when_best_pool_is_elsewhere(tmp_path):
     # TAPPR/QGUY Dec 11: the second pool 0.6x off the quote gives flow, not the price
     sm.handle([{"ev": "trade", "venue": "amm", "pool": "PS_POOL", "user": "W2", "buy": False, "sol": 0.5, "tok": 1.0, "px": 0.004}])
     assert sm.led.mints[mint]["px"] == 0.007
+
+
+def test_exchange_sol_usd_anchors_the_swap_estimate(tmp_path):
+    # Dec 11 08:56-09:16Z: the swap estimate swung 59.7 -> 68.4, moving every live price 15% at once
+    from desk.db import DB
+    d = types.SimpleNamespace(db=DB(url="", sqlite_path=str(tmp_path / "s.sqlite3")))
+    sm = SmartMoney(d, {})
+    sm._sol_ext, sm._sol_ext_ts, sm.sol_usd = 60.0, time.time(), 60.0
+    sm.on_scan({"M": {"pair": "P", "stage": "graduated", "price_usd": 1.0}})
+    for i in range(10):    # swaps imply 100 USD/SOL
+        sm.handle([{"ev": "trade", "venue": "amm", "pool": "P", "user": f"w{i}", "buy": True, "sol": 0.5, "tok": 1.0, "px": 0.01}])
+    assert sm.sol_usd == 60.0                                      # fresh ticker wins
+    sm._sol_ext_ts = time.time() - 600                             # ticker stale: the estimate takes over
+    sm.handle([{"ev": "trade", "venue": "amm", "pool": "P", "user": "wx", "buy": True, "sol": 0.5, "tok": 1.0, "px": 0.01}])
+    assert abs(sm.sol_usd - 100.0) < 1e-6
