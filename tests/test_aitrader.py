@@ -1546,3 +1546,12 @@ def test_open_flip_logs_30s_tape_windows_on_close(desk, monkeypatch):
     assert len(rows) == 1 and rows[0][2:] == [1, 1, 1.0, 2.5]
     ai.close("AIm1nt", "AI sell: test")
     assert ai.state["closed"][-1]["tape30"] == rows
+
+
+def test_sellers_5m_flag_at_half_on_young_coins_only():
+    # Dec 10 day-end + Grok #8 03:53Z: young r5 >= 0.5 lost ~-$4.2/tr on Dec 9 and Dec 10; old coins no edge
+    from desk.aitrader import entry_flags
+    tape = {"5m": {"sol_bought": 10.0, "sol_sold": 5.5}}
+    assert "sellers_5m" in entry_flags({"pair_age_min": 30}, tape)
+    assert "sellers_5m" not in entry_flags({"pair_age_min": 600}, tape)
+    assert "sellers_5m" not in entry_flags({"pair_age_min": 30}, {"5m": {"sol_bought": 10.0, "sol_sold": 4.0}})
