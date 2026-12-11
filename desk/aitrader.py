@@ -2102,7 +2102,7 @@ class AITrader:
                 tok["_src"]["watch40"] = wv_
             self._pipe("watch40")
         try:
-            age_w_ = float(tok.get("pair_age_min") or 0)
+            age_w_ = float(tok["pair_age_min"]) if tok.get("pair_age_min") is not None else 1e9   # unknown age is not young (Grok #8 15:03Z)
             b30_, s30_ = int(t30w_.get("buyers") or 0), int(t30w_.get("sellers") or 0)
             buy_led_ = (float(t30w_.get("sol_bought") or 0) > float(t30w_.get("sol_sold") or 0) and b30_ > s30_ and b30_ >= 3)
         except (TypeError, ValueError):
@@ -2124,6 +2124,8 @@ class AITrader:
                        setup=str(out.get("setup") or "").strip() or ("AI maybe at value %d with buyers leading: %s" % (wv_, str(out.get("watch_for") or out.get("reason") or "")[:140])))
             if isinstance(tok.get("_src"), dict):
                 tok["_src"]["watch35"] = wv_
+                # graded per stage (Grok #8 15:03Z: the buyers-lead tell held on curve coins, flat on graduated ones)
+                tok["_src"]["watch35_curve" if tok.get("stage") == "bonding_curve" else "watch35_grad"] = True
             self._pipe("watch35")
         watching = m_ in self.state["watch"]
         if out.get("action") == "WATCH":
@@ -2598,7 +2600,7 @@ class AITrader:
         return (f"done before: {len(others)}{'+' if len(others) >= 20 else ''} other coins with this name since "
                 f"{time.strftime('%b %d %H:%MZ', time.gmtime(first))}" if first else f"{len(others)} other coins with this name")
 
-    SHAPE_KEYS = ("watch40", "watch35", "old_flip", "flip_path", "two_sided", "thin_burst", "young_curve", "dev_sold", "dust_buyers",
+    SHAPE_KEYS = ("watch40", "watch35_curve", "watch35_grad", "old_flip", "flip_path", "two_sided", "thin_burst", "young_curve", "dev_sold", "dust_buyers",
                   "other_pad", "stream_hot", "small_value", "tell", "copy_ran")
 
     @staticmethod

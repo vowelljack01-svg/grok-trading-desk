@@ -704,7 +704,8 @@ def test_young_watch_35_with_buyers_leading_buys_smallest(desk, monkeypatch):
     ai = _live_ai(desk, monkeypatch, [w(37)])
     ai._entry(dict(COIN, pair_age_min=40.0, _src={"signal": "watch_entry"}), {"coin": {}})
     p = ai.state["open"][COIN["mint"]]
-    assert p["src"]["watch35"] == 37 and p["size_pct"] <= 4
+    assert p["src"]["watch35"] == 37 and p["size_pct"] <= 4 and p["src"]["watch35_grad"]
+    assert "watch35_grad" in ai._shapes(p["src"]) and "watch35_curve" not in ai._shapes(p["src"])
     ai.state["open"].clear()
     ai._save()
     ai2 = _live_ai(desk, monkeypatch, [w(37)])
@@ -716,3 +717,13 @@ def test_young_watch_35_with_buyers_leading_buys_smallest(desk, monkeypatch):
     monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(sell))
     ai3._entry(dict(COIN, mint="Sel35coin11pump", pair_age_min=40.0, _src={"signal": "watch_entry"}), {"coin": {}})
     assert not ai3.state["open"]                                                   # sellers leading: stays a watch
+
+
+def test_watch35_treats_missing_age_as_old(desk, monkeypatch):
+    # Grok #8 15:03Z: a coin with no age data read as 0 min old and passed the young check
+    ai = _live_ai(desk, monkeypatch, [{"action": "WATCH", "value": 37, "story_score": 30, "watch_for": "x",
+                                       "rules_used": [], "reason": "maybe"}])
+    c = dict(COIN, mint="NoAge35coinpump", _src={"signal": "watch_entry"})
+    c.pop("pair_age_min")
+    ai._entry(c, {"coin": {}})
+    assert not ai.state["open"]
