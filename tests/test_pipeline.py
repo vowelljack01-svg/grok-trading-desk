@@ -614,5 +614,28 @@ def test_watch40_waits_while_30s_tape_is_sell_led(desk, monkeypatch):
     monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(sold_tape))
     ai2.asked.clear()
     ai2.cfg["watch40_wait_flip"] = False
+    ai2.cfg["old_coin"] = {"on": False}      # a 15 h coin is never a 40-49 flip now (Jack Dec 11); test the wait alone
     ai2._entry(dict(COIN, pair_age_min=900.0, _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
     assert COIN["mint"] in ai2.state["open"]                                     # flag off = old behavior
+
+
+def test_old_coins_are_not_quick_flips_and_hold_a_little(desk, monkeypatch):
+    # Jack Dec 11 6:36 AM CT: no quick flips on coins a couple of hours old; hold them a little because they go up
+    w = {"action": "WATCH", "value": 42, "story_score": 30, "watch_for": "x", "rules_used": [], "reason": "x"}
+    ai = _live_ai(desk, monkeypatch, [dict(w)])
+    ai._entry(dict(COIN, pair_age_min=300.0, _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
+    assert not ai.state["open"] and ai.pipe.get("out:old_no_flip") == 1
+    buy = {"action": "BUY", "value": 55, "setup": "held floor", "story_score": 40, "mode": "flip", "size_pct": 4,
+           "watch_for": "", "rules_used": [], "reason": "x"}
+    ai2 = _live_ai(desk, monkeypatch, [dict(buy)])
+    ai2._entry(dict(COIN, pair_age_min=300.0, _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
+    p = ai2.state["open"][COIN["mint"]]
+    assert p["src"].get("old_hold") is True
+    # an AI sell 5 min in is kept as a hold; after hold_min it sells
+    ai2.client.bodies.append({"verdict": "SELL", "reason": "flat"})
+    ai2._hold(COIN["mint"], {"position": {"symbol": "E2E", "pnl_pct": -6.0}, "coin_now": {}})
+    assert COIN["mint"] in ai2.state["open"]
+    ai2.state["open"][COIN["mint"]]["opened_ts"] -= 25 * 60
+    ai2.client.bodies.append({"verdict": "SELL", "reason": "flat"})
+    ai2._hold(COIN["mint"], {"position": {"symbol": "E2E", "pnl_pct": -6.0}, "coin_now": {}})
+    assert COIN["mint"] not in ai2.state["open"]
