@@ -13,7 +13,7 @@ data: it is graded on paper, net of fees and funding, before anything else leans
 MORE PERPS (Jack Dec 11 5:57 AM CT "Why aren't we doing more perps and coin base stuff?"; it fired once in 2 days on BTC/ETH
 only). Now:
   coins   = "auto": every Coinbase US perpetual-style market with 24h volume >= min_vol_usd (top max_coins by volume)
-  setups  = break1h (above), break15m (same rule on 15-min bars: 1h range, vol_mult_15m), pullback1h (1h trend by
+  setups  = break1h (above, WITH the 1h EMA20/50 trend only), pullback1h (1h trend by
             EMA20 vs EMA50, price dips to the EMA20 and the last bar closes back past the prior bar's high/low; stop
             1.5 ATR, trail 2 ATR). Longs and shorts.
   risk    = margin_usd per trade, lev capped by Coinbase's margin rate and lev_alt (5x) off BTC/ETH; stop always well
@@ -25,7 +25,7 @@ import json, logging, threading, time, urllib.parse
 log = logging.getLogger("desk.cbbreakout")
 
 DEFAULTS = {"enabled": True, "coins": "auto", "majors": ["BTC", "ETH"], "min_vol_usd": 5e6, "max_coins": 12,
-            "setups": ["break1h", "break15m", "pullback1h"], "max_open": 6,
+            "setups": ["break1h", "pullback1h"], "max_open": 6, "with_trend_only": True,
             "margin_usd": 60.0, "max_margin_usd": 120.0, "lev": 10.0, "lev_alt": 5.0, "vol_mult": 1.5, "vol_mult_15m": 2.0,
             "range_bars": 4, "trail_atr": 2.0, "max_sl_pct": 4.0, "min_sl_pct": 0.3, "max_minutes": 720,
             "max_minutes_15m": 240, "pb_sl_atr": 1.5, "pb_touch_atr": 0.3, "check_min": 5}
@@ -157,8 +157,18 @@ class CbBreakout:
 
     def _signal(self, setup, pid):
         if setup == "break1h":
-            b = self.bars(pid, "ONE_HOUR", 40)
-            return b, (signal(b, self.cfg) if b else None)
+            # WITH THE TREND ONLY (Grok #8 12:04Z, #350 code on Coinbase BTC/ETH/SOL 1h, Nov 10-Dec 11): breaks with the
+            # 1h EMA20/50 trend n73 +$0.67 | +$2.37 per trade, against it n46 -$1.81 | -$2.74 (red both halves).
+            b = self.bars(pid, "ONE_HOUR", 70)
+            sig = signal(b, self.cfg) if b else None
+            if sig and len(b) >= 55:
+                cl = [x["close"] for x in b[-60:]]
+                tr = "long" if _ema(cl, 20) > _ema(cl, 50) else "short"
+                sig["trend"] = "with" if sig["side"] == tr else "against"
+                if sig["trend"] == "against" and self.cfg.get("with_trend_only", True):
+                    log.info("CB_BREAKOUT_AGAINST_TREND %s", json.dumps({"pid": pid, "side": sig["side"], "close": sig["close"]}))
+                    sig = None
+            return b, sig
         if setup == "break15m":
             b = self.bars(pid, "FIFTEEN_MINUTE", 40)
             return b, (signal(b, {**self.cfg, "vol_mult": self.cfg["vol_mult_15m"]}) if b else None)
@@ -227,3 +237,6 @@ class CbBreakout:
                 time.sleep(float(self.cfg["check_min"]) * 60)
         threading.Thread(target=loop, name="cb-breakout", daemon=True).start()
         return self
+
+# break15m was dropped (Grok #8 12:04Z backtest: n307 -$0.64/trade, red in both halves and red before fees); still
+# available by adding "break15m" to cfg setups.
