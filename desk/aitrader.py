@@ -871,6 +871,32 @@ class AITrader:
         if getattr(self._tl, "sig", None) == "watch_entry":
             self._pipe("watch_out:" + k)
 
+    def _dev_bag_memory(self, mint, why_rug, tv):
+        """STICKY DEV-BAG BLOCK (BF Dec 11 18:07-18:25Z): blocked 4x for 'dev bought 25.0 SOL (dev holds a big bag)', then
+        the dev's buys rolled out of the stream window ('no dev buy seen'), the same coin passed and was bought: -$8.46 at
+        the -35% floor. A dev-bag verdict is remembered per mint for rug_screen.dev_bag_memory_h (6 h) unless the tape now
+        shows the dev fully out with the crowd still buying (dev_exit_survivor)."""
+        if not mint:
+            return why_rug
+        hrs = float((self.cfg.get("rug_screen") or {}).get("dev_bag_memory_h", 6.0))
+        now = time.time()
+        with self.lock:
+            mem = self.state.setdefault("dev_bag_seen", {})
+            for k in [k for k, v in mem.items() if now - float((v or {}).get("ts") or 0) > hrs * 3600]:
+                mem.pop(k, None)
+            if why_rug and why_rug.startswith("dev bought"):
+                mem[mint] = {"ts": now, "why": why_rug}
+                return why_rug
+            seen = mem.get(mint)
+        if why_rug or not seen or hrs <= 0:
+            return why_rug
+        if isinstance(tv, dict) and tv.get("dev_exit_survivor"):
+            return why_rug
+        dv_ = tv.get("dev") if isinstance(tv, dict) else None
+        if isinstance(dv_, dict) and float(dv_.get("bought_sol") or 0) > 0:
+            return why_rug          # the dev is in view again and the screen read it fresh: trust the new read
+        return f"{seen.get('why')} - seen earlier, dev no longer in the tape window"
+
     def _nope(self, k):
         self.why_not[k] = self.why_not.get(k, 0) + 1
         if getattr(self._tl, "in_entry", False):
@@ -1603,6 +1629,7 @@ class AITrader:
         except Exception:
             log.exception("ai tape view failed")
         why_rug = rug_block(snap.get("live_tape"), snap.get("soft_flags"), self.cfg.get("rug_screen"))
+        why_rug = self._dev_bag_memory(tok.get("mint"), why_rug, snap.get("live_tape"))
         if not why_rug and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call"):
             why_rug = launch_block(tok, self.cfg.get("rug_screen"))
         lt0_ = snap.get("live_tape") if isinstance(snap.get("live_tape"), dict) else {}

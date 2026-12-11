@@ -49,6 +49,7 @@ BUG_CLASSES = {
     "voided trades counted in the loss memory": [("tests.test_regressions", "test_loss_memory_ignores_voided_trades")],
     "an AI BUY refused after the AI said buy": [("tests.test_pipeline", "test_every_ai_buy_fills_whatever_the_coin")],
     "old coins bought as quick flips at value 50 (mihao, JOB Dec 11)": [("tests.test_pipeline", "test_old_coins_are_not_quick_flips_and_hold_a_little")],
+    "dev-bag rug block forgotten when the dev rolled out of the tape window (BF -42% Dec 11)": [("tests.test_regressions", "test_dev_bag_block_is_remembered_after_the_dev_leaves_the_tape_window")],
     "re-buy of a coin that already lost for us (JOB Dec 11)": [("tests.test_aitrader", "test_rebuy_of_a_loser_is_refused_and_caller_ring_x_goes_in_at_half_size")],
 }
 
@@ -166,3 +167,21 @@ def test_x_read_budget_lasts_the_day(desk, monkeypatch):
     # day at the overnight pace (~140 reads/h), and the monthly $ cap must not be the thing that cuts it
     ai = _ai(desk, monkeypatch, [])
     assert float(ai.cfg["x_daily_reads"]) >= 24 * 120
+
+
+def test_dev_bag_block_is_remembered_after_the_dev_leaves_the_tape_window(desk, monkeypatch):
+    # BF Dec 11: blocked 4x 'dev holds a big bag', then the dev's buys rolled out of the stream window and it was bought (-42%)
+    from tests.test_pipeline import _live_ai, COIN, TAPE, BUY50
+    from desk import aitrader as A
+    bag = dict(TAPE, dev={"bought_sol": 25.0, "sold_sol": 66.7})
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(bag))
+    ai = _live_ai(desk, monkeypatch, [dict(BUY50), dict(BUY50)])
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(bag))
+    c = dict(COIN, mint="BagDev1111pump", pair_age_min=38.0, _src={"signal": "watch_entry"})
+    ai._entry(dict(c), {"coin": {}})
+    assert not ai.state["open"] and ai.pipe.get("out:rug_screen") == 1
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(TAPE, dev={}))
+    ai._entry(dict(c), {"coin": {}})
+    assert not ai.state["open"] and ai.pipe.get("out:rug_screen") == 2 and not ai.client.calls
+    ai._entry(dict(c, mint="CleanDev111pump"), {"coin": {}})     # other coins are not affected
+    assert "CleanDev111pump" in ai.state["open"]
