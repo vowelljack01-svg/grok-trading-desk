@@ -298,19 +298,24 @@ def test_known_fake_close_is_voided_once(desk, monkeypatch):
 
 def test_no_rebuy_of_a_coin_we_traded_in_the_last_6_hours(desk, monkeypatch):
     # Jack Dec 11 5:41 AM CT "why do you keep repeating bad trades": overnight re-buys after a win 20 trades -$22.40
-    # (red both halves), after a loss 14 -$2.80. Any coin we closed in the last 6 h is not asked again.
+    # (red both halves) -> 6 h block. After a loss 14 -$2.80 -> back to 60 min (Jack 7:12 AM CT "Why aren't we trading more?").
     from datetime import timedelta
     from desk import clock
     ai = _live_ai(desk, monkeypatch, [])
     ai._put = lambda job: True
     t20 = (clock.now() - timedelta(minutes=20)).isoformat()
     t7h = (clock.now() - timedelta(hours=7)).isoformat()
+    t90 = (clock.now() - timedelta(minutes=90)).isoformat()
     ai.state["closed"] += [{"mint": "WIN1pump", "closed_at": t20, "pnl_usd": 2.0},
+                           {"mint": "WIN2pump", "closed_at": t90, "pnl_usd": 2.0},
                            {"mint": "LOSS1pump", "closed_at": t20, "pnl_usd": -2.0},
+                           {"mint": "LOSS2pump", "closed_at": t90, "pnl_usd": -2.0},
                            {"mint": "OLD1pump", "closed_at": t7h, "pnl_usd": -2.0}]
     src = {"signal": "scan", "call_score": 60}
     assert ai.consider(dict(COIN, mint="WIN1pump"), src=src) is False
+    assert ai.consider(dict(COIN, mint="WIN2pump"), src=src) is False
     assert ai.consider(dict(COIN, mint="LOSS1pump"), src=src) is False
+    assert ai.consider(dict(COIN, mint="LOSS2pump"), src=src) is True
     assert ai.consider(dict(COIN, mint="OLD1pump"), src=src) is True
 
 
