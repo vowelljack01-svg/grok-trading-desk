@@ -128,3 +128,16 @@ def test_universe_skips_coins_whose_one_contract_cannot_fit():
     mk = dict(_MkMany().markets(), GOLD={"pid": "GLD", "lot": 1, "mark": 3900.0, "max_lev": 5, "vol_24h": 8e8})
     b = cb.CbBreakout(None, {"setups": ["break1h"], "max_coins": 3}, api=_Api())
     assert b.universe(mk) == ["BTC", "SOL", "DOGE"]
+
+
+def test_open_perp_is_never_stacked_after_a_restart(monkeypatch):
+    # Dec 11: open perps are in status()["perps"], not "positions"; the bot re-shorted BTC 7x and ETH 4x on new bars and
+    # every deploy (fresh 'done' memory), 9x leverage each, ~$4.7k notional instead of one $60-margin trade per coin
+    api = _Api()
+    api.status = lambda: {"positions": [], "perps": [{"venue": "cb", "coin": "BTC", "side": "short"}]}
+    b = cb.CbBreakout(None, {"coins": ["BTC", "ETH"], "setups": ["break1h"], "max_open": 2}, api=api)
+    monkeypatch.setattr(b, "bars", lambda pid, *a: _bars(last={"high": 103.5, "low": 100.5, "close": 103.0, "volume": 20.0}))
+    assert b.tick() == ["ETH"]                       # BTC already open: no add; ETH takes the one free slot
+    b2 = cb.CbBreakout(None, {"coins": ["BTC", "ETH"], "setups": ["break1h"], "max_open": 1}, api=api)   # a 'restart'
+    monkeypatch.setattr(b2, "bars", lambda pid, *a: _bars(last={"high": 103.5, "low": 100.5, "close": 103.0, "volume": 20.0}))
+    assert b2.tick() == []                           # the open perp counts toward max_open

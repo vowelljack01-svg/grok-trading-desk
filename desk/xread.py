@@ -26,9 +26,11 @@ _SPEND = {"month": None, "tweets": 0}
 # SCAM LINKS (PINO Dec 11 14:31Z: X posts linked gmgncomactiv.top, pumq-live.pro, pumpfun-christmas-reward.onrender.com -
 # wallet-drainer "check your reward" pages dressed as gmgn/pump.fun). Those were counted as NEWS links, which made the coin a
 # "news coin" to the AI. A lookalike of a trading site or a reward/claim page is a scam promo, never news.
-_SCAM_BRANDS = ("gmgn", "pumpfun", "pump-fun", "pumq", "pumpf", "phantom", "jupiter", "jup-", "raydium", "dexscreener",
-                "dexscrener", "solscan", "axiom", "bullx", "photon", "birdeye", "solana-", "metamask", "rugcheck")
-_SCAM_WORDS = ("reward", "claim", "airdrop", "giveaway", "checker", "eligib", "bonus", "free-sol", "drop-")
+# Narrow on purpose (Grok #8 14:55Z: broad words like "solana-", "bonus", "jupiter" hit real sites): trading-site
+# lookalikes plus reward/claim pages only.
+_SCAM_BRANDS = ("gmgn", "pumpfun", "pump-fun", "pumq", "phantom", "raydium", "dexscreener", "dexscrener", "solscan",
+                "bullx", "birdeye", "metamask", "rugcheck")
+_SCAM_WORDS = ("reward", "airdrop", "giveaway", "checker", "eligib", "free-sol")
 
 
 def scam_domain(dom):
