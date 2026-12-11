@@ -296,18 +296,43 @@ def test_known_fake_close_is_voided_once(desk, monkeypatch):
     assert r["voided"] and r["pnl_usd"] == 0.0 and r["fake_pnl_usd"] == 487.7 and abs(ai.state["cash"] - (c0 - 487.7)) < 1e-6
 
 
-def test_rebuy_after_a_win_waits_15_min_after_a_loss_60(desk, monkeypatch):
-    # Jack Dec 10 2:12 PM CT "Just need more trades": sold-green coins can be asked again sooner; losers stay blocked 60 min
+def test_no_rebuy_of_a_coin_we_traded_in_the_last_6_hours(desk, monkeypatch):
+    # Jack Dec 11 5:41 AM CT "why do you keep repeating bad trades": overnight re-buys after a win 20 trades -$22.40
+    # (red both halves), after a loss 14 -$2.80. Any coin we closed in the last 6 h is not asked again.
     from datetime import timedelta
     from desk import clock
     ai = _live_ai(desk, monkeypatch, [])
     ai._put = lambda job: True
     t20 = (clock.now() - timedelta(minutes=20)).isoformat()
+    t7h = (clock.now() - timedelta(hours=7)).isoformat()
     ai.state["closed"] += [{"mint": "WIN1pump", "closed_at": t20, "pnl_usd": 2.0},
-                           {"mint": "LOSS1pump", "closed_at": t20, "pnl_usd": -2.0}]
+                           {"mint": "LOSS1pump", "closed_at": t20, "pnl_usd": -2.0},
+                           {"mint": "OLD1pump", "closed_at": t7h, "pnl_usd": -2.0}]
     src = {"signal": "scan", "call_score": 60}
-    assert ai.consider(dict(COIN, mint="WIN1pump"), src=src) is True
+    assert ai.consider(dict(COIN, mint="WIN1pump"), src=src) is False
     assert ai.consider(dict(COIN, mint="LOSS1pump"), src=src) is False
+    assert ai.consider(dict(COIN, mint="OLD1pump"), src=src) is True
+
+
+def test_loss_memory_kills_a_shape_that_lost_in_both_halves(desk, monkeypatch):
+    # Jack Dec 11 5:43 AM CT "Why isn't the bot learning": shapes graded live on the last 24 h of closes
+    from datetime import timedelta
+    from desk import clock
+    ai = _live_ai(desk, monkeypatch, [])
+    base = clock.now() - timedelta(hours=3)
+    rows = []
+    for i in range(12):
+        rows.append({"mint": f"T{i}pump", "closed_at": (base + timedelta(minutes=i)).isoformat(), "pnl_usd": -2.0,
+                     "src": {"signal": "watch_entry", "watch40": 42, "playbook": 3}})
+    for i in range(12):
+        rows.append({"mint": f"G{i}pump", "closed_at": (base + timedelta(minutes=20 + i)).isoformat(), "pnl_usd": 1.0,
+                     "src": {"signal": "watch_entry", "two_sided": True, "playbook": 3}})
+    ai.state["closed"] = rows
+    lm = ai.loss_memory()
+    assert "watch40" in lm["killed"] and "two_sided" not in lm["killed"]
+    assert "copy" in lm["killed"] and "playbook_low" in lm["killed"]     # killed outright (Dec 11 overnight, both halves)
+    assert "WHAT LOST FOR US" in (ai._loss_memory_note() or "")
+    assert set(ai._shapes({"meta_wave": "meta: 4 new coins", "playbook": 1})) >= {"copy", "playbook_low"}
 
 
 def test_quick_flip_path_note_on_watched_reset_with_buyers_and_depth(desk, monkeypatch):
