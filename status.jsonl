@@ -4,3 +4,6 @@
 {"id":"s-358","ts":"2026-12-11T14:21:00Z","kind":"shipped","text":"Perps only use coins whose single contract fits the margin cap, so gold no longer takes slots from crypto.","pr":358,"effect":null}
 {"id":"f-watch-1","ts":"2026-12-11T14:23:00Z","kind":"fixing","text":"Checking which coins the AI scored 'watch' that went on to run, to find the entry it keeps passing on.","pr":null,"effect":null}
 {"id":"f-young-1","ts":"2026-12-11T14:23:00Z","kind":"fixing","text":"Checking whether new coins that run are gone before the 8-minute wait ends.","pr":null,"effect":null}
+{"id": "s-361", "ts": "2026-12-11T14:46:00Z", "kind": "shipped", "text": "Coins pushed with scam reward links are no longer bought, and weak buys stay at the smallest size", "pr": 361, "effect": "puchi overbet cost -$7.84"}
+{"id": "s-362", "ts": "2026-12-11T14:56:00Z", "kind": "shipped", "text": "Perps bot now sees its open trades and stops piling onto the same BTC/ETH shorts", "pr": 362, "effect": "had stacked ~$520 margin"}
+{"id": "s-364", "ts": "2026-12-11T15:01:00Z", "kind": "shipped", "text": "Young coins the AI rates 35-39 get a small buy when buyers lead the tape (more trades)", "pr": 364, "effect": null}
