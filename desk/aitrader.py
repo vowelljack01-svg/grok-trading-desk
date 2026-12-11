@@ -150,6 +150,13 @@ SYSTEM = (
     "a strong story/meta or real X build can carry a so-so chart, and a clean floor with buyers leading can carry a quiet "
     "story. Rug mechanics are already screened by code before you see a coin; do not re-litigate them as fear. Being "
     "wrong on a small flip is cheap; sitting out every good-but-imperfect coin is the real loss. "
+    "HOW WE WIN (Jack Dec 11 9:48 AM CT: 'care about winning ... thrive on winning'): our 162 trades to this morning lost "
+    "because of the PICKS, not the exits - holding them 1-2 h made it 3-4x worse. Today's runners were mostly brand-new "
+    "curve coins caught early, while we kept buying 85-minute-old $25k coins that had already moved. Early is ONE reason, "
+    "never the trigger: a winner lines up 5+ reasons at once (story, real X talk, floor, buyers leading, clean wallets and "
+    "holders, live volume, pool depth, not pumped yet, a reason to hold for hours). Fill 'reasons' honestly; if fewer than "
+    "5 are yes it is a WATCH, not a BUY. When 7+ line up on an early coin, have conviction: size up and plan to hold it "
+    "while the story and the crowd are alive. "
     "Give one short plain-English reason.")
 
 EARLY_CUT = re.compile(r"(exit|sell|cut|stop)[^.;]{0,60}?(-|down |loss of |losing )\s?([1-2]?\d)\s?%", re.I)
@@ -178,6 +185,8 @@ PLAYBOOK_SCHEMA = {"type": "object", "properties": {
     "dropped": {"type": "array", "items": {"type": "string"}, "description": "ids dropped because results did not back them"},
     "summary": {"type": "string", "description": "one line: what changed and why"}},
     "required": ["rules", "dropped", "summary"], "additionalProperties": False}
+
+REASON_KEYS = ("story", "x_talk", "floor", "buyers_leading", "wallets_clean", "volume_live", "pool_ok", "not_pumped", "hold_reason")
 
 ENTRY_SCHEMA = {"type": "object", "properties": {
     "action": {"type": "string", "enum": ["BUY", "WATCH", "SKIP"]},
@@ -208,11 +217,21 @@ ENTRY_SCHEMA = {"type": "object", "properties": {
                  "wallets_good = the wallets buying look good (buyer_wallets: proven/track-record wallets in, few flagged)",
                  "properties": {k: {"type": "boolean"} for k in ("idea_new", "x_good", "little_move", "floor", "wallets_good")},
                  "required": ["idea_new", "x_good", "little_move", "floor", "wallets_good"], "additionalProperties": False},
+    "reasons": {"type": "object", "description": "WEIGH 5-10 REASONS, NEVER ONE (Jack Dec 11 9:49 AM CT: 'make them off of 5 or 10 "
+                "different reasons, not just it was busy in the first minute'). One honest yes/no each: story = a real "
+                "idea/meme/news people will trade, not done to death; x_talk = real people talking on X (not caller "
+                "templates); floor = the chart holds a floor or higher low, not a vertical top; buyers_leading = buyers and "
+                "SOL in lead sellers on the live tape; wallets_clean = buyer wallets, holders, dev and bundles look clean; "
+                "volume_live = volume is live and rising, not fading; pool_ok = the pool is deep enough for the market cap; "
+                "not_pumped = early, it has NOT already made its run; hold_reason = there is a reason this can run for "
+                "hours (story + crowd still arriving), not just a 2-minute flip. A BUY needs at least 5 yes.",
+                "properties": {k: {"type": "boolean"} for k in REASON_KEYS},
+                "required": list(REASON_KEYS), "additionalProperties": False},
     "setup": {"type": "string", "description": "BUY only: the basis for this trade in one line (story/talk + what the chart "
               "and buyers are doing). 'buyers arriving, no rug signs' is not a setup. Empty otherwise"},
     "reason": {"type": "string"}},
     "required": ["action", "size_pct", "watch_for", "rules_used", "value", "exit_plan", "story_score", "mode", "story_why", "setup",
-                 "playbook", "reason"], "additionalProperties": False}
+                 "playbook", "reasons", "reason"], "additionalProperties": False}
 
 HOLD_SCHEMA = {"type": "object", "properties": {
     "verdict": {"type": "string", "enum": ["HOLD", "SELL", "TRIM"]},
@@ -2099,6 +2118,15 @@ class AITrader:
         except (TypeError, ValueError):
             sell_led_ = False
         w40_wait_ = bool(self.cfg.get("watch40_wait_flip", True) and sell_led_)
+        # REASONS, NOT ONE TELL (Jack Dec 11 9:49 AM CT "Stop making all these decisions one-dimensionally ... 5 or 10
+        # different reasons"): the AI fills 9 yes/no reasons on every answer. A code conversion of a WATCH into a buy
+        # (watch40 / watch35) needs reasons_convert (5) yes, and an AI BUY with fewer than reasons_buy (5) yes stays a WATCH.
+        rs_ = out.get("reasons") if isinstance(out.get("reasons"), dict) else None
+        rs_yes_ = sum(1 for k in REASON_KEYS if rs_ and rs_.get(k) is True) if rs_ else None
+        if rs_ is not None and isinstance(tok.get("_src"), dict):
+            tok["_src"]["reasons"] = rs_yes_
+            tok["_src"]["reasons_miss"] = [k for k in REASON_KEYS if rs_.get(k) is not True]
+        rs_ok_ = rs_yes_ is None or rs_yes_ >= int(self.cfg.get("reasons_convert", 5))
         if (out.get("action") == "WATCH" and self.cfg.get("watch40_buy", True) and wv_ >= int(self.cfg.get("watch40_min", 40))
                 and w40_wait_ and len(efl_) < int(self.cfg.get("entry_flags_watch", 2))
                 and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
@@ -2108,7 +2136,7 @@ class AITrader:
             log.info("AI_WATCH40_WAIT %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "value": wv_,
                                                        "t30": t30w_}, default=str))
         if (out.get("action") == "WATCH" and self.cfg.get("watch40_buy", True) and wv_ >= int(self.cfg.get("watch40_min", 40))
-                and not w40_wait_
+                and not w40_wait_ and rs_ok_
                 and len(efl_) < int(self.cfg.get("entry_flags_watch", 2))
                 and not (self.cfg.get("watch40_no_thin_burst", True) and (tok.get("_src") or {}).get("thin_burst"))
                 and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
@@ -2132,7 +2160,7 @@ class AITrader:
             age_w_, buy_led_ = 0.0, False
         if (out.get("action") == "WATCH" and self.cfg.get("watch35_buy", True)
                 and int(self.cfg.get("watch35_min", 35)) <= wv_ < int(self.cfg.get("watch40_min", 40))
-                and age_w_ < float((self.cfg.get("old_coin") or {}).get("age_min", 120)) and buy_led_
+                and age_w_ < float((self.cfg.get("old_coin") or {}).get("age_min", 120)) and buy_led_ and rs_ok_
                 and len(efl_) < int(self.cfg.get("entry_flags_watch", 2))
                 and not (tok.get("_src") or {}).get("thin_burst")
                 and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
@@ -2150,6 +2178,13 @@ class AITrader:
                 # graded per stage (Grok #8 15:03Z: the buyers-lead tell held on curve coins, flat on graduated ones)
                 tok["_src"]["watch35_curve" if tok.get("stage") == "bonding_curve" else "watch35_grad"] = True
             self._pipe("watch35")
+        if (out.get("action") == "BUY" and rs_yes_ is not None and rs_yes_ < int(self.cfg.get("reasons_buy", 5))
+                and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")
+                and not ((tok.get("_src") or {}).get("watch40") or (tok.get("_src") or {}).get("watch35"))):
+            log.info("AI_FEW_REASONS %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "value": wv_, "yes": rs_yes_,
+                                                     "miss": (tok.get("_src") or {}).get("reasons_miss")}))
+            self._pipe("few_reasons")
+            out = dict(out, action="WATCH", watch_for=str(out.get("watch_for") or "") or "more reasons to line up")
         watching = m_ in self.state["watch"]
         if out.get("action") == "WATCH":
             with self.lock:
@@ -2384,6 +2419,15 @@ class AITrader:
             # LATE STORY (Grok #8 14:31Z, 557 rules-desk trades: past half-life ran +20% 14.9% vs 22.6%): flip only, same size
             mode_ = "flip"
             tok["_story_late"] = True
+        rsb_ = (tok.get("_src") or {}).get("reasons")
+        if (mode_ == "conviction_hold" and rsb_ is not None and not manual_
+                and (rsb_ < int(st_cfg.get("hold_reasons", 7))
+                     or "hold_reason" in ((tok.get("_src") or {}).get("reasons_miss") or []))):
+            # HOLD NEEDS THE REASONS (Jack Dec 11 9:49-9:51 AM CT: young coins need a reason-to-hold plan, but the 162-trade
+            # replay says blind holds lose 3-4x more): a conviction_hold needs 7+ of the 9 reasons, hold_reason among them;
+            # otherwise it is a flip. Grade src.mode_reasons (flip vs hold) in net $ on young coins.
+            mode_ = "flip"
+            tok.setdefault("_src", {})["hold_downgraded"] = True
         if (tok.get("_big_old") and mode_ != "conviction_hold" and not manual_
                 and self.cfg.get("big_old_flip_small", True)):
             # OLD-COIN FLIPS AT SMALLEST SIZE (Jack Dec 10 7:15 PM CT "Where are the trades"): 18:30-19:15 CT the AI said BUY

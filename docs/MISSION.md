@@ -5,6 +5,13 @@ Build the deepest-thinking, best trading bot possible. It's a **conviction brain
 
 **Near-term target (Jack, 11:56 AM CT):** the line is "flat, but flat negative: consistently slightly bad". Keep the consistency and make it **consistently slightly positive**. Expectancy per trade is the number to move.
 
+## WE PLAY TO WIN (Jack, Dec 11 9:46-9:51 AM CT). This is the core.
+"I want y'all to care about winning ... thrive on winning ... and when you lose, scramble to figure it out." Push back on Jack when the research says so, but do the work.
+- **Every loss is an emergency, not a stat.** Every losing trade, big missed runner and impossible number posts a WAKE on PR #370 (desk/wakes.py, batched every 2-5 min). The build thread diagnoses it at once, replays it, ships the fix the same hour when the data holds, and records it as self-found. The :21/:51 rounds are the backstop, not the clock.
+- **Picks are the leak.** 162 trades to Dec 11 morning: -$83 actual; holding 1 h would have been -$296, 2 h -$357. Today's runners were mostly brand-new curve coins caught early; we kept buying ~85-min-old ~$25k coins that had already moved.
+- **5-10 reasons, never one.** Early is one input, not the trigger. Every AI answer fills 9 yes/no reasons (story, X talk, floor, buyers leading, clean wallets/holders, live volume, pool depth, not pumped, a reason to hold for hours). Under 5 yes = WATCH. Code conversions (watch40/watch35) need 5 too. A conviction hold needs 7+ including hold_reason; otherwise it's a flip.
+- **Grade both modes in $.** Flip vs hold on young coins, by reason count, every CT day. If blind holds keep losing (as in the replay), say so and stop them.
+
 ## Rules (Jack's answers, Dec 8 12:02 PM CT)
 1. **Paper only** until Jack personally says go live with real money.
 2. **Claude builds, analyzes, merges and ships**, all day, without check-ins. Claude does the computing (Tookie data: data-tookie branch; live: Railway logs). **Grok is the researcher and sparring partner:** X, sentiment, the web, how successful meme traders think, mulling it over. Grok does no code builds and no heavy replays Claude can run itself.

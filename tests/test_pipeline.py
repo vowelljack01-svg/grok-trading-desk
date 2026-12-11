@@ -765,3 +765,32 @@ def test_hold_experiment_keeps_red_trades_and_sells_back_at_even(desk, monkeypat
     monkeypatch.setattr(A, "tape_view", lambda d, mm, now=None: dict(dump))
     ai2._hold("Dump11coinpump", {"position": {"symbol": "E2E", "pnl_pct": -8.0}, "coin_now": {}})
     assert "Dump11coinpump" not in ai2.state["open"]
+
+
+def _reasons(n):
+    ks = list(A.REASON_KEYS)
+    return {k: i < n for i, k in enumerate(ks)}
+
+
+def test_buy_needs_five_reasons_and_watch_conversions_too(desk, monkeypatch):
+    # Jack Dec 11 9:49 AM CT "make them off of 5 or 10 different reasons, not just it was busy in the first minute"
+    ai = _live_ai(desk, monkeypatch, [dict(BUY50, value=60, reasons=_reasons(4))])
+    ai._entry(dict(COIN, _src={"signal": "watch_entry"}), {"coin": {}})
+    assert not ai.state["open"] and ai.pipe.get("few_reasons") == 1
+    ai2 = _live_ai(desk, monkeypatch, [dict(BUY50, value=60, reasons=_reasons(6))])
+    ai2._entry(dict(COIN, mint="Six6reasonspump", _src={"signal": "watch_entry"}), {"coin": {}})
+    p = list(ai2.state["open"].values())[0]
+    assert p["src"]["reasons"] == 6 and p["src"]["reasons_miss"]
+    ai2.state["open"].clear()
+    ai2._save()
+    w = {"action": "WATCH", "value": 37, "story_score": 30, "watch_for": "higher low", "rules_used": [], "reason": "maybe",
+         "reasons": _reasons(4)}
+    ai3 = _live_ai(desk, monkeypatch, [w])
+    ai3._entry(dict(COIN, mint="Four4w35coinpump", pair_age_min=40.0, _src={"signal": "watch_entry"}), {"coin": {}})
+    assert not ai3.state["open"] and ai3.pipe.get("watch35") is None   # watch35 needs 5 reasons
+    ai4 = _live_ai(desk, monkeypatch, [dict(w, value=44)])
+    ai4._entry(dict(COIN, mint="Four4w40coinpump", pair_age_min=40.0, _src={"signal": "watch_entry"}), {"coin": {}})
+    assert not ai4.state["open"] and ai4.pipe.get("watch40") is None   # watch40 too
+    ai5 = _live_ai(desk, monkeypatch, [dict(w, value=44, reasons=_reasons(6))])
+    ai5._entry(dict(COIN, mint="Six6w40coinpump", pair_age_min=40.0, _src={"signal": "watch_entry"}), {"coin": {}})
+    assert ai5.pipe.get("watch40") == 1                                # 6 reasons: converts as before
