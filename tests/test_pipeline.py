@@ -363,6 +363,23 @@ def test_two_sided_watch_look_gets_the_confidence_note(desk, monkeypatch):
     assert "TWO-SIDED ENTRY IS ON" in json.dumps(ai.client.calls[0]) and tok["_src"]["two_sided"]
 
 
+def test_pnl_template_ring_gets_a_half_size_note_and_surge30_is_logged(desk, monkeypatch):
+    # Grok #8 00:22Z: CUP -3.81 was a caller ring of '$38K -> 81K, 2X' posts; surge30 = 30 s / 5m SOL bought, log only
+    ai = _live_ai(desk, monkeypatch, [
+        {"action": "BUY", "value": 50, "setup": "floor", "story_score": 30, "mode": "flip", "size_pct": 4,
+         "exit_plan": "sell all into the first push", "watch_for": "", "rules_used": [], "reason": "ok"}])
+    monkeypatch.setattr(A, "tape_view", lambda d, m, now=None: dict(
+        TAPE, **{"30s": {"buyers": 8, "sellers": 4, "sol_bought": 5.0, "sol_sold": 2.0}}))
+    texts = ["@a: $38K \u2192 81K, 2X", "@b: called at 20k -> 60k", "@c: 3x already", "@d: gm"]
+    tok = dict(COIN, _src={"signal": "watch_entry"}, _x_pre={"heat": 1, "authors": 4, "posts": 4, "texts": texts,
+                                                              "news_domains": []})
+    ai._entry(tok, {"coin": {}, "note": "watched"})
+    assert "CALLER-RING PNL TEMPLATES" in json.dumps(ai.client.calls[0]) and tok["_src"]["pnl_ring"] == 3
+    assert tok["_src"]["surge30"] > 0
+    # two template authors is not a ring
+    assert len(A._pnl_ring_authors(texts[:2] + ["@d: gm", "@e: 0x12ab contract"])) == 2
+
+
 def test_buy_at_40_to_49_opens_small_and_39_does_not(desk, monkeypatch):
     # Jack Dec 10 4:47 / 5:09 PM CT "more trades ... take risk with confidence": 40-49 + setup = smallest size; under 40 = low conviction
     ai = _live_ai(desk, monkeypatch, [
