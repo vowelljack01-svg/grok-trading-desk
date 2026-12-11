@@ -1794,6 +1794,15 @@ class AITrader:
             # the coin's own website is not news (Grok #8 14:35Z)
             wd_ = tok["website"].lower().split("//", 1)[-1].split("/", 1)[0].removeprefix("www.")
             xs_ = dict(xs_, news_domains=[d for d in xs_["news_domains"] if d != wd_])
+        if (xs_ and xs_.get("scam_domains") and self.cfg.get("scam_x_block", True)
+                and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
+            # SCAM PROMO (PINO Dec 11 14:31Z): X posts push wallet-drainer "check your reward" pages dressed as gmgn/pump.fun
+            # (gmgncomactiv.top, pumq-live.pro, pumpfun-christmas-reward.onrender.com). A coin shilled with phishing links is a
+            # scam operation, a rug mechanic like a fake pool, so it is refused before the AI is asked (no spend).
+            log.info("AI_SCAM_X %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"),
+                                                 "domains": list(xs_.get("scam_domains") or [])[:5]}))
+            self._nope("scam_x")
+            return
         tok["_x0"] = xs_   # the X read at this look: a pass's watch fires again if the story builds from here (#268)
         snap["story"] = {"name": tok.get("name"), "symbol": tok.get("symbol"), "socials": tok.get("socials"),
                          "website": tok.get("website"), "dex_paid": bool(tok.get("dex_paid")), "boosts": tok.get("boosts"),
@@ -2246,6 +2255,11 @@ class AITrader:
             size_pct = min(size_pct, int(fl_.get("small_size_pct", 4)))
             if isinstance(tok.get("_src"), dict):
                 tok["_src"]["entry_flags_cap"] = True
+        # SMALLEST MEANS SMALLEST (puchi Dec 11 14:36Z: value 48 was capped to 4%, then 5 bot-template X authors sized it
+        # back up to 5% = $25, the morning's biggest bet on its weakest call, -$7.84).
+        small_cap_ = (not manual_) and (val_ < int(fl_.get("small_value", 50))
+                                        or len(tok.get("_eflags") or []) >= int(self.cfg.get("entry_flags_watch", 2))
+                                        or other_curve(tok, self.cfg.get("rug_screen")))
         plan = "flip"   # one way to trade (Jack Dec 9 5:10 PM CT): half at +15%, trail the rest
         # X HEAT (Grok #8 16:41Z, 557 desk trades, both halves): "hot" CA talk -$0.09/trade vs -$0.63 for the rest; X may only
         # ADD size or hold time, never be the reason to skip, so it is read only after a BUY (keeps the X spend small).
@@ -2255,6 +2269,8 @@ class AITrader:
             # CALLER-RING TALK (Grok #8 Dec 10 02:23Z): hot_unverified X = 9 trades -$57.56 on rug99 (Cupsey x3, DEKO, QEPE,
             # UPDUCK), the worst X bucket. Not a skip: half size.
             half.append("hot_unverified X")
+        elif small_cap_:
+            pass   # a smallest-size buy (value under 50, 2+ red flags, other launchpad) stays smallest: X never sizes it back up
         elif (xh and str(xh.get("heat", "")).startswith("hot")) or (xh and int(xh.get("authors") or 0) >= 5):
             # X size-up: "hot" talk, or 5+ distinct authors (Grok #8 Dec 10 12:04Z: 5+ authors -$0.91/trade n73 vs 0-4
             # -$2.36 n38). Size-up only; zero X is never a penalty (Jack).
@@ -2695,7 +2711,7 @@ class AITrader:
             xr = xread.early_authors(tok["mint"], time.time() - (age + 120) * 60, cfg)
             if not xr:
                 return None
-            return {k: xr.get(k) for k in ("heat", "last5", "peak5", "posts", "authors", "new_10m", "texts", "news_domains",
+            return {k: xr.get(k) for k in ("heat", "last5", "peak5", "posts", "authors", "new_10m", "texts", "news_domains", "scam_domains",
                                            "first_post_min_ago")}
         except Exception:
             log.exception("ai x read failed")

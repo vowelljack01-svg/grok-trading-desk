@@ -22,6 +22,20 @@ _LOCK = threading.Lock()
 _SPEND = {"month": None, "tweets": 0}
 
 
+
+# SCAM LINKS (PINO Dec 11 14:31Z: X posts linked gmgncomactiv.top, pumq-live.pro, pumpfun-christmas-reward.onrender.com -
+# wallet-drainer "check your reward" pages dressed as gmgn/pump.fun). Those were counted as NEWS links, which made the coin a
+# "news coin" to the AI. A lookalike of a trading site or a reward/claim page is a scam promo, never news.
+_SCAM_BRANDS = ("gmgn", "pumpfun", "pump-fun", "pumq", "pumpf", "phantom", "jupiter", "jup-", "raydium", "dexscreener",
+                "dexscrener", "solscan", "axiom", "bullx", "photon", "birdeye", "solana-", "metamask", "rugcheck")
+_SCAM_WORDS = ("reward", "claim", "airdrop", "giveaway", "checker", "eligib", "bonus", "free-sol", "drop-")
+
+
+def scam_domain(dom):
+    """True when a linked domain looks like a phishing/drainer page (brand lookalike or reward/claim page)."""
+    d = str(dom or "").lower()
+    return bool(d) and (any(b in d for b in _SCAM_BRANDS) or any(w in d for w in _SCAM_WORDS))
+
 def enabled():
     return bool(os.environ.get("TWITTERAPI_KEY"))
 
@@ -206,15 +220,15 @@ def early_authors(mint, since_ts, cfg=None, fetch=None, now=None, until_ts=None)
              "photon-sol.tinyastro.io", "axiom.trade", "bullx.io", "jup.ag", "raydium.io", "t.co", "dextools.io",
              "geckoterminal.com", "coingecko.com", "telegram.org", "telegram.me", "coinmarketcap.com", "rugcheck.xyz",
              "linktr.ee", "pump.fun", "solana.com", "phantom.app", "bonk.fun", "letsbonk.fun")
-    news = set()
+    news, scam = set(), set()
     for tw in tweets:
         for u in ((tw.get("entities") or {}).get("urls") or []):
             url = str(u.get("expanded_url") or u.get("url") or "").lower()
             dom = url.split("//", 1)[-1].split("/", 1)[0].removeprefix("www.")
             if dom and not any(dom == k or dom.endswith("." + k) for k in skip_):
-                news.add(dom)
+                (scam if scam_domain(dom) else news).add(dom)
     first_ts = min(first.values()) if first else None
-    out = {"texts": texts, "news_domains": sorted(news)[:5],
+    out = {"texts": texts, "news_domains": sorted(news)[:5], "scam_domains": sorted(scam)[:5],
            "first_post_min_ago": round((end - first_ts) / 60, 1) if first_ts else None, "heat": heat, "heat_complete": bool(window_covered), "last5": last5, "peak5": peak5, "authors": len(handles), "posts": len(tweets), "more": bool(d.get("has_next_page")), "sample": handles[:8],
            "new_10m": new10, "retweets": sum(1 for tw in tweets if tw.get("retweeted_tweet")), "rt_origs": len(orig - {None}), "growth_ok": bool(window_covered), "pages": pages}
     with _LOCK:
