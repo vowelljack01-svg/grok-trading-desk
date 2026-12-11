@@ -1973,6 +1973,22 @@ class AITrader:
                     self.skipped_vertical[tok["mint"]] = orig_sv
             return
         m_ = tok["mint"]
+        try:
+            wv_ = int(out.get("value")) if out.get("value") is not None else 0
+        except (TypeError, ValueError):
+            wv_ = 0
+        if (out.get("action") == "WATCH" and self.cfg.get("watch40_buy", True) and wv_ >= int(self.cfg.get("watch40_min", 40))
+                and len(efl_) < int(self.cfg.get("entry_flags_watch", 2))
+                and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
+            # WATCH AT 40+ BUYS SMALL (Jack Dec 10 7:32 PM CT "No trades?", card): the AI rated coins 35-48 and said WATCH
+            # on nearly every look. Confidence study (79 valued calls): watch at 40-49 went good 4 of 6; passes under 40
+            # were right ~4 of 5. A WATCH at value 40+ without 2+ red flags opens at the smallest size and stays graded
+            # (src.watch40, net $ by CT day). Flip off: ai_trader.watch40_buy.
+            out = dict(out, action="BUY", mode="flip",
+                       setup=str(out.get("setup") or "").strip() or ("AI watch at value %d: %s" % (wv_, str(out.get("watch_for") or out.get("reason") or "")[:150])))
+            if isinstance(tok.get("_src"), dict):
+                tok["_src"]["watch40"] = wv_
+            self._pipe("watch40")
         watching = m_ in self.state["watch"]
         if out.get("action") == "WATCH":
             with self.lock:
