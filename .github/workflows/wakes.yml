@@ -1,0 +1,46 @@
+name: wakes
+# Wake feed (Jack Dec 11 9:46 AM CT): every losing trade, big missed runner and impossible number wakes the Claude build
+# thread. The bot queues events at /api/wakes; this job posts any new ones as one comment on the wake PR (vars.WAKE_PR),
+# keeping its cursor in the last comment. Skips when the bot posts directly (GH_WAKE_TOKEN set in Railway).
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+permissions:
+  issues: write
+  pull-requests: write
+concurrency:
+  group: wakes
+  cancel-in-progress: false
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: post new wake events
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ vars.WAKE_PR || '370' }}
+          HOST: https://grok-trading-desk-production-fa6102be.up.railway.app
+        run: |
+          set -euo pipefail
+          [ -n "$PR" ] || { echo "no WAKE_PR"; exit 0; }
+          last=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" --jq '[.[] | select(.body | contains("wake-cursor="))] | last | .body // ""' | grep -o 'wake-cursor=[0-9.]*' | cut -d= -f2 || true)
+          after=${last:-$(( $(date +%s) - 900 ))}
+          curl -fsS --max-time 20 "$HOST/api/wakes?after=$after" -o w.json || { echo "bot unreachable"; exit 0; }
+          python3 - <<'PY'
+          import json, time
+          d = json.load(open("w.json"))
+          ev = d.get("events") or []
+          if d.get("direct") or not ev:
+              print("nothing to post", d.get("direct"), len(ev)); raise SystemExit
+          n = {}
+          for e in ev: n[e["kind"]] = n.get(e["kind"], 0) + 1
+          lines = ["WAKE: " + ", ".join(f"{v} {k}" for k, v in sorted(n.items())) + ". Review each, replay, ship the fix if the evidence holds.", ""]
+          for e in ev[:40]:
+              lines.append(f"- [{e['kind']}] {time.strftime('%H:%MZ', time.gmtime(e['ts']))} {e['text']}")
+          if len(ev) > 40: lines.append(f"- ...and {len(ev) - 40} more")
+          lines += ["", f"<!-- wake-cursor={max(e['ts'] for e in ev):.3f} -->"]
+          open("body.md", "w").write("\n".join(lines))
+          PY
+          [ -f body.md ] && gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@body.md --jq .html_url || true

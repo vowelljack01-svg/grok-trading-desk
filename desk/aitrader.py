@@ -24,6 +24,7 @@ import time
 
 from . import clock
 from . import pricecheck
+from . import wakes
 
 log = logging.getLogger("desk.aitrader")
 
@@ -940,6 +941,7 @@ class AITrader:
                                              "top_never": sorted(out["never"], key=lambda r: -r["run_pct"])[:8]}))
         for r in out["never"]:
             log.info("COVERAGE_MISS %s", json.dumps(r))
+            wakes.on_miss(r)
         return out
 
     def pipe_check(self, now=None):
@@ -981,6 +983,7 @@ class AITrader:
         log.info("PIPE_CHECK %s", json.dumps({"min": round(every / 60), "stages": pc, "alerts": [a[0] for a in alerts]}))
         for k, text in alerts:
             log.warning("PIPE_ALERT %s", json.dumps({"kind": k, "text": text}))
+            wakes.on_alert(k, text)
             if now - self._pipe_alert_t.get(k, 0) >= 3600 and self.cfg.get("pipe_alert_telegram", True):
                 self._pipe_alert_t[k] = now   # at most one phone alert per kind per hour
                 self._notify(f"🛠 PIPE ALERT {k}: {text[:160]} (Claude is on it)")
@@ -3758,6 +3761,10 @@ class AITrader:
             self.state["closed"] = (self.state["closed"] + [row])[-2000:]
             self._save()
         log.info("AI_CLOSE %s", json.dumps(row))
+        try:   # WAKES: a loss or impossible number wakes the build thread (Jack Dec 11 9:46 AM CT)
+            wakes.on_close(row)
+        except Exception:
+            pass
         if row.get("quarantined"):
             with self.lock:
                 self.exit_log.append({"mint": m, "symbol": row["symbol"], "t": time.time(), "px": px, "reason": reason[:40],
@@ -3946,6 +3953,7 @@ class AITrader:
         log.warning("AI_CLOSE_QUARANTINE %s", json.dumps({"id": r.get("id"), "symbol": r.get("symbol"), "reasons": reasons,
                                                           "fake_pnl_usd": fake, "entry_px": r.get("entry_px"),
                                                           "exit_px": r.get("exit_px"), "mfe_pct": r.get("mfe_pct")}))
+        wakes.on_close(r)   # quarantined -> 'impossible' wake (deduped by id)
 
     def audit_book(self):
         """SELF-CHECK every status tick: any closed row not yet audited (older code, restored state) goes through
@@ -3982,6 +3990,7 @@ class AITrader:
                          exit_reason="VOID fake print: " + str(r.get("exit_reason") or "")[:150])
                 self.state["cash"] = round(float(self.state.get("cash") or 0) - fake, 4)
                 log.info("AI_CLOSE_VOID %s", json.dumps({"id": r["id"], "symbol": r.get("symbol"), "fake_pnl_usd": fake}))
+                wakes.on_void(r["id"], r.get("symbol"), fake)
         # PX SUSPECT (Grok #8 09:55Z): sol_usd came from a swap-vs-quote median that ran 5-19% high until the Coinbase
         # ticker (#344, 09:24Z Dec 11). Live-tick takes from Dec 10 21:57Z on were marked on inflated stream USD prices:
         # 17 of 29 checked sat above the GeckoTerminal minute high (median +18%), ~$40 of $86 overstated. Not voided:

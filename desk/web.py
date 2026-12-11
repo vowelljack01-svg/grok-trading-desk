@@ -331,6 +331,15 @@ def make_handler(desk):
                         bd = json.loads(ent[1]) if ent and time.time() - ent[0] < 60 else json.loads(json.dumps(simple.board(desk), default=str))
                         return json.dumps(brief.build(desk, board=bd), default=str)
                     return self._send(200, _cached("brief", _b, 15.0))
+                if path == "/api/wakes":   # wake feed for the build thread (Jack Dec 11 9:46 AM CT)
+                    from . import wakes
+                    from urllib.parse import urlparse, parse_qs
+                    after = (parse_qs(urlparse(self.path).query).get("after") or ["0"])[0]
+                    try:
+                        after = float(after)
+                    except ValueError:
+                        after = 0.0
+                    return self._send(200, json.dumps(wakes.api(after)))
                 if path == "/full":
                     return self._send(200, PAGE, "text/html; charset=utf-8")
                 if path == "/api/ai_trades":   # read-only AI book for Grok's per-trade studies (Grok #8 Dec 10 01:51Z)
