@@ -3999,11 +3999,33 @@ class AITrader:
                                                           "exit_px": r.get("exit_px"), "mfe_pct": r.get("mfe_pct")}))
         wakes.on_close(r)   # quarantined -> 'impossible' wake (deduped by id)
 
+    def _restore_unauditable(self):
+        """Undo the Dec 11 13:57Z quarantine of real old closes that only lacked price fields (once per row)."""
+        n = 0
+        for r in self.state.get("closed") or []:
+            if r.get("quarantined") == ["bad_price_fields"] and r.get("voided"):
+                pnl = float(r.get("fake_pnl_usd") or 0)
+                size = float(r.get("size_usd") or 0)
+                r.update(voided=False, pnl_usd=pnl, pnl_pct=round(pnl / size * 100, 2) if size else 0.0,
+                         exit_reason=str(r.get("exit_reason") or "").replace("QUARANTINE (bad_price_fields): ", "", 1),
+                         unauditable=True)
+                r.pop("quarantined", None)
+                r.pop("fake_pnl_usd", None)
+                if "pnl_usd_rug99" in r and not r["pnl_usd_rug99"]:
+                    r["pnl_usd_rug99"] = pnl
+                self.state["cash"] = round(float(self.state.get("cash") or 0) + pnl, 4)
+                n += 1
+        if n:
+            log.info("AI_UNQUARANTINE %s", json.dumps({"rows": n}))
+        return n
+
     def audit_book(self):
         """SELF-CHECK every status tick: any closed row not yet audited (older code, restored state) goes through
         pricecheck.audit_close; impossible rows are quarantined so nobody has to spot them on the board."""
         n = 0
         with self.lock:
+            if self._restore_unauditable():
+                self._save()
             for r in self.state.get("closed") or []:
                 if r.get("audited") or r.get("voided"):
                     continue

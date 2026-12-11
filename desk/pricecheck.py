@@ -33,10 +33,12 @@ def _f(v, d=0.0):
 def audit_close(r):
     """Reasons a closed trade row is impossible (empty list = looks real)."""
     e, x = _f(r.get("entry_px")), _f(r.get("exit_px"))
-    if e <= 0 or x <= 0:
-        return ["bad_price_fields"]
-    out = []
     size, pnl = _f(r.get("size_usd")), _f(r.get("pnl_usd"))
+    if e <= 0 or x <= 0:
+        # UNAUDITABLE, NOT FAKE (Dec 11 13:57Z: ~250 real Dec 9-10 closes written before entry_px/exit_px existed were
+        # quarantined, ~+$106 dropped from history). No price fields = only the $ sanity check applies.
+        return ["pnl_impossible"] if size > 0 and (pnl < -size - 0.05 or pnl > 20 * size) else []
+    out = []
     mv = (x / e - 1) * 100
     mfe = _f(r.get("mfe_pct") if r.get("mfe_pct") is not None else r.get("high_pct"))
     held_s = _f(r.get("held_min")) * 60
