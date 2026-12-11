@@ -255,12 +255,18 @@ def build_token(mint, pairs, now_ms=None):
         stage, best = "graduated", max(pairs, key=liq)   # other Solana AMM (revival universe only)
     else:
         return None
+    # PUMPSWAP POOL FOR THE TAPE (Dec 11 audit, Jack "more trades"): the best pool can be a bigger Raydium/Meteora pool added
+    # after graduation; the pump.fun stream only sees PumpSwap swaps, so mapping the best pair left these coins with "no live
+    # tape" forever (SHRINCS, POF, CallPool: 191 rug-screen blocks in 40 min). The SOL-quoted PumpSwap pair is kept for the
+    # stream's pool -> mint map; marks and quotes still come from the best pair.
+    ps = [p for p in pairs if p.get("dexId") == "pumpswap" and (p.get("quoteToken") or {}).get("symbol") == "SOL"]
+    ps_pair = max(ps, key=liq).get("pairAddress") if ps else None
     pc = lambda k: _f((best.get("priceChange") or {}).get(k))
     vol = lambda k: _f((best.get("volume") or {}).get(k), 0.0)
     tx = lambda w, s: int(((best.get("txns") or {}).get(w) or {}).get(s, 0) or 0)
     return {
         "mint": mint, "symbol": (best["baseToken"].get("symbol") or "?")[:12], "name": (best["baseToken"].get("name") or "?")[:30],
-        "stage": stage, "dex": best.get("dexId"), "pair": best.get("pairAddress"),
+        "stage": stage, "dex": best.get("dexId"), "pair": best.get("pairAddress"), "pumpswap_pair": ps_pair,
         "quote_mint": (best.get("quoteToken") or {}).get("address"), "quote_sym": (best.get("quoteToken") or {}).get("symbol"),
         "url": best.get("url") or f"https://dexscreener.com/solana/{best.get('pairAddress')}",
         "origin": ev, "price_usd": _f(best.get("priceUsd")), "mcap": _f(best.get("marketCap")) or _f(best.get("fdv")),

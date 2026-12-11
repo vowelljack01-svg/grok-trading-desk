@@ -177,3 +177,24 @@ def test_one_pool_per_mint_old_pair_stops_feeding_price(tmp_path):
     assert (sm.led.mints.get("M") or {}).get("px") is None
     sm.handle([{"ev": "trade", "venue": "amm", "pool": "POOL_B", "user": "W", "buy": True, "sol": 0.01, "tok": 1.0, "px": 0.007}])
     assert sm.led.mints["M"]["px"] == 0.007
+
+
+def test_pumpswap_pool_feeds_the_tape_when_best_pool_is_elsewhere(tmp_path):
+    # Dec 11 audit: SHRINCS/POF/CallPool were "no live tape" (191 rug blocks in 40 min): the best pool was not on
+    # PumpSwap, so the stream's PumpSwap swaps had no mint to land on
+    from desk import data
+    from desk.db import DB
+    mint = "Shr1ncs111111111111111111111111111111pump"
+    pairs = [{"chainId": "solana", "dexId": "meteora", "pairAddress": "MET_POOL", "baseToken": {"address": mint, "symbol": "S"},
+              "quoteToken": {"address": "So11111111111111111111111111111111111111112", "symbol": "SOL"},
+              "liquidity": {"usd": 90000}, "priceUsd": "1.0"},
+             {"chainId": "solana", "dexId": "pumpswap", "pairAddress": "PS_POOL", "baseToken": {"address": mint, "symbol": "S"},
+              "quoteToken": {"address": "So11111111111111111111111111111111111111112", "symbol": "SOL"},
+              "liquidity": {"usd": 30000}, "priceUsd": "1.0"}]
+    t = data.build_token(mint, pairs)
+    assert t["pair"] == "MET_POOL" and t["pumpswap_pair"] == "PS_POOL"
+    d = types.SimpleNamespace(db=DB(url="", sqlite_path=str(tmp_path / "p.sqlite3")))
+    sm = SmartMoney(d, {})
+    sm.on_scan({mint: t})
+    sm.handle([{"ev": "trade", "venue": "amm", "pool": "PS_POOL", "user": "W", "buy": True, "sol": 0.5, "tok": 1.0, "px": 0.007}])
+    assert sm.led.mints[mint]["px"] == 0.007

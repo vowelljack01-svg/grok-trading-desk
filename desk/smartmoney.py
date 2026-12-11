@@ -559,6 +559,10 @@ class SmartMoney:
                         self.pool_mint.pop(old, None)
                     mp[m] = t["pair"]
                     self.pool_mint[t["pair"]] = m
+                    psp = t.get("pumpswap_pair")
+                    if psp and psp != t["pair"]:
+                        # best pool is not on PumpSwap: also map the coin's PumpSwap pool so the stream gives it a tape
+                        self.pool_mint[psp] = m
                 if t.get("liq_usd"):
                     self.liq_usd[m] = t["liq_usd"]
                 if t.get("price_usd"):

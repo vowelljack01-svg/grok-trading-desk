@@ -851,7 +851,8 @@ class AITrader:
         each never-called runner. The stream sees every curve trade, so 'never' is a real gap in the call feed."""
         now = time.time() if now is None else now
         every = float(self.cfg.get("coverage_s", 1800))
-        if now - self._cov_t < every:
+        # on the clock (:00/:30), not 30 min after start: tonight's deploys every ~20 min meant COVERAGE never logged
+        if int(now // every) == int(self._cov_t // every):
             return None
         since, self._cov_t = self._cov_t, now
         sm = getattr(self.desk, "smart", None)
