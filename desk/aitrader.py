@@ -214,6 +214,13 @@ ENTRY_SCHEMA = {"type": "object", "properties": {
     "mode": {"type": "string", "enum": ["flip", "conviction_hold"], "description": "flip = quick flip into buy pressure; "
              "conviction_hold = strong story that hasn't run yet: hold for 2-4x through normal dips while the story is alive"},
     "story_why": {"type": "string", "description": "one line: new or done before? news/meta tie-in? funny? already ran?"},
+    "meme_score": {"type": "integer", "description": "0-100, WHAT A GOOD MEME LOOKS LIKE (Jack Dec 11 2:20 PM CT): look at "
+                   "the PICTURE (attached when we have it: is it clean, funny, recognizable, made with care, or a lazy "
+                   "stock/AI/copy image?), the name and ticker (catchy, funny, easy to say and meme?), the creator's "
+                   "description, dex_paid (someone paid = commitment), and whether real people are talking about it "
+                   "(organic posts, not caller templates; a burst of posts at the top is a sell signal, not a buy). 70+ = "
+                   "a meme people will want to hold and share. No picture = judge the rest, don't punish it."},
+    "meme_why": {"type": "string", "description": "one line: picture, name, funny or not, talk, dex paid"},
     "playbook": {"type": "object", "description": "JACK'S ENTRY PLAYBOOK, one honest yes/no each: idea_new = the idea "
                  "has not been done before (see idea_history); x_good = X sentiment is real and positive (not caller-ring "
                  "templates); little_move = a little price action, not already run; floor = a good floor holding; "
@@ -233,7 +240,8 @@ ENTRY_SCHEMA = {"type": "object", "properties": {
     "setup": {"type": "string", "description": "BUY only: the basis for this trade in one line (story/talk + what the chart "
               "and buyers are doing). 'buyers arriving, no rug signs' is not a setup. Empty otherwise"},
     "reason": {"type": "string"}},
-    "required": ["action", "size_pct", "watch_for", "rules_used", "value", "exit_plan", "story_score", "mode", "story_why", "setup",
+    "required": ["action", "size_pct", "watch_for", "rules_used", "value", "exit_plan", "story_score", "mode", "story_why",
+                 "meme_score", "meme_why", "setup",
                  "playbook", "reasons", "reason"], "additionalProperties": False}
 
 HOLD_SCHEMA = {"type": "object", "properties": {
@@ -2124,7 +2132,40 @@ class AITrader:
         if notes_:
             snap["size_notes"] = notes_
         self._pipe("ai_asked")
-        out = self._call(nudge + "Candidate coin (JSON). BUY or SKIP?\n" + json.dumps(snap, default=str), ENTRY_SCHEMA)
+        # MEME READ (Jack Dec 11 2:20 PM CT "the name, the picture, if Dex is paid, if people are talking, if it's funny"):
+        # the token picture goes to the AI as an image + the creator's description. Input only, never a gate.
+        img_ = None
+        if self.cfg.get("meme_read", True):
+            try:
+                from . import memeread
+                mr_ = memeread.read(self.desk, tok) or {}
+            except Exception as e:
+                mr_ = {}
+                log.info("AI_MEME_READ_FAIL %s", str(e)[:120])
+            img_ = mr_.get("image")
+            st_ = snap.get("story") if isinstance(snap.get("story"), dict) else None
+            if st_ is not None:
+                st_["picture"] = "attached above" if img_ else "not available"
+                if mr_.get("description"):
+                    st_["description"] = mr_["description"]
+            if img_ and isinstance(tok.get("_src"), dict):
+                tok["_src"]["meme_img"] = True
+        text_ = nudge + "Candidate coin (JSON). BUY or SKIP?\n" + json.dumps(snap, default=str)
+        content_ = ([{"type": "image", "source": {"type": "base64", "media_type": img_["media_type"], "data": img_["data"]}},
+                     {"type": "text", "text": "The coin's picture is above.\n" + text_}] if img_ else text_)
+        try:
+            out = self._call(content_, ENTRY_SCHEMA)
+        except Exception as e:
+            if not img_:
+                raise
+            # a picture the API won't take never costs us the ask: retry once on text alone
+            log.info("AI_MEME_IMG_REJECTED %s", json.dumps({"symbol": tok.get("symbol"), "err": str(e)[:120]}))
+            img_ = None
+            if isinstance(tok.get("_src"), dict):
+                tok["_src"].pop("meme_img", None)
+            out = self._call(text_, ENTRY_SCHEMA)
+        if out and out.get("meme_score") is not None and isinstance(tok.get("_src"), dict):
+            tok["_src"]["meme_score"] = out.get("meme_score")   # graded: net $ by meme_score at the buy
         if not out:
             self._nope("ai_failed")
             if orig_sv:   # failed call (timeout/API/bad JSON) keeps the re-offer queued (Grok #8 17:48Z)
@@ -2264,7 +2305,7 @@ class AITrader:
                 self._pipe("sa_watch")   # Grok 17:44Z: if these climb without buys, the note becomes "size small" only
             log.info("AI_WATCH %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "look": (w or {}).get("looks", 0),
                                                 "sellers_ahead": tok.get("_sellers_ahead"),
-                                                "value": out.get("value"), "story_score": out.get("story_score"),
+                                                "value": out.get("value"), "story_score": out.get("story_score"), "meme_score": out.get("meme_score"),
                                                 "reasons": (tok.get("_src") or {}).get("reasons"),
                                                 "reasons_miss": (tok.get("_src") or {}).get("reasons_miss"),
                                                 "watch_for": out.get("watch_for", "")[:160], "reason": out.get("reason", "")[:200]}))
@@ -2282,7 +2323,7 @@ class AITrader:
                     w["why"] = str(out.get("reason") or "")[:200]
             if keep:
                 log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "watched": 1, "kept": 1,
-                                                   "value": out.get("value"), "story_score": out.get("story_score"),
+                                                   "value": out.get("value"), "story_score": out.get("story_score"), "meme_score": out.get("meme_score"),
                                                    "reasons": (tok.get("_src") or {}).get("reasons"),
                                                    "reason": out.get("reason", "")[:240]}))
                 self._mark("ai_skip_kept")
@@ -2295,7 +2336,7 @@ class AITrader:
                                                  "worst_pct": (w or {}).get("lo")}))
             if out.get("action") != "BUY":
                 log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "watched": 1,
-                                                   "value": out.get("value"), "story_score": out.get("story_score"),
+                                                   "value": out.get("value"), "story_score": out.get("story_score"), "meme_score": out.get("meme_score"),
                                                    "reasons": (tok.get("_src") or {}).get("reasons"),
                                                    "reason": out.get("reason", "")[:240]}))
                 self._mark("ai_skip")
@@ -2311,7 +2352,7 @@ class AITrader:
                     if len(self.skipped_vertical) > 2000:
                         self.skipped_vertical.clear()
             log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "src": tok.get("_src"),
-                                               "value": out.get("value"), "story_score": out.get("story_score"),
+                                               "value": out.get("value"), "story_score": out.get("story_score"), "meme_score": out.get("meme_score"),
                                                "reoffer": int(reoffer),
                                                "dev_net_sol": _dev_net(snap.get("live_tape")),
                                                "reason": out.get("reason", "")[:240]}))

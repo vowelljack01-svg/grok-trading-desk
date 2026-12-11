@@ -60,10 +60,13 @@ def parse_event(raw):
                     "buy": bool(raw[56]), "user": b58(raw[57:89]), "ts": float(ts), "liq_sol": rsr / 1e9,
                     "px": (vsr / 1e9) / (vtr / 1e6) if vtr else None}
         if name == "CreateEvent":
-            o = 8
+            o, strs = 8, []
             for _ in range(3):
-                _, o = _bstr(raw, o)
-            return {"ev": "create", "mint": b58(raw[o:o + 32]), "user": b58(raw[o + 64:o + 96])}
+                v, o = _bstr(raw, o)
+                strs.append(v)
+            # name, symbol, metadata uri (the uri carries the token picture + description for the AI's meme read)
+            return {"ev": "create", "mint": b58(raw[o:o + 32]), "user": b58(raw[o + 64:o + 96]),
+                    "name": strs[0][:64], "symbol": strs[1][:24], "uri": strs[2][:300]}
         if name in ("BuyEvent", "SellEvent") and len(raw) >= 184:
             u = struct.unpack_from("<q13Q", raw, 8)
             base, quote = u[1] / 1e6, u[7] / 1e9    # base_amount_out/in (token, 6 dp), quote_amount_in/out (SOL)
@@ -114,6 +117,8 @@ class Ledger:
     def on_create(self, ev, ts):
         st = self.mint(ev["mint"], ts)
         st["create"], st["dev"] = ts, ev["user"]
+        if ev.get("uri"):
+            st["uri"] = ev["uri"]
         self.devs.add(ev["user"])
         if len(self.devs) > 200000:
             self.devs.clear()

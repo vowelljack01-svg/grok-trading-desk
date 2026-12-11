@@ -96,3 +96,12 @@ def _no_builtin_rollover(monkeypatch):
     """The one-off built-in round-6 -> round-7 rollover is exercised only by its own test."""
     from desk import rounds
     monkeypatch.setattr(rounds, "BUILTIN_ROLLOVERS", {})
+
+
+@pytest.fixture(autouse=True)
+def _no_meme_network(monkeypatch):
+    """The meme read (token picture + description) never touches the network in tests."""
+    from desk import memeread
+    monkeypatch.setattr(memeread, "_get_json", lambda *a, **k: None)
+    monkeypatch.setattr(memeread, "_get_image", lambda *a, **k: None)
+    memeread._CACHE.clear()
