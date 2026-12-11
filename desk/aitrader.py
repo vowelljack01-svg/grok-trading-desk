@@ -2127,6 +2127,20 @@ class AITrader:
             tok["_src"]["reasons"] = rs_yes_
             tok["_src"]["reasons_miss"] = [k for k in REASON_KEYS if rs_.get(k) is not True]
         rs_ok_ = rs_yes_ is None or rs_yes_ >= int(self.cfg.get("reasons_convert", 5))
+        try:
+            mc_r_ = float(tok.get("mcap") or 0)
+        except (TypeError, ValueError):
+            mc_r_ = 0.0
+        if rs_ and tok.get("stage") == "bonding_curve" and 0 < mc_r_ < float(self.cfg.get("reasons_micro_mcap", 15000)):
+            # MICRO CURVE COINS COUNT TAPE REASONS (Grok #8 15:57Z pushback): on a $3-15k coin minutes old, story, X talk and
+            # hold_reason are almost always 'no', so 5-of-9 makes zero X an indirect gate (Jack: X only adds). Count only
+            # floor, buyers_leading, wallets_clean, volume_live, not_pumped (pool_ok counts yes: curve liq is 0): 3 of 5
+            # with buyers_leading, or 4 of 5. Story/X still raise size or hold. src.reasons_tape logged for the grade.
+            tk_ = sum(1 for k in ("floor", "buyers_leading", "wallets_clean", "volume_live", "not_pumped") if rs_.get(k) is True)
+            if isinstance(tok.get("_src"), dict):
+                tok["_src"]["reasons_tape"] = tk_
+            rs_ok_ = tk_ >= 4 or (tk_ >= 3 and rs_.get("buyers_leading") is True)
+            rs_yes_ = max(rs_yes_, int(self.cfg.get("reasons_buy", 5))) if rs_ok_ else min(rs_yes_, int(self.cfg.get("reasons_buy", 5)) - 1)
         if (out.get("action") == "WATCH" and self.cfg.get("watch40_buy", True) and wv_ >= int(self.cfg.get("watch40_min", 40))
                 and w40_wait_ and len(efl_) < int(self.cfg.get("entry_flags_watch", 2))
                 and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
@@ -2202,6 +2216,8 @@ class AITrader:
             log.info("AI_WATCH %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "look": (w or {}).get("looks", 0),
                                                 "sellers_ahead": tok.get("_sellers_ahead"),
                                                 "value": out.get("value"), "story_score": out.get("story_score"),
+                                                "reasons": (tok.get("_src") or {}).get("reasons"),
+                                                "reasons_miss": (tok.get("_src") or {}).get("reasons_miss"),
                                                 "watch_for": out.get("watch_for", "")[:160], "reason": out.get("reason", "")[:200]}))
             self._mark("ai_watch")
             return
@@ -2218,6 +2234,7 @@ class AITrader:
             if keep:
                 log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "watched": 1, "kept": 1,
                                                    "value": out.get("value"), "story_score": out.get("story_score"),
+                                                   "reasons": (tok.get("_src") or {}).get("reasons"),
                                                    "reason": out.get("reason", "")[:240]}))
                 self._mark("ai_skip_kept")
                 return
@@ -2230,6 +2247,7 @@ class AITrader:
             if out.get("action") != "BUY":
                 log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "watched": 1,
                                                    "value": out.get("value"), "story_score": out.get("story_score"),
+                                                   "reasons": (tok.get("_src") or {}).get("reasons"),
                                                    "reason": out.get("reason", "")[:240]}))
                 self._mark("ai_skip")
                 return

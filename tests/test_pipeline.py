@@ -794,3 +794,22 @@ def test_buy_needs_five_reasons_and_watch_conversions_too(desk, monkeypatch):
     ai5 = _live_ai(desk, monkeypatch, [dict(w, value=44, reasons=_reasons(6))])
     ai5._entry(dict(COIN, mint="Six6w40coinpump", pair_age_min=40.0, _src={"signal": "watch_entry"}), {"coin": {}})
     assert ai5.pipe.get("watch40") == 1                                # 6 reasons: converts as before
+
+
+def test_micro_curve_coin_counts_tape_reasons_not_x(desk, monkeypatch):
+    # Grok #8 15:57Z: on a $3-15k curve coin story/X/hold are almost always 'no'; X must never be a gate (Jack)
+    tape = {k: False for k in A.REASON_KEYS}
+    tape.update(floor=True, buyers_leading=True, volume_live=True)   # 3 tape reasons incl. buyers leading, no X/story
+    micro = dict(COIN, mint="Micro5kcurvepump", stage="bonding_curve", dex="pumpfun", mcap=5000, liq_usd=None,
+                 pair_age_min=50.0, chg_1h=40.0, _src={"signal": "watch_entry"})
+    ai = _live_ai(desk, monkeypatch, [dict(BUY50, value=55, reasons=tape)])
+    ai._entry(micro, {"coin": {}})
+    assert ai.pipe.get("few_reasons") is None and ai.state["open"]
+    p = list(ai.state["open"].values())[0]
+    assert p["src"]["reasons_tape"] == 3
+    ai.state["open"].clear()
+    ai._save()
+    weak = dict(tape, buyers_leading=False)                             # 2 tape reasons: stays a watch
+    ai2 = _live_ai(desk, monkeypatch, [dict(BUY50, value=55, reasons=weak)])
+    ai2._entry(dict(micro, mint="Micro5kweakpump"), {"coin": {}})
+    assert not ai2.state["open"] and ai2.pipe.get("few_reasons") == 1

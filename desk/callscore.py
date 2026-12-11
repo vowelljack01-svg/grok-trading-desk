@@ -63,6 +63,23 @@ def score(tok, holders=None, tape=None):
         s30 = tv.get("30s") or {}
         if int(s30.get("buyers") or 0) >= 6 and int(s30.get("buyers") or 0) > int(s30.get("sellers") or 0):
             parts["live_lead"] = 5
+    fb_, fs_, fn_ = _f(t.get("flow_buy_sol")), _f(t.get("flow_sell_sol")), _f(t.get("flow_buyers"))
+    if str(t.get("stage") or "") == "bonding_curve" and fb_ is not None and fs_ is not None:
+        # LIVE STREAM FLOW RANKS RUNNERS (Grok #8 15:57Z, 808 curve call moments Dec 11, split halves, A's cut points on B;
+        # runner = +50% peak in 60 min, base 27/26%): net SOL (bought - sold, last 3 min) <= 0 ran 12/13% vs >= 6 SOL
+        # 41/45%; buyer SOL share >= 0.57 39/42% vs < 0.50 13/12%; 55+ unique buyers 40/42% vs < 27 22/20% (rug 14/19%);
+        # net >= 6 AND 55+ buyers 49/53%. The old parts did not rank: Dec 11 runners ~20% at every score 50-100.
+        net_ = fb_ - fs_
+        parts["net_flow"] = 20 if net_ >= 6 else 10 if net_ >= 2 else 0 if net_ > 0 else -15
+        if fb_ + fs_ > 0:
+            sh_ = fb_ / (fb_ + fs_)
+            parts["sol_share"] = 10 if sh_ >= 0.57 else 0 if sh_ >= 0.50 else -10
+        if fn_ is not None:
+            parts["buyers"] = 10 if fn_ >= 55 else 0 if fn_ >= 27 else -5
+            if net_ >= 6 and fn_ >= 55:
+                parts["crowd_in"] = 5
+        if c5 is not None and c5 >= 150 and net_ <= 0:
+            parts["spike_sold"] = -15   # 5m >= +153% with net <= 0 rugged 16% -> 35% (Grok)
     c1 = _f(t.get("chg_1h"))
     mc_ = _f(t.get("mcap"))
     if mc_ is not None and 0 < mc_ < 30000:
