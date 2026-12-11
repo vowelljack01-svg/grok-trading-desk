@@ -197,6 +197,21 @@ HOLD_SCHEMA = {"type": "object", "properties": {
     "required": ["verdict", "reason"], "additionalProperties": False}
 
 
+_PNL_TPL = re.compile(r"(\$?\d+(?:\.\d+)?\s*[kKmM]?\s*(?:→|->|➜|➡️?|=>|to)\s*\$?\d+(?:\.\d+)?\s*[kKmM])"
+                      r"|(?<![\w.])\d+(?:\.\d+)?\s*[xX](?![\w])")
+
+
+def _pnl_ring_authors(texts):
+    """Distinct X authors whose posts read like an 'entry -> now' / 'Nx' PnL brag template (Grok #8 00:22Z)."""
+    out = set()
+    for t in texts or []:
+        if not isinstance(t, str) or not _PNL_TPL.search(t):
+            continue
+        a = t.split(":", 1)[0].strip().lower() if t.startswith("@") else t[:40]
+        out.add(a)
+    return out
+
+
 def conf(cfg):
     return {**DEFAULTS, **((cfg or {}).get("ai_trader") or {})}
 
@@ -1703,6 +1718,23 @@ class AITrader:
                           "and the pool is deep enough for a clean fill. A quick flip needs only this path to +15%, not a "
                           "story: unless you see a real problem (sellers dumping, rug signs, vertical), this is a small-size "
                           "BUY at 50. A story or X talk adds size; a missing story or zero X never lowers the score.")
+        # SURGE30 (Grok #8 00:22Z): share of the 5m SOL bought that landed in the last 30 s. After 15Z, surge >= 0.4 was
+        # n17 -$3.46/tr vs n18 +$0.34. Logged only (src.surge30), graded by CT day before it becomes a note.
+        try:
+            b5s_ = float(t5_.get("sol_bought") or 0)
+            if b5s_ > 0 and isinstance(tok.get("_src"), dict):
+                tok["_src"]["surge30"] = round(float(tw_.get("sol_bought") or 0) / b5s_, 3)
+        except (TypeError, ValueError, NameError):
+            pass
+        # PNL-TEMPLATE CALLER RING (Grok #8 00:22Z, CUP -3.81: '$38K -> 81K, 2X' posts by several accounts): 3+ authors
+        # posting 'entry -> now' brag templates is a caller ring cashing out on followers. A size/exit note, never a gate.
+        ring_ = _pnl_ring_authors((xs_ or {}).get("texts") if isinstance(xs_, dict) else None)
+        if len(ring_) >= int(self.cfg.get("pnl_ring_min", 3)):
+            if isinstance(tok.get("_src"), dict):
+                tok["_src"]["pnl_ring"] = len(ring_)
+            notes_.append(f"CALLER-RING PNL TEMPLATES: {len(ring_)} X accounts posted 'entry -> now / Nx' brag posts. That is "
+                          "a call group showing off a pump it already sold into, and their followers are the exit liquidity. "
+                          "If you still BUY, use about half your normal size and plan to sell all at the first green.")
         if notes_:
             snap["size_notes"] = notes_
         self._pipe("ai_asked")
