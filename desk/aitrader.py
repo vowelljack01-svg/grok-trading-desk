@@ -3081,8 +3081,14 @@ class AITrader:
                     return None
                 if q > 0 and q < lp <= q * 3:
                     tok = dict(tok, price_usd=lp, quote_px=q)
-                elif (q > 0 and lp < q * 0.995 and lp >= q * float(c.get("fill_below_min", 0.8))
-                      and n15 >= int(c.get("fill_real_swaps", 2)) and c.get("fill_below_quote", True)):
+                elif (q > 0 and lp < q * 0.995 and c.get("fill_below_quote", True)
+                      and ((lp >= q * float(c.get("fill_below_min", 0.8)) and n15 >= int(c.get("fill_real_swaps", 2)))
+                           # CURVE COINS FILL AT THE CURVE (QUANTA Dec 11 20:43Z: bought at a quote 1.55x the live curve
+                           # price on a coin down 34% in 5m, closed 2 s later at -38.8% by the floor on the live tape).
+                           # A pump.fun curve swap is a real print and the only price a buy can get, so a fresh curve
+                           # price below the quote is the fill whatever the gap or swap count (0.3x sanity floor).
+                           or (tok.get("stage") == "bonding_curve"
+                               and lp >= q * float(c.get("fill_below_min_curve", 0.3))))):
                     # QUOTE ABOVE THE CHAIN (Koji Dec 11 10:47Z: filled at a DexScreener quote 12% over the live pool,
                     # tape30 read -11.9% at second 2, AI trimmed -17%). A real buy fills at the pool price, and mark()
                     # already marks on the stream, so a fill at a stale high quote books a fake instant loss. Fill at the
@@ -4285,8 +4291,10 @@ class AITrader:
                    "AI-BITPE-4y9v-1796953299",  # Dec 11 01:49Z: "+168.75%" on a stream px 2.96x the quote ($1M coin)
                    "AI-AU79-CQAQ-1796965769",   # Dec 11 05:10Z: "-97.5%" rug exit on 3,622 SOL 'sold' from a $493k pool
                                                 #   (more SOL than the pool holds: a bad stream print, not a rug)
-                   "AI-Jimothy-Ge87-1796975288"}  # Dec 11 07:53Z: "-66.6%" rug floor on a 0.35x quote while the stream
+                   "AI-Jimothy-Ge87-1796975288",  # Dec 11 07:53Z: "-66.6%" rug floor on a 0.35x quote while the stream
                                                   #   sat flat at entry on a 1,888 SOL pool (quote outlier)
+                   "AI-QUANTA-Da2j-1797021810"}   # Dec 11 20:43Z: "-38.8%" in 2 s: filled at a stale quote 1.55x the live
+                                                  #   curve price, floor fired on the live tape (filled at live since #390)
 
     def _quarantine(self, r, reasons):
         """Book an impossible close at $0 (voided), keep what it claimed in fake_pnl_usd, adjust cash. Caller holds the lock."""

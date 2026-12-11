@@ -17,6 +17,7 @@ KNOWN_FAKES = {"AI-call-8H6a-1796930770", "AI-BITPE-4y9v-1796953299", "AI-AU79-C
 
 # bug class -> the test(s) that keep it dead (module, function)
 BUG_CLASSES = {
+    "curve buy filled at a stale quote far above the live curve price, instant fake floor loss (QUANTA)": [("tests.test_regressions", "test_curve_buy_fills_at_the_live_curve_price_below_a_stale_quote")],
     "held spike buys silently dropped on every deploy (in-memory only) and at the 30-min expiry": [("tests.test_spike_wait", "test_spike_wait_survives_a_restart_and_buys_at_expiry")],
     "raw scan straight to a buy (worst entry path: +50% 16%/9% vs watch_entry 36%/27%)": [("tests.test_pipeline", "test_raw_scan_buy_becomes_a_watch_and_buys_on_the_relook")],
     "4 reasons with buyers leading refused although it beats 6+ without (Grok 16:29Z)": [("tests.test_pipeline", "test_four_reasons_with_buyers_leading_is_enough")],
@@ -186,3 +187,16 @@ def test_dev_bag_block_is_remembered_after_the_dev_leaves_the_tape_window(desk, 
     assert not ai.state["open"] and ai.pipe.get("out:rug_screen") == 2 and not ai.client.calls
     ai._entry(dict(c, mint="CleanDev111pump"), {"coin": {}})     # other coins are not affected
     assert "CleanDev111pump" in ai.state["open"]
+
+
+def test_curve_buy_fills_at_the_live_curve_price_below_a_stale_quote(desk, monkeypatch):
+    """QUANTA Dec 11 20:43Z: quote 1.55x the live curve price, one swap in 15 s -> filled at the quote, floor -38.8% in 2 s."""
+    import collections, time as _t
+    from tests.test_aitrader import _ai, TOK
+    led = type("L", (), {})()
+    led.mints = {"AIm1nt": {"px": 0.0064, "last": _t.time(), "flow": collections.deque([(_t.time() - 3, True, 1.0, "w1")])}}
+    led.pos = {}
+    desk.smart = type("S", (), {"led": led, "sol_usd": 100.0})()
+    ai = _ai(desk, monkeypatch, [])
+    p = ai.open(dict(TOK, stage="bonding_curve", price_usd=1.0), 4, "flip", "t")
+    assert p and abs(ai.state["open"]["AIm1nt"]["entry_px"] / 0.64 - 1) < 0.01
