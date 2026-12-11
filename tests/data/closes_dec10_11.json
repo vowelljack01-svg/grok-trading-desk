@@ -1,0 +1,3401 @@
+[
+{
+"id": "AI-AAAC-7TM7-1796967445",
+"symbol": "AAAC",
+"entry_px": 1.2113929668933393e-05,
+"exit_px": 1.546623714455726e-05,
+"size_usd": 20.0,
+"pnl_usd": 2.17,
+"mfe_pct": 56.5,
+"high_pct": 56.5,
+"held_min": 3.2,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Exit the moon bag: the 30s tape is a sell burst (11",
+"tape30": [
+[
+160,
+30.8,
+24,
+20,
+21.55,
+23.75
+]
+]
+},
+{
+"id": "AI-ABTC-4KGC-1796936174",
+"symbol": "ABTC",
+"entry_px": 0.0001655278610039504,
+"exit_px": 0.0001905620372969825,
+"size_usd": 20.0,
+"pnl_usd": 1.9,
+"mfe_pct": 15.1,
+"high_pct": 15.1,
+"held_min": 0.2,
+"stage": "graduated",
+"exit_reason": "first green: sold 100% at +15% (live tick)",
+"tape30": []
+},
+{
+"id": "AI-ABTC-4KGC-1796939387",
+"symbol": "ABTC",
+"entry_px": 0.00012185569770799617,
+"exit_px": 0.00013105909473210383,
+"size_usd": 20.0,
+"pnl_usd": 0.46,
+"mfe_pct": 10.5,
+"high_pct": 10.5,
+"held_min": 3.3,
+"stage": "graduated",
+"exit_reason": "push fading at +8%: sold 100% into it (sellers took over: 5.",
+"tape30": []
+},
+{
+"id": "AI-ABTC-4KGC-1796941648",
+"symbol": "ABTC",
+"entry_px": 0.00013046356758253288,
+"exit_px": 0.00015990228838788284,
+"size_usd": 20.0,
+"pnl_usd": 3.32,
+"mfe_pct": 22.6,
+"high_pct": 22.6,
+"held_min": 3.1,
+"stage": "graduated",
+"exit_reason": "first green: sold 100% at +23% (live tick)",
+"tape30": []
+},
+{
+"id": "AI-ABTC-4KGC-1796943345",
+"symbol": "ABTC",
+"entry_px": 9.759e-05,
+"exit_px": 0.0001083,
+"size_usd": 20.0,
+"pnl_usd": 1.11,
+"mfe_pct": 11.0,
+"high_pct": 11.0,
+"held_min": 4.0,
+"stage": "graduated",
+"exit_reason": "AI trim: Up 11% with the +15% first push nearly reached; per",
+"tape30": []
+},
+{
+"id": "AI-ABTC-4KGC-1796945083",
+"symbol": "ABTC",
+"entry_px": 0.0002001477157821096,
+"exit_px": 0.0001178169359139275,
+"size_usd": 25.0,
+"pnl_usd": -11.0,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 0.2,
+"stage": "graduated",
+"exit_reason": "safety: catastrophe floor -39% on the live tape",
+"tape30": []
+},
+{
+"id": "AI-ABTC-4KGC-1796953125",
+"symbol": "ABTC",
+"entry_px": 0.0001364,
+"exit_px": 0.0001399064410538492,
+"size_usd": 12.5,
+"pnl_usd": -0.31,
+"mfe_pct": 2.6,
+"high_pct": 2.6,
+"held_min": 2.1,
+"stage": "graduated",
+"exit_reason": "AI sell: Flip position up only 2.6% after 2 minutes; the 5m ",
+"tape30": []
+},
+{
+"id": "AI-ABTC-4KGC-1796958434",
+"symbol": "ABTC",
+"entry_px": 0.0001453,
+"exit_px": 0.00015295210883798532,
+"size_usd": 10.0,
+"pnl_usd": 0.01,
+"mfe_pct": 5.3,
+"high_pct": 5.3,
+"held_min": 5.3,
+"stage": "graduated",
+"exit_reason": "push fading at +5%: sold 100% into it (sellers took over: 0.",
+"tape30": [
+[
+291,
+2.6,
+4,
+2,
+1.85,
+0.35
+]
+]
+},
+{
+"id": "AI-AGENCBALL-FzhN-1796948661",
+"symbol": "AGENCBALL",
+"entry_px": 9.186383866297547e-06,
+"exit_px": 8.111095332848733e-06,
+"size_usd": 20.0,
+"pnl_usd": -3.2,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 2.5,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Position is -11.7% and the 30s tape shows a sell bu",
+"tape30": []
+},
+{
+"id": "AI-ALPHABET-C7bq-1796932548",
+"symbol": "ALPHABET",
+"entry_px": 8.503e-06,
+"exit_px": 9.830574869696024e-06,
+"size_usd": 20.0,
+"pnl_usd": 1.99,
+"mfe_pct": 15.6,
+"high_pct": 15.6,
+"held_min": 0.8,
+"stage": "graduated",
+"exit_reason": "first green: sold 100% at +16% (live tick)",
+"tape30": []
+},
+{
+"id": "AI-ALTHEA-7CqW-1796963340",
+"symbol": "ALTHEA",
+"entry_px": 3.3348179647272927e-06,
+"exit_px": 2.474040011550046e-06,
+"size_usd": 20.0,
+"pnl_usd": -5.89,
+"mfe_pct": 0.1,
+"high_pct": 0.1,
+"held_min": 0.4,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Flip position down 25.8% with sellers now dominatin",
+"tape30": [
+[
+1,
+0.0,
+11,
+4,
+11.51,
+3.78
+]
+]
+},
+{
+"id": "AI-APOLLO-9RP3-1796938402",
+"symbol": "APOLLO",
+"entry_px": 1.4587817260503783e-05,
+"exit_px": 1.1303234263504987e-05,
+"size_usd": 20.0,
+"pnl_usd": -5.26,
+"mfe_pct": 1.6,
+"high_pct": 1.6,
+"held_min": 1.0,
+"stage": "bonding_curve",
+"exit_reason": "AI trim: Position is down 21.8% but the 5m tape is still net",
+"tape30": []
+},
+{
+"id": "AI-AU79-CQAQ-1796954587",
+"symbol": "AU79",
+"entry_px": 0.057170198570297384,
+"exit_px": 0.06640954492716054,
+"size_usd": 20.0,
+"pnl_usd": 2.1,
+"mfe_pct": 5.9,
+"high_pct": 5.9,
+"held_min": 5.6,
+"stage": "graduated",
+"exit_reason": "AI sell: Position is up 16.2% but the reason we bought is go",
+"tape30": []
+},
+{
+"id": "AI-AU79-CQAQ-1796965769",
+"symbol": "AU79",
+"entry_px": 0.061144709631662394,
+"exit_px": 0.0016011469971401204,
+"size_usd": 20.0,
+"pnl_usd": -19.5,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 0.9,
+"stage": "graduated",
+"exit_reason": "safety: rug dump (3622.3 SOL sold vs 0.9 bought in 20s = 7.2",
+"tape30": [
+[
+34,
+-0.3,
+7,
+4,
+0.72,
+0.43
+]
+]
+},
+{
+"id": "AI-Amy-EfVr-1796919732",
+"symbol": "Amy",
+"entry_px": 7.401645150728645e-06,
+"exit_px": 4.651e-06,
+"size_usd": 20.0,
+"pnl_usd": -8.05,
+"mfe_pct": 0.2,
+"high_pct": 0.2,
+"held_min": 0.1,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Position is down 37% on a 4% flip with a generic st",
+"tape30": []
+},
+{
+"id": "AI-BABOON-HmWh-1796989261",
+"symbol": "BABOON",
+"entry_px": 1.178e-05,
+"exit_px": 1.3564361447557442e-05,
+"size_usd": 20.0,
+"pnl_usd": 1.9,
+"mfe_pct": 15.1,
+"high_pct": 15.1,
+"held_min": 3.9,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +15% (live tick)",
+"tape30": [
+[
+224,
+14.2,
+3,
+2,
+0.97,
+0.19
+]
+]
+},
+{
+"id": "AI-BITPE-4y9v-1796953299",
+"symbol": "BITPE",
+"entry_px": 0.001049,
+"exit_px": 0.0029639605505260235,
+"size_usd": 20.0,
+"pnl_usd": 33.75,
+"mfe_pct": 4.4,
+"high_pct": 4.4,
+"held_min": 7.9,
+"stage": "graduated",
+"exit_reason": "AI trim: Position is up 182.6% on a flip and the reason for ",
+"tape30": []
+},
+{
+"id": "AI-BITPE-4y9v-1796963791",
+"symbol": "BITPE",
+"entry_px": 0.002009279295176852,
+"exit_px": 0.0021045929660657176,
+"size_usd": 20.0,
+"pnl_usd": -0.07,
+"mfe_pct": 8.3,
+"high_pct": 8.3,
+"held_min": 10.1,
+"stage": "graduated",
+"exit_reason": "AI sell: Flip plan: sell all on first strong green push near",
+"tape30": [
+[
+574,
+2.7,
+48,
+23,
+6.37,
+3.33
+]
+]
+},
+{
+"id": "AI-BOUNCER-AAFo-1796987529",
+"symbol": "BOUNCER",
+"entry_px": 5.457995432000701e-06,
+"exit_px": 5.908950616174879e-06,
+"size_usd": 20.0,
+"pnl_usd": 2.26,
+"mfe_pct": 18.0,
+"high_pct": 18.0,
+"held_min": 7.9,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Moon bag was meant to ride, but the tape is turning",
+"tape30": [
+[
+452,
+12.4,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-Banks-Fw8t-1796943775",
+"symbol": "Banks",
+"entry_px": 1.2352328158052403e-05,
+"exit_px": 1.3108446466290557e-05,
+"size_usd": 20.0,
+"pnl_usd": 0.19,
+"mfe_pct": 6.1,
+"high_pct": 6.1,
+"held_min": 0.0,
+"stage": "bonding_curve",
+"exit_reason": "push fading at +6%: sold 100% into it (sellers took over: 5.",
+"tape30": []
+},
+{
+"id": "AI-Bubblana-3mMr-1796967939",
+"symbol": "Bubblana",
+"entry_px": 0.0001711,
+"exit_px": 0.00017764752310030907,
+"size_usd": 10.0,
+"pnl_usd": -0.12,
+"mfe_pct": 6.3,
+"high_pct": 6.3,
+"held_min": 2.1,
+"stage": "graduated",
+"exit_reason": "AI trim: Position is up 3.8% with a +6.3% high since buy; th",
+"tape30": [
+[
+98,
+-0.7,
+18,
+19,
+17.82,
+21.25
+]
+]
+},
+{
+"id": "AI-Bubblana-3mMr-1796972594",
+"symbol": "Bubblana",
+"entry_px": 0.00019858949650674608,
+"exit_px": 0.00016681902632024721,
+"size_usd": 10.0,
+"pnl_usd": 1.55,
+"mfe_pct": 25.5,
+"high_pct": 25.5,
+"held_min": 1.9,
+"stage": "graduated",
+"exit_reason": "safety: rug dump (51.2 SOL sold vs 16.4 bought in 20s = 1.69",
+"tape30": [
+[
+97,
+11.0,
+17,
+11,
+20.38,
+21.23
+]
+]
+},
+{
+"id": "AI-Bubblana-3mMr-1796974035",
+"symbol": "Bubblana",
+"entry_px": 0.00027920606537818566,
+"exit_px": 0.00027786544603955265,
+"size_usd": 10.0,
+"pnl_usd": -0.53,
+"mfe_pct": 9.9,
+"high_pct": 9.9,
+"held_min": 2.1,
+"stage": "graduated",
+"exit_reason": "AI sell: Flip plan: the first green push near +15% never cam",
+"tape30": [
+[
+97,
+3.1,
+14,
+14,
+20.74,
+17.98
+]
+]
+},
+{
+"id": "AI-CALL-DAxA-1796964745",
+"symbol": "CALL",
+"entry_px": 1.581e-05,
+"exit_px": 1.229550763089698e-05,
+"size_usd": 20.0,
+"pnl_usd": -5.21,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 0.0,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Position is down 22% on a flip with sellers now lea",
+"tape30": [
+[
+0,
+-22.2,
+32,
+12,
+8.95,
+5.03
+]
+]
+},
+{
+"id": "AI-CALLOUTS-CE3R-1796991094",
+"symbol": "CALLOUTS",
+"entry_px": 4.675866210182947e-06,
+"exit_px": 5.071032534147218e-06,
+"size_usd": 20.0,
+"pnl_usd": 2.05,
+"mfe_pct": 26.1,
+"high_pct": 26.1,
+"held_min": 4.7,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Moon bag on a weak flip-story coin with no X read. ",
+"tape30": [
+[
+257,
+17.2,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-CC-ApFA-1796963882",
+"symbol": "CC",
+"entry_px": 5.62e-06,
+"exit_px": 6.163996189329322e-06,
+"size_usd": 20.0,
+"pnl_usd": 0.86,
+"mfe_pct": 14.0,
+"high_pct": 14.0,
+"held_min": 0.6,
+"stage": "bonding_curve",
+"exit_reason": "push fading at +10%: sold 100% into it (sellers took over: 1",
+"tape30": [
+[
+2,
+14.0,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-CLAVTOSHI-DRaa-1796958788",
+"symbol": "CLAVTOSHI",
+"entry_px": 0.0003648672864969014,
+"exit_px": 0.00044462501729720255,
+"size_usd": 10.0,
+"pnl_usd": 1.59,
+"mfe_pct": 21.9,
+"high_pct": 21.9,
+"held_min": 9.1,
+"stage": "graduated",
+"exit_reason": "first green: sold 100% at +22% (live tick)",
+"tape30": [
+[
+545,
+21.9,
+40,
+31,
+3.14,
+3.48
+]
+]
+},
+{
+"id": "AI-CLAVTOSHI-DRaa-1796962533",
+"symbol": "CLAVTOSHI",
+"entry_px": 0.00030033807832868304,
+"exit_px": 0.00035483662889561167,
+"size_usd": 20.0,
+"pnl_usd": 2.47,
+"mfe_pct": 18.1,
+"high_pct": 18.1,
+"held_min": 4.5,
+"stage": "graduated",
+"exit_reason": "first green: sold 100% at +18% (live tick)",
+"tape30": [
+[
+259,
+11.9,
+45,
+37,
+6.1,
+2.06
+]
+]
+},
+{
+"id": "AI-CLAVTOSHI-DRaa-1796965562",
+"symbol": "CLAVTOSHI",
+"entry_px": 0.0003502,
+"exit_px": 0.0003725897882082634,
+"size_usd": 10.0,
+"pnl_usd": 0.23,
+"mfe_pct": 17.7,
+"high_pct": 17.7,
+"held_min": 21.5,
+"stage": "graduated",
+"exit_reason": "AI sell: Moon bag on a dying story: X talk has turned into c",
+"tape30": [
+[
+1263,
+7.0,
+29,
+43,
+6.77,
+2.23
+]
+]
+},
+{
+"id": "AI-CLAVTOSHI-DRaa-1796967761",
+"symbol": "CLAVTOSHI",
+"entry_px": 0.00032767300182398975,
+"exit_px": 0.00030520362317688497,
+"size_usd": 25.0,
+"pnl_usd": -2.85,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 2.1,
+"stage": "graduated",
+"exit_reason": "AI sell: Flip position at -6.9% with the story dead: a copie",
+"tape30": [
+[
+96,
+-5.8,
+103,
+47,
+4.12,
+1.66
+]
+]
+},
+{
+"id": "AI-CLAVTOSHI-DRaa-1796971809",
+"symbol": "CLAVTOSHI",
+"entry_px": 0.00033756439702085336,
+"exit_px": 0.00028441716911612163,
+"size_usd": 10.0,
+"pnl_usd": -1.99,
+"mfe_pct": 1.1,
+"high_pct": 1.1,
+"held_min": 2.4,
+"stage": "graduated",
+"exit_reason": "AI sell: Position is down 15.7% on a flip with the exit plan",
+"tape30": [
+[
+131,
+-8.3,
+68,
+58,
+6.07,
+2.09
+]
+]
+},
+{
+"id": "AI-CLAVTOSHI-DRaa-1796980110",
+"symbol": "CLAVTOSHI",
+"entry_px": 0.0002688163596345512,
+"exit_px": 0.0003322933784242268,
+"size_usd": 10.0,
+"pnl_usd": 1.76,
+"mfe_pct": 23.6,
+"high_pct": 23.6,
+"held_min": 7.9,
+"stage": "graduated",
+"exit_reason": "first green: sold 100% at +24% (live tick)",
+"tape30": [
+[
+450,
+6.5,
+34,
+29,
+2.1,
+2.23
+]
+]
+},
+{
+"id": "AI-CLAVTOSHI-KWkH-1796948549",
+"symbol": "CLAVTOSHI",
+"entry_px": 0.0003370894246346449,
+"exit_px": 0.0002584576989863119,
+"size_usd": 10.0,
+"pnl_usd": -2.71,
+"mfe_pct": 1.6,
+"high_pct": 1.6,
+"held_min": 3.0,
+"stage": "graduated",
+"exit_reason": "AI sell: Position is down 23% and the reason bought is gone:",
+"tape30": []
+},
+{
+"id": "AI-CUP-DvYo-1796947829",
+"symbol": "CUP",
+"entry_px": 8.570242925467521e-05,
+"exit_px": 7.636159385456993e-05,
+"size_usd": 25.0,
+"pnl_usd": -3.81,
+"mfe_pct": 9.7,
+"high_pct": 9.7,
+"held_min": 0.4,
+"stage": "graduated",
+"exit_reason": "safety: rug dump (61.3 SOL sold vs 45.0 bought in 20s = 3.41",
+"tape30": []
+},
+{
+"id": "AI-Carlow-8iNw-1796929543",
+"symbol": "Carlow",
+"entry_px": 6.540295249683315e-06,
+"exit_px": 5.846e-06,
+"size_usd": 20.0,
+"pnl_usd": -3.0,
+"mfe_pct": 5.4,
+"high_pct": 5.4,
+"held_min": 2.4,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Flip position at -9.5% with the exit reason intact-",
+"tape30": []
+},
+{
+"id": "AI-Carlow-8iNw-1796946078",
+"symbol": "Carlow",
+"entry_px": 8.879096098777759e-06,
+"exit_px": 9.55696023866119e-06,
+"size_usd": 10.0,
+"pnl_usd": 0.24,
+"mfe_pct": 10.8,
+"high_pct": 10.8,
+"held_min": 0.6,
+"stage": "bonding_curve",
+"exit_reason": "push fading at +8%: sold 100% into it (sellers took over: 1.",
+"tape30": []
+},
+{
+"id": "AI-DFC-9dmX-1796962890",
+"symbol": "DFC",
+"entry_px": 7.490666413068019e-06,
+"exit_px": 7.237826839098966e-06,
+"size_usd": 20.0,
+"pnl_usd": -1.62,
+"mfe_pct": 1.0,
+"high_pct": 1.0,
+"held_min": 2.1,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: DFC is up only 3.4% in 2 minutes-ish of holding at ",
+"tape30": [
+[
+99,
+0.9,
+0,
+2,
+0.0,
+0.72
+]
+]
+},
+{
+"id": "AI-DOTSPAD-GjQx-1796971626",
+"symbol": "DOTSPAD",
+"entry_px": 1.0184495810638022e-05,
+"exit_px": 8.58980344922459e-06,
+"size_usd": 20.0,
+"pnl_usd": 1.71,
+"mfe_pct": 20.6,
+"high_pct": 20.6,
+"held_min": 4.0,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Trimmed stake already banked; remaining moon bag is",
+"tape30": [
+[
+226,
+-20.1,
+14,
+16,
+13.26,
+17.54
+]
+]
+},
+{
+"id": "AI-DOTSPAD-GjQx-1796974752",
+"symbol": "DOTSPAD",
+"entry_px": 1.6338329836267638e-05,
+"exit_px": 2.869380262151951e-05,
+"size_usd": 20.0,
+"pnl_usd": 2.91,
+"mfe_pct": 86.3,
+"high_pct": 86.3,
+"held_min": 8.4,
+"stage": "bonding_curve",
+"exit_reason": "safety: rug dump (11.2 SOL sold vs 7.3 bought in 20s = 1.02 ",
+"tape30": [
+[
+480,
+49.3,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-Djungelskog-5UA3-1796980422",
+"symbol": "Djungelskog",
+"entry_px": 3.17436656226816e-05,
+"exit_px": 3.772752551347227e-05,
+"size_usd": 20.0,
+"pnl_usd": 2.61,
+"mfe_pct": 18.9,
+"high_pct": 18.9,
+"held_min": 0.4,
+"stage": "graduated",
+"exit_reason": "first green: sold 100% at +19% (live tick)",
+"tape30": [
+[
+3,
+1.2,
+6,
+3,
+13.06,
+2.49
+]
+]
+},
+{
+"id": "AI-Dog.exe-FMfb-1796981221",
+"symbol": "Dog.exe",
+"entry_px": 6.740213814844545e-06,
+"exit_px": 7.925649284909308e-06,
+"size_usd": 20.0,
+"pnl_usd": 2.37,
+"mfe_pct": 17.6,
+"high_pct": 17.6,
+"held_min": 2.3,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +18% (live tick)",
+"tape30": [
+[
+130,
+-2.0,
+7,
+3,
+3.43,
+0.77
+]
+]
+},
+{
+"id": "AI-Dog.exe-FMfb-1796982481",
+"symbol": "Dog.exe",
+"entry_px": 1.3482424636370148e-05,
+"exit_px": 1.570261111600107e-05,
+"size_usd": 20.0,
+"pnl_usd": 2.16,
+"mfe_pct": 16.5,
+"high_pct": 16.5,
+"held_min": 0.1,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +16% (live tick)",
+"tape30": [
+[
+3,
+-1.1,
+15,
+13,
+34.31,
+12.29
+]
+]
+},
+{
+"id": "AI-Dog.exe-FMfb-1796984718",
+"symbol": "Dog.exe",
+"entry_px": 5.909034450812569e-06,
+"exit_px": 5.557587735171903e-06,
+"size_usd": 20.0,
+"pnl_usd": -2.11,
+"mfe_pct": 2.1,
+"high_pct": 2.1,
+"held_min": 6.1,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Flip entry with a thin, asleep curve coin; the +15%",
+"tape30": [
+[
+355,
+-5.9,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-Eisenkot-6RFL-1796936632",
+"symbol": "Eisenkot",
+"entry_px": 6.409897226834924e-05,
+"exit_px": 6.234105671963403e-05,
+"size_usd": 20.0,
+"pnl_usd": -1.5,
+"mfe_pct": 1.1,
+"high_pct": 1.1,
+"held_min": 0.8,
+"stage": "graduated",
+"exit_reason": "safety: rug dump (18.4 SOL sold vs 13.9 bought in 20s = 1.12",
+"tape30": []
+},
+{
+"id": "AI-Eric-EqBg-1796943542",
+"symbol": "Eric",
+"entry_px": 2.711419090262649e-06,
+"exit_px": 3.1221533798268214e-06,
+"size_usd": 20.0,
+"pnl_usd": 1.9,
+"mfe_pct": 15.1,
+"high_pct": 15.1,
+"held_min": 0.2,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +15% (live tick)",
+"tape30": []
+},
+{
+"id": "AI-FATCAT-EJxM-1796953755",
+"symbol": "FATCAT",
+"entry_px": 1.2218038432769253e-05,
+"exit_px": 7.3937173971241966e-06,
+"size_usd": 25.0,
+"pnl_usd": -10.61,
+"mfe_pct": 2.9,
+"high_pct": 2.9,
+"held_min": 1.7,
+"stage": "bonding_curve",
+"exit_reason": "safety: catastrophe floor -39% on the live tape",
+"tape30": []
+},
+{
+"id": "AI-FOMOCAT-HbmF-1796931452",
+"symbol": "FOMOCAT",
+"entry_px": 0.0002942,
+"exit_px": 0.00034,
+"size_usd": 20.0,
+"pnl_usd": 1.98,
+"mfe_pct": 15.6,
+"high_pct": 15.6,
+"held_min": 3.2,
+"stage": "graduated",
+"exit_reason": "AI trim: Position is up 15.6% at a new high, which is the ex",
+"tape30": []
+},
+{
+"id": "AI-FOREST-DPmT-1796956025",
+"symbol": "FOREST",
+"entry_px": 1.8367950042613077e-05,
+"exit_px": 1.3441383569314996e-05,
+"size_usd": 10.0,
+"pnl_usd": -3.04,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 0.5,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Position is down 26.8% and the reason for buying is",
+"tape30": []
+},
+{
+"id": "AI-GWOAT-28gk-1796945576",
+"symbol": "GWOAT",
+"entry_px": 8.102e-06,
+"exit_px": 6.68399273448144e-06,
+"size_usd": 25.0,
+"pnl_usd": -5.38,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 0.1,
+"stage": "graduated",
+"exit_reason": "AI sell: GWOAT is down 17.5% from entry with the 5m tape fli",
+"tape30": []
+},
+{
+"id": "AI-Graham-BCVj-1796946799",
+"symbol": "Graham",
+"entry_px": 2.8626149453201016e-06,
+"exit_px": 3.4140478998376746e-06,
+"size_usd": 20.0,
+"pnl_usd": 2.69,
+"mfe_pct": 19.3,
+"high_pct": 19.3,
+"held_min": 0.8,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +19% (live tick)",
+"tape30": []
+},
+{
+"id": "AI-Graham-BCVj-1796948104",
+"symbol": "Graham",
+"entry_px": 1.2139210796509585e-05,
+"exit_px": 9.841514487192018e-06,
+"size_usd": 20.0,
+"pnl_usd": -4.58,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 0.9,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Position is down 15.9% with the buy reason broken: ",
+"tape30": []
+},
+{
+"id": "AI-HighDad-3HP2-1796969064",
+"symbol": "HighDad",
+"entry_px": 9.818032722111452e-06,
+"exit_px": 8.771453086090108e-06,
+"size_usd": 20.0,
+"pnl_usd": -3.01,
+"mfe_pct": 11.0,
+"high_pct": 11.0,
+"held_min": 2.1,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Flip position at -10.7% with a 2-minute hold, no ex",
+"tape30": [
+[
+98,
+6.9,
+11,
+6,
+4.62,
+4.63
+]
+]
+},
+{
+"id": "AI-Holodisc-4hus-1796970144",
+"symbol": "Holodisc",
+"entry_px": 6.891e-06,
+"exit_px": 7.935694913866506e-06,
+"size_usd": 20.0,
+"pnl_usd": 1.91,
+"mfe_pct": 15.2,
+"high_pct": 15.2,
+"held_min": 0.3,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +15% (live tick)",
+"tape30": [
+[
+0,
+9.2,
+1,
+1,
+2.46,
+0.93
+]
+]
+},
+{
+"id": "AI-Holodisc-4hus-1796984990",
+"symbol": "Holodisc",
+"entry_px": 8.587839362299637e-06,
+"exit_px": 7.440593073452805e-06,
+"size_usd": 20.0,
+"pnl_usd": -3.52,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 5.0,
+"stage": "bonding_curve",
+"exit_reason": "AI trim: Position is down 13.4% and never went green, but th",
+"tape30": [
+[
+291,
+-13.4,
+1,
+2,
+0.0,
+1.46
+]
+]
+},
+{
+"id": "AI-Hybrid-2gQm-1796921484",
+"symbol": "Hybrid",
+"entry_px": 1.130421190925688e-05,
+"exit_px": 1.064e-05,
+"size_usd": 20.0,
+"pnl_usd": -0.15,
+"mfe_pct": 15.6,
+"high_pct": 15.6,
+"held_min": 4.9,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Flip position already trimmed; price now -5.9% from",
+"tape30": []
+},
+{
+"id": "AI-ICHIKAWA-7MPa-1796982211",
+"symbol": "ICHIKAWA",
+"entry_px": 2.4307255578065204e-06,
+"exit_px": 2.4241841004518874e-06,
+"size_usd": 20.0,
+"pnl_usd": -1.03,
+"mfe_pct": 6.6,
+"high_pct": 6.6,
+"held_min": 8.1,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Position is a flip with a copied name and no X stor",
+"tape30": [
+[
+481,
+-0.3,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-Ichikawa-XExU-1796984448",
+"symbol": "Ichikawa",
+"entry_px": 1.959e-06,
+"exit_px": 1.955177658864002e-06,
+"size_usd": 20.0,
+"pnl_usd": -1.01,
+"mfe_pct": 9.0,
+"high_pct": 9.0,
+"held_min": 4.1,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Flip with a 4-minute hold at -0.2%, the high of +9%",
+"tape30": [
+[
+225,
+-0.2,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-JIMMY-38M2-1796977209",
+"symbol": "JIMMY",
+"entry_px": 0.0001062,
+"exit_px": 6.633896154859868e-05,
+"size_usd": 10.0,
+"pnl_usd": 0.67,
+"mfe_pct": 36.8,
+"high_pct": 36.8,
+"held_min": 33.6,
+"stage": "graduated",
+"exit_reason": "safety: rug dump (72.4 SOL sold vs 46.1 bought in 20s = 2.47",
+"tape30": [
+[
+2001,
+-1.8,
+2,
+1,
+0.47,
+0.01
+]
+]
+},
+{
+"id": "AI-JIZZMAS2-6yfv-1796956427",
+"symbol": "JIZZMAS2",
+"entry_px": 1.2279405663863462e-05,
+"exit_px": 1.5396982799573897e-05,
+"size_usd": 20.0,
+"pnl_usd": 3.85,
+"mfe_pct": 25.4,
+"high_pct": 25.4,
+"held_min": 1.9,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +25% (live tick)",
+"tape30": []
+},
+{
+"id": "AI-JOB-9Pq7-1796956519",
+"symbol": "JOB",
+"entry_px": 0.00286,
+"exit_px": 0.0033958397975665674,
+"size_usd": 10.0,
+"pnl_usd": 1.29,
+"mfe_pct": 18.7,
+"high_pct": 18.7,
+"held_min": 0.4,
+"stage": "graduated",
+"exit_reason": "first green: sold 100% at +19% (live tick)",
+"tape30": []
+},
+{
+"id": "AI-JOB-9Pq7-1796971322",
+"symbol": "JOB",
+"entry_px": 0.0031204118617082725,
+"exit_px": 0.002635823508574322,
+"size_usd": 10.0,
+"pnl_usd": -1.97,
+"mfe_pct": 2.0,
+"high_pct": 2.0,
+"held_min": 7.1,
+"stage": "graduated",
+"exit_reason": "AI sell: Position is down 15.5% on a flip with no floor form",
+"tape30": [
+[
+419,
+-14.2,
+1,
+3,
+0.49,
+1.8
+]
+]
+},
+{
+"id": "AI-JOB-9Pq7-1796975469",
+"symbol": "JOB",
+"entry_px": 0.002837740554698565,
+"exit_px": 0.003312745176026346,
+"size_usd": 10.0,
+"pnl_usd": 1.1,
+"mfe_pct": 16.7,
+"high_pct": 16.7,
+"held_min": 4.2,
+"stage": "graduated",
+"exit_reason": "first green: sold 100% at +17% (live tick)",
+"tape30": [
+[
+226,
+-1.4,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-JOB-9Pq7-1796979261",
+"symbol": "JOB",
+"entry_px": 0.002851276722671068,
+"exit_px": 0.0030010417829923566,
+"size_usd": 10.0,
+"pnl_usd": 0.01,
+"mfe_pct": 5.3,
+"high_pct": 5.3,
+"held_min": 10.7,
+"stage": "graduated",
+"exit_reason": "push fading at +5%: sold 100% into it (sellers took over: 13",
+"tape30": [
+[
+611,
+2.6,
+9,
+6,
+17.34,
+13.52
+]
+]
+},
+{
+"id": "AI-JOB-9Pq7-1796987797",
+"symbol": "JOB",
+"entry_px": 0.0026896871275770033,
+"exit_px": 0.002574821187862728,
+"size_usd": 10.0,
+"pnl_usd": -0.89,
+"mfe_pct": 1.1,
+"high_pct": 1.1,
+"held_min": 10.1,
+"stage": "graduated",
+"exit_reason": "AI sell: JOB is down 4.3% and has no floor: still making new",
+"tape30": [
+[
+587,
+-4.3,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-Jack-GV1f-1796986507",
+"symbol": "Jack",
+"entry_px": 0.0001326,
+"exit_px": 0.0001527986211468738,
+"size_usd": 20.0,
+"pnl_usd": 1.92,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 0.1,
+"stage": "graduated",
+"exit_reason": "AI trim: Position is up 15.2% on a flip after a +455% hour r",
+"tape30": [
+[
+1,
+15.2,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-Jack-GV1f-1796987664",
+"symbol": "Jack",
+"entry_px": 0.00024138234725812322,
+"exit_px": 0.00021765382984370742,
+"size_usd": 20.0,
+"pnl_usd": -2.85,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 0.2,
+"stage": "graduated",
+"exit_reason": "safety: rug dump (33.0 SOL sold vs 22.5 bought in 20s = 1.02",
+"tape30": [
+[
+1,
+-5.7,
+86,
+36,
+63.85,
+55.31
+]
+]
+},
+{
+"id": "AI-Jesus-4nud-1796971992",
+"symbol": "Jesus",
+"entry_px": 0.0001031,
+"exit_px": 0.0001095278114091197,
+"size_usd": 10.0,
+"pnl_usd": 0.1,
+"mfe_pct": 9.6,
+"high_pct": 9.6,
+"held_min": 2.1,
+"stage": "graduated",
+"exit_reason": "push fading at +6%: sold 100% into it (push stalled: off the",
+"tape30": [
+[
+97,
+6.7,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-Jimothy-Ge87-1796975288",
+"symbol": "Jimothy",
+"entry_px": 0.003352,
+"exit_px": 0.0011773773639011337,
+"size_usd": 20.0,
+"pnl_usd": -13.32,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 5.3,
+"stage": "graduated",
+"exit_reason": "safety: rug floor (price under half of entry)",
+"tape30": [
+[
+288,
+-0.6,
+2,
+0,
+0.1,
+0.0
+]
+]
+},
+{
+"id": "AI-JokeBear-93ST-1796961281",
+"symbol": "JokeBear",
+"entry_px": 1.079e-05,
+"exit_px": 1.4145490473012374e-05,
+"size_usd": 20.0,
+"pnl_usd": 4.94,
+"mfe_pct": 31.1,
+"high_pct": 31.1,
+"held_min": 0.4,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +31% (live tick)",
+"tape30": [
+[
+1,
+0.0,
+12,
+4,
+10.95,
+5.33
+]
+]
+},
+{
+"id": "AI-JokeBear-93ST-1796972277",
+"symbol": "JokeBear",
+"entry_px": 1.011660842462423e-05,
+"exit_px": 1.2593057756874654e-05,
+"size_usd": 20.0,
+"pnl_usd": 0.49,
+"mfe_pct": 60.2,
+"high_pct": 60.2,
+"held_min": 13.0,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Moon bag on a flip-story coin (score 35, no real X ",
+"tape30": [
+[
+767,
+24.6,
+1,
+0,
+0.06,
+0.0
+]
+]
+},
+{
+"id": "AI-JokeBear-93ST-1796988945",
+"symbol": "JokeBear",
+"entry_px": 1.3930500943466627e-05,
+"exit_px": 1.4028419620372505e-05,
+"size_usd": 20.0,
+"pnl_usd": -0.84,
+"mfe_pct": 2.7,
+"high_pct": 2.7,
+"held_min": 10.2,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Flip position up only 0.7% after 10 minutes with th",
+"tape30": [
+[
+579,
+1.8,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-Koji-24DA-1796983458",
+"symbol": "Koji",
+"entry_px": 2.217e-05,
+"exit_px": 2.468e-05,
+"size_usd": 20.0,
+"pnl_usd": 1.18,
+"mfe_pct": 11.3,
+"high_pct": 11.3,
+"held_min": 2.1,
+"stage": "graduated",
+"exit_reason": "AI trim: Position is up 11.3% in 2 minutes, which is the fir",
+"tape30": [
+[
+98,
+11.3,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-Koji-24DA-1796986071",
+"symbol": "Koji",
+"entry_px": 3.018e-05,
+"exit_px": 2.6224955178440014e-05,
+"size_usd": 20.0,
+"pnl_usd": -3.47,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 2.3,
+"stage": "graduated",
+"exit_reason": "AI trim: Position is up only 13.1% from entry on a flip, but",
+"tape30": [
+[
+131,
+-13.1,
+2,
+2,
+0.62,
+0.39
+]
+]
+},
+{
+"id": "AI-LATITUDE6900-Cwhp-1796911956",
+"symbol": "LATITUDE6900",
+"entry_px": 1.375e-05,
+"exit_px": 7.934e-06,
+"size_usd": 20.0,
+"pnl_usd": -9.02,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 0.8,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Position is down 42% from entry with price now 67% ",
+"tape30": []
+},
+{
+"id": "AI-LDR-63SE-1796955943",
+"symbol": "LDR",
+"entry_px": 0.0001097,
+"exit_px": 0.00011731318679775601,
+"size_usd": 10.0,
+"pnl_usd": 0.17,
+"mfe_pct": 6.9,
+"high_pct": 6.9,
+"held_min": 5.0,
+"stage": "graduated",
+"exit_reason": "push fading at +7%: sold 100% into it (sellers took over: 3.",
+"tape30": []
+},
+{
+"id": "AI-LDR-63SE-1796968568",
+"symbol": "LDR",
+"entry_px": 0.0001343,
+"exit_px": 0.0001364486060496527,
+"size_usd": 10.0,
+"pnl_usd": 0.94,
+"mfe_pct": 17.5,
+"high_pct": 17.5,
+"held_min": 33.6,
+"stage": "graduated",
+"exit_reason": "AI sell: Moon bag on LDR but the run is over: 5m sellers 11 ",
+"tape30": [
+[
+1988,
+2.1,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-LFG-2Dah-1796949498",
+"symbol": "LFG",
+"entry_px": 2.0464585610705977e-05,
+"exit_px": 2.4595480850953758e-05,
+"size_usd": 20.0,
+"pnl_usd": 2.86,
+"mfe_pct": 20.2,
+"high_pct": 20.2,
+"held_min": 0.1,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +20% (live tick)",
+"tape30": []
+},
+{
+"id": "AI-LIANG-h649-1796964107",
+"symbol": "LIANG",
+"entry_px": 0.000185,
+"exit_px": 0.00018066348406424324,
+"size_usd": 10.0,
+"pnl_usd": -0.71,
+"mfe_pct": 6.8,
+"high_pct": 6.8,
+"held_min": 10.1,
+"stage": "graduated",
+"exit_reason": "AI sell: Position is a flip at -2.3% with the buy thesis bro",
+"tape30": [
+[
+575,
+-3.3,
+0,
+1,
+0.0,
+0.21
+]
+]
+},
+{
+"id": "AI-LIANG-h649-1796985847",
+"symbol": "LIANG",
+"entry_px": 0.0001655,
+"exit_px": 0.0001557344054753397,
+"size_usd": 10.0,
+"pnl_usd": -1.05,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 10.3,
+"stage": "graduated",
+"exit_reason": "AI sell: Flip position on an asleep coin with no live tape (",
+"tape30": [
+[
+612,
+-5.9,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-LLP-DVpb-1796956119",
+"symbol": "LLP",
+"entry_px": 1.4472909437592777e-05,
+"exit_px": 1.6664213739510068e-05,
+"size_usd": 20.0,
+"pnl_usd": 1.9,
+"mfe_pct": 15.1,
+"high_pct": 15.1,
+"held_min": 0.6,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +15% (live tick)",
+"tape30": []
+},
+{
+"id": "AI-LOSS-BYg7-1796912286",
+"symbol": "LOSS",
+"entry_px": 3.569e-06,
+"exit_px": 2.3106980699219965e-06,
+"size_usd": 20.0,
+"pnl_usd": -7.68,
+"mfe_pct": 1.5,
+"high_pct": 1.5,
+"held_min": 1.9,
+"stage": "bonding_curve",
+"exit_reason": "safety: catastrophe floor -35% on the live tape",
+"tape30": []
+},
+{
+"id": "AI-MOSH-9AAK-1796958040",
+"symbol": "MOSH",
+"entry_px": 6.688573839685268e-06,
+"exit_px": 7.71766224832412e-06,
+"size_usd": 20.0,
+"pnl_usd": 1.95,
+"mfe_pct": 15.4,
+"high_pct": 15.4,
+"held_min": 1.8,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +15% (live tick)",
+"tape30": [
+[
+97,
+6.3,
+10,
+4,
+2.33,
+2.95
+]
+]
+},
+{
+"id": "AI-MOSH-9AAK-1796964477",
+"symbol": "MOSH",
+"entry_px": 1.0103564645126823e-05,
+"exit_px": 1.003363491525201e-05,
+"size_usd": 25.0,
+"pnl_usd": -1.39,
+"mfe_pct": 0.7,
+"high_pct": 0.7,
+"held_min": 2.1,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: MOSH is a flip with a copied story, now asleep, sit",
+"tape30": [
+[
+97,
+-1.7,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-MOSH-9AAK-1796970191",
+"symbol": "MOSH",
+"entry_px": 9.728733398770732e-06,
+"exit_px": 9.251557763191988e-06,
+"size_usd": 12.5,
+"pnl_usd": -1.19,
+"mfe_pct": 2.0,
+"high_pct": 2.0,
+"held_min": 6.1,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: MOSH is flat-to-down on the 5m with sellers matchin",
+"tape30": [
+[
+353,
+-7.0,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-MOSH-9AAK-1796983909",
+"symbol": "MOSH",
+"entry_px": 8.478460645413033e-06,
+"exit_px": 7.813052343895245e-06,
+"size_usd": 10.0,
+"pnl_usd": -1.24,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 2.1,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: MOSH is a flip with thin pool (36 SOL) and asleep a",
+"tape30": [
+[
+100,
+-7.6,
+1,
+1,
+0.01,
+2.06
+]
+]
+},
+{
+"id": "AI-Mimi-Facw-1796950508",
+"symbol": "Mimi",
+"entry_px": 9.54237173822098e-06,
+"exit_px": 8.031994499840053e-06,
+"size_usd": 20.0,
+"pnl_usd": -3.99,
+"mfe_pct": 5.9,
+"high_pct": 5.9,
+"held_min": 1.2,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Position is down 15.8% with 30s tape showing a sell",
+"tape30": []
+},
+{
+"id": "AI-NCI6900-13i1-1796911912",
+"symbol": "NCI6900",
+"entry_px": 1.046e-05,
+"exit_px": 5.148e-06,
+"size_usd": 20.0,
+"pnl_usd": -10.12,
+"mfe_pct": 3.0,
+"high_pct": 3.0,
+"held_min": 1.2,
+"stage": "bonding_curve",
+"exit_reason": "safety: rug floor (price under half of entry)",
+"tape30": []
+},
+{
+"id": "AI-NET-2182-1796912183",
+"symbol": "NET",
+"entry_px": 7.727e-06,
+"exit_px": 4.813e-06,
+"size_usd": 20.0,
+"pnl_usd": -8.15,
+"mfe_pct": 8.2,
+"high_pct": 8.2,
+"held_min": 4.1,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Position is down 37.7% on a flip thesis that has br",
+"tape30": []
+},
+{
+"id": "AI-NEURAHUB-5FwZ-1796953393",
+"symbol": "NEURAHUB",
+"entry_px": 7.588e-06,
+"exit_px": 9.45945431559081e-06,
+"size_usd": 20.0,
+"pnl_usd": 3.71,
+"mfe_pct": 24.7,
+"high_pct": 24.7,
+"held_min": 0.0,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +25% (live tick)",
+"tape30": []
+},
+{
+"id": "AI-NOVA-6TuJ-1796950950",
+"symbol": "NOVA",
+"entry_px": 1.0049981625833065e-05,
+"exit_px": 8.307e-06,
+"size_usd": 10.0,
+"pnl_usd": -2.14,
+"mfe_pct": 6.8,
+"high_pct": 6.8,
+"held_min": 0.9,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: NOVA is down 17.3% from entry with a 6.8% high sinc",
+"tape30": []
+},
+{
+"id": "AI-NOVA-AnAL-1796965696",
+"symbol": "NOVA",
+"entry_px": 0.0001806,
+"exit_px": 0.0001973,
+"size_usd": 20.0,
+"pnl_usd": 0.78,
+"mfe_pct": 15.5,
+"high_pct": 15.5,
+"held_min": 5.7,
+"stage": "graduated",
+"exit_reason": "push fading at +9%: sold 100% into it (push stalled: off the",
+"tape30": [
+[
+322,
+9.2,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-NOVA-AnAL-1796986591",
+"symbol": "NOVA",
+"entry_px": 0.0001007407424485369,
+"exit_px": 0.00010817271532083428,
+"size_usd": 20.0,
+"pnl_usd": 0.43,
+"mfe_pct": 7.6,
+"high_pct": 7.6,
+"held_min": 5.8,
+"stage": "graduated",
+"exit_reason": "push fading at +7%: sold 100% into it (sellers took over: 0.",
+"tape30": [
+[
+321,
+7.3,
+1,
+2,
+1.61,
+0.11
+]
+]
+},
+{
+"id": "AI-NOVA-AnAL-1796988255",
+"symbol": "NOVA",
+"entry_px": 9.635615428540427e-05,
+"exit_px": 8.668226056481347e-05,
+"size_usd": 20.0,
+"pnl_usd": -2.89,
+"mfe_pct": 1.3,
+"high_pct": 1.3,
+"held_min": 10.1,
+"stage": "graduated",
+"exit_reason": "AI sell: Position is down 8.8% on a flip with no green push ",
+"tape30": [
+[
+577,
+-9.3,
+1,
+0,
+0.47,
+0.0
+]
+]
+},
+{
+"id": "AI-NYX-B6Gk-1796939794",
+"symbol": "NYX",
+"entry_px": 1.643877836519454e-05,
+"exit_px": 2.7418562237637944e-05,
+"size_usd": 20.0,
+"pnl_usd": 11.73,
+"mfe_pct": 66.8,
+"high_pct": 66.8,
+"held_min": 1.0,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +67% (live tick)",
+"tape30": []
+},
+{
+"id": "AI-Netunyehu-6nrF-1796918298",
+"symbol": "Netunyehu",
+"entry_px": 7.83673231725778e-05,
+"exit_px": 7.178e-05,
+"size_usd": 20.0,
+"pnl_usd": -0.04,
+"mfe_pct": 19.2,
+"high_pct": 19.2,
+"held_min": 1.4,
+"stage": "graduated",
+"exit_reason": "AI sell: Position is already trimmed and down 8.4% after a 1",
+"tape30": []
+},
+{
+"id": "AI-OPENFACE-6LCc-1796954202",
+"symbol": "OPENFACE",
+"entry_px": 4.163e-05,
+"exit_px": 4.8185596632048224e-05,
+"size_usd": 25.0,
+"pnl_usd": 2.52,
+"mfe_pct": 15.7,
+"high_pct": 15.7,
+"held_min": 0.6,
+"stage": "graduated",
+"exit_reason": "first green: sold 100% at +16% (live tick)",
+"tape30": []
+},
+{
+"id": "AI-OPENFACE-6LCc-1796958390",
+"symbol": "OPENFACE",
+"entry_px": 6.871104997294353e-05,
+"exit_px": 5.965390888476801e-05,
+"size_usd": 20.0,
+"pnl_usd": -3.48,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 1.1,
+"stage": "graduated",
+"exit_reason": "AI sell: Position is down 12.5% and never went green; 5m sel",
+"tape30": [
+[
+34,
+-3.2,
+6,
+12,
+2.33,
+4.01
+]
+]
+},
+{
+"id": "AI-OPENFACE-6LCc-1796991727",
+"symbol": "OPENFACE",
+"entry_px": 0.0001454,
+"exit_px": 0.00013223817688687612,
+"size_usd": 10.0,
+"pnl_usd": -1.35,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 10.1,
+"stage": "graduated",
+"exit_reason": "AI sell: Flip position down 9.1% and never green; the entry ",
+"tape30": [
+[
+590,
+-9.0,
+2,
+1,
+0.05,
+0.02
+]
+]
+},
+{
+"id": "AI-Owl-FtU3-1796957635",
+"symbol": "Owl",
+"entry_px": 8.771e-06,
+"exit_px": 1.1078402461240512e-05,
+"size_usd": 20.0,
+"pnl_usd": 4.03,
+"mfe_pct": 26.3,
+"high_pct": 26.3,
+"held_min": 0.0,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +26% (live tick)",
+"tape30": [
+[
+1,
+26.3,
+2,
+3,
+7.29,
+1.46
+]
+]
+},
+{
+"id": "AI-Owl-FtU3-1796960545",
+"symbol": "Owl",
+"entry_px": 1.1454669188155673e-05,
+"exit_px": 1.3555558251886453e-05,
+"size_usd": 20.0,
+"pnl_usd": 2.51,
+"mfe_pct": 18.3,
+"high_pct": 18.3,
+"held_min": 1.5,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +18% (live tick)",
+"tape30": [
+[
+65,
+1.7,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-PENGUIN-8Jx8-1796981271",
+"symbol": "PENGUIN",
+"entry_px": 0.0006697838275123478,
+"exit_px": 0.0005304665399487804,
+"size_usd": 20.0,
+"pnl_usd": -4.93,
+"mfe_pct": 4.5,
+"high_pct": 4.5,
+"held_min": 7.2,
+"stage": "graduated",
+"exit_reason": "AI sell: Flip position down 20.8% with 5m sellers 41 vs buye",
+"tape30": [
+[
+417,
+-12.8,
+18,
+10,
+39.44,
+84.8
+]
+]
+},
+{
+"id": "AI-PENGUIN-8Jx8-1796995090",
+"symbol": "PENGUIN",
+"entry_px": 0.0006552978330181792,
+"exit_px": 0.0007253480399697542,
+"size_usd": 10.0,
+"pnl_usd": 0.53,
+"mfe_pct": 9.2,
+"high_pct": 9.2,
+"held_min": 10.1,
+"stage": "graduated",
+"exit_reason": "AI trim: Flip position up 10.7%, high since buy only 9.2%, n",
+"tape30": [
+[
+577,
+6.9,
+1,
+13,
+15.66,
+10.26
+]
+]
+},
+{
+"id": "AI-PETA-Kksa-1796987211",
+"symbol": "PETA",
+"entry_px": 1.3254114707982783e-05,
+"exit_px": 1.1167140154017591e-05,
+"size_usd": 20.0,
+"pnl_usd": -3.97,
+"mfe_pct": 4.0,
+"high_pct": 4.0,
+"held_min": 1.2,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Flip position down 15.7% with a 30s tape showing se",
+"tape30": [
+[
+65,
+-12.4,
+7,
+7,
+0.65,
+3.28
+]
+]
+},
+{
+"id": "AI-PINO-6d9f-1796956341",
+"symbol": "PINO",
+"entry_px": 0.001689,
+"exit_px": 0.0017754999937307134,
+"size_usd": 10.0,
+"pnl_usd": -0.0,
+"mfe_pct": 5.1,
+"high_pct": 5.1,
+"held_min": 2.6,
+"stage": "graduated",
+"exit_reason": "push fading at +5%: sold 100% into it (sellers took over: 3.",
+"tape30": []
+},
+{
+"id": "AI-PQC-ERwK-1796934314",
+"symbol": "PQC",
+"entry_px": 0.0001107,
+"exit_px": 9.376037265177178e-05,
+"size_usd": 20.0,
+"pnl_usd": -3.89,
+"mfe_pct": 0.6,
+"high_pct": 0.6,
+"held_min": 2.5,
+"stage": "graduated",
+"exit_reason": "AI trim: Position is down 15% on a 4% flip with only 0.6% hi",
+"tape30": []
+},
+{
+"id": "AI-PoE2-4psH-1796944299",
+"symbol": "PoE2",
+"entry_px": 8.92288691788092e-06,
+"exit_px": 7.296814986168377e-06,
+"size_usd": 20.0,
+"pnl_usd": -4.44,
+"mfe_pct": 2.1,
+"high_pct": 2.1,
+"held_min": 0.8,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Position is -18% and the thesis is broken: 30s sell",
+"tape30": []
+},
+{
+"id": "AI-Pois-CM65-1796977994",
+"symbol": "Pois",
+"entry_px": 0.0007708497118886589,
+"exit_px": 0.0009262691680264476,
+"size_usd": 10.0,
+"pnl_usd": 1.43,
+"mfe_pct": 20.2,
+"high_pct": 20.2,
+"held_min": 2.3,
+"stage": "graduated",
+"exit_reason": "first green: sold 100% at +20% (live tick)",
+"tape30": [
+[
+131,
+2.6,
+4,
+3,
+2.14,
+0.71
+]
+]
+},
+{
+"id": "AI-Punch-NV2R-1796975806",
+"symbol": "Punch",
+"entry_px": 0.0006674392263431077,
+"exit_px": 0.0007037194891385577,
+"size_usd": 10.0,
+"pnl_usd": 0.03,
+"mfe_pct": 8.8,
+"high_pct": 8.8,
+"held_min": 4.3,
+"stage": "graduated",
+"exit_reason": "push fading at +5%: sold 100% into it (sellers took over: 14",
+"tape30": [
+[
+258,
+5.4,
+12,
+9,
+11.66,
+14.04
+]
+]
+},
+{
+"id": "AI-Punch-NV2R-1796977423",
+"symbol": "Punch",
+"entry_px": 0.004345607042880419,
+"exit_px": 0.005025688787602389,
+"size_usd": 10.0,
+"pnl_usd": 0.14,
+"mfe_pct": 25.6,
+"high_pct": 25.6,
+"held_min": 5.8,
+"stage": "graduated",
+"exit_reason": "AI sell: Moon bag on a flip-mode meme that already ran 765%;",
+"tape30": [
+[
+346,
+15.6,
+62,
+55,
+147.48,
+180.55
+]
+]
+},
+{
+"id": "AI-Punch-NV2R-1796978805",
+"symbol": "Punch",
+"entry_px": 0.008017971155419827,
+"exit_px": 0.004191268513931327,
+"size_usd": 10.0,
+"pnl_usd": -5.03,
+"mfe_pct": 1.2,
+"high_pct": 1.2,
+"held_min": 1.8,
+"stage": "graduated",
+"exit_reason": "safety: rug dump (1758.3 SOL sold vs 834.6 bought in 20s = 3",
+"tape30": [
+[
+97,
+-10.2,
+60,
+47,
+140.44,
+116.25
+]
+]
+},
+{
+"id": "AI-Punch-NV2R-1796982533",
+"symbol": "Punch",
+"entry_px": 0.006160009527103141,
+"exit_px": 0.0051464074369978186,
+"size_usd": 10.0,
+"pnl_usd": -2.05,
+"mfe_pct": 1.3,
+"high_pct": 1.3,
+"held_min": 6.5,
+"stage": "graduated",
+"exit_reason": "safety: rug dump (526.3 SOL sold vs 336.9 bought in 20s = 1.",
+"tape30": [
+[
+387,
+-9.6,
+61,
+19,
+45.96,
+122.64
+]
+]
+},
+{
+"id": "AI-Punch-NV2R-1796986553",
+"symbol": "Punch",
+"entry_px": 0.004965998101515994,
+"exit_px": 0.004164741795179632,
+"size_usd": 10.0,
+"pnl_usd": -2.02,
+"mfe_pct": 3.3,
+"high_pct": 3.3,
+"held_min": 16.2,
+"stage": "graduated",
+"exit_reason": "AI sell: Plan was a flip: sell on a fading green push or a 3",
+"tape30": [
+[
+967,
+-16.1,
+77,
+24,
+224.31,
+296.74
+]
+]
+},
+{
+"id": "AI-QGUY-59Tt-1796915127",
+"symbol": "QGUY",
+"entry_px": 1.858714511203941e-05,
+"exit_px": 1.762e-05,
+"size_usd": 20.0,
+"pnl_usd": -1.63,
+"mfe_pct": 42.4,
+"high_pct": 42.4,
+"held_min": 3.3,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Already trimmed half at the first push; the remaind",
+"tape30": []
+},
+{
+"id": "AI-QGUY-59Tt-1796978938",
+"symbol": "QGUY",
+"entry_px": 1.479e-05,
+"exit_px": 1.1919323695167154e-05,
+"size_usd": 10.0,
+"pnl_usd": -2.33,
+"mfe_pct": 4.1,
+"high_pct": 4.1,
+"held_min": 4.0,
+"stage": "graduated",
+"exit_reason": "AI sell: Position is down 19.4% on a flip with the exit plan",
+"tape30": [
+[
+224,
+-20.1,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-QLINK-E6TP-1796988024",
+"symbol": "QLINK",
+"entry_px": 8.998575648348424e-06,
+"exit_px": 6.9420737623151525e-06,
+"size_usd": 20.0,
+"pnl_usd": -5.32,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 0.7,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Position is down 22.9% and never green; the 30s tap",
+"tape30": [
+[
+33,
+-9.5,
+14,
+22,
+2.37,
+10.54
+]
+]
+},
+{
+"id": "AI-QOGE-3YND-1796926478",
+"symbol": "QOGE",
+"entry_px": 0.0002082,
+"exit_px": 0.00017960888053936863,
+"size_usd": 20.0,
+"pnl_usd": -0.82,
+"mfe_pct": 15.3,
+"high_pct": 15.3,
+"held_min": 2.0,
+"stage": "graduated",
+"exit_reason": "runner trail: 15% off the high or back to entry (high +15%, ",
+"tape30": []
+},
+{
+"id": "AI-QWOJAK-3qq6-1796965819",
+"symbol": "QWOJAK",
+"entry_px": 0.0004792,
+"exit_px": 0.0004807471630455033,
+"size_usd": 20.0,
+"pnl_usd": -0.92,
+"mfe_pct": 14.8,
+"high_pct": 14.8,
+"held_min": 10.1,
+"stage": "graduated",
+"exit_reason": "AI sell: Flip position, up only 0.3% after peaking at +14.8%",
+"tape30": [
+[
+590,
+1.2,
+10,
+8,
+1.25,
+0.3
+]
+]
+},
+{
+"id": "AI-QWOJAK-3qq6-1796972325",
+"symbol": "QWOJAK",
+"entry_px": 0.0005188518347989518,
+"exit_px": 0.00029885297135234134,
+"size_usd": 10.0,
+"pnl_usd": 0.83,
+"mfe_pct": 25.1,
+"high_pct": 25.1,
+"held_min": 36.1,
+"stage": "graduated",
+"exit_reason": "safety: catastrophe floor -40% on the live tape",
+"tape30": [
+[
+2147,
+5.4,
+26,
+12,
+0.29,
+3.21
+]
+]
+},
+{
+"id": "AI-QWOJAK-3qq6-1796975809",
+"symbol": "QWOJAK",
+"entry_px": 0.0005823573508940002,
+"exit_px": 0.0006398836005149856,
+"size_usd": 10.0,
+"pnl_usd": 0.45,
+"mfe_pct": 11.8,
+"high_pct": 11.8,
+"held_min": 3.1,
+"stage": "graduated",
+"exit_reason": "push fading at +10%: sold 100% into it (sellers took over: 4",
+"tape30": [
+[
+163,
+9.8,
+32,
+6,
+9.71,
+0.17
+]
+]
+},
+{
+"id": "AI-QWOJAK-3qq6-1796977632",
+"symbol": "QWOJAK",
+"entry_px": 0.0007993,
+"exit_px": 0.000658237366581839,
+"size_usd": 10.0,
+"pnl_usd": 0.95,
+"mfe_pct": 19.2,
+"high_pct": 19.2,
+"held_min": 3.7,
+"stage": "graduated",
+"exit_reason": "AI sell: Moon bag rule says ride unless the run is over, but",
+"tape30": [
+[
+193,
+-6.8,
+38,
+22,
+7.92,
+1.17
+]
+]
+},
+{
+"id": "AI-QWOJAK-3qq6-1796981446",
+"symbol": "QWOJAK",
+"entry_px": 0.000132,
+"exit_px": 0.0001196070346953925,
+"size_usd": 10.0,
+"pnl_usd": -1.38,
+"mfe_pct": 1.9,
+"high_pct": 1.9,
+"held_min": 21.1,
+"stage": "graduated",
+"exit_reason": "AI trim: Position is a flip at -9.4% with the exit plan's tr",
+"tape30": [
+[
+1186,
+-11.3,
+48,
+9,
+2.41,
+0.48
+]
+]
+},
+{
+"id": "AI-QWOJAK-3qq6-1796986385",
+"symbol": "QWOJAK",
+"entry_px": 0.0001451,
+"exit_px": 0.00016612265850234225,
+"size_usd": 10.0,
+"pnl_usd": 0.89,
+"mfe_pct": 14.5,
+"high_pct": 14.5,
+"held_min": 20.0,
+"stage": "graduated",
+"exit_reason": "AI trim: Up 14.5%, right at the +15% first green push my exi",
+"tape30": [
+[
+1188,
+14.1,
+43,
+12,
+7.04,
+0.35
+]
+]
+},
+{
+"id": "AI-QWOJAK-3qq6-1796989127",
+"symbol": "QWOJAK",
+"entry_px": 9.638950104161377e-05,
+"exit_px": 0.00011706457139015667,
+"size_usd": 10.0,
+"pnl_usd": 1.55,
+"mfe_pct": 21.4,
+"high_pct": 21.4,
+"held_min": 2.8,
+"stage": "graduated",
+"exit_reason": "first green: sold 100% at +21% (live tick)",
+"tape30": [
+[
+161,
+9.7,
+49,
+7,
+2.38,
+0.21
+]
+]
+},
+{
+"id": "AI-QuanSc-2UGs-1796911717",
+"symbol": "QuanSc",
+"entry_px": 2.696e-06,
+"exit_px": 2.16112678949716e-06,
+"size_usd": 20.0,
+"pnl_usd": -4.75,
+"mfe_pct": 3.1,
+"high_pct": 3.1,
+"held_min": 6.0,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Down about 20% with 5m sellers 18 vs buyers 8 and 5",
+"tape30": []
+},
+{
+"id": "AI-QuantOS-28gV-1796936264",
+"symbol": "QuantOS",
+"entry_px": 2.3926497949386464e-05,
+"exit_px": 1.6074221757269993e-05,
+"size_usd": 20.0,
+"pnl_usd": -7.22,
+"mfe_pct": 5.1,
+"high_pct": 5.1,
+"held_min": 2.5,
+"stage": "bonding_curve",
+"exit_reason": "safety: rug dump (18.1 SOL sold vs 7.8 bought in 20s = 1.96 ",
+"tape30": []
+},
+{
+"id": "AI-RESET-9bta-1796985618",
+"symbol": "RESET",
+"entry_px": 0.0001715,
+"exit_px": 0.00018226666674209843,
+"size_usd": 20.0,
+"pnl_usd": 0.22,
+"mfe_pct": 7.5,
+"high_pct": 7.5,
+"held_min": 7.4,
+"stage": "graduated",
+"exit_reason": "push fading at +6%: sold 100% into it (sellers took over: 4.",
+"tape30": [
+[
+420,
+7.5,
+5,
+4,
+3.36,
+2.32
+]
+]
+},
+{
+"id": "AI-RISE-6Jsw-1796917031",
+"symbol": "RISE",
+"entry_px": 1.259e-05,
+"exit_px": 1.161e-05,
+"size_usd": 20.0,
+"pnl_usd": -2.46,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 2.1,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Position is down 7.8% two minutes in, with no green",
+"tape30": []
+},
+{
+"id": "AI-RISKYGIGA-FLzR-1796946481",
+"symbol": "RISKYGIGA",
+"entry_px": 1.5657918856946337e-05,
+"exit_px": 8.636e-06,
+"size_usd": 25.0,
+"pnl_usd": -11.89,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 0.2,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Position is down 44.8% with the pool and tape gone:",
+"tape30": []
+},
+{
+"id": "AI-RTM-2bXX-1796943221",
+"symbol": "RTM",
+"entry_px": 0.0001095200383260571,
+"exit_px": 0.00013851743710935894,
+"size_usd": 20.0,
+"pnl_usd": 4.06,
+"mfe_pct": 26.5,
+"high_pct": 26.5,
+"held_min": 1.8,
+"stage": "graduated",
+"exit_reason": "first green: sold 100% at +26% (live tick)",
+"tape30": []
+},
+{
+"id": "AI-RTM-2bXX-1796945123",
+"symbol": "RTM",
+"entry_px": 7.628e-05,
+"exit_px": 8.156074673584303e-05,
+"size_usd": 25.0,
+"pnl_usd": 0.42,
+"mfe_pct": 6.9,
+"high_pct": 6.9,
+"held_min": 0.6,
+"stage": "graduated",
+"exit_reason": "push fading at +7%: sold 100% into it (sellers took over: 2.",
+"tape30": []
+},
+{
+"id": "AI-SAKURA-95qF-1796979433",
+"symbol": "SAKURA",
+"entry_px": 9.215844460152539e-06,
+"exit_px": 9.069002714381046e-06,
+"size_usd": 20.0,
+"pnl_usd": -1.28,
+"mfe_pct": 3.8,
+"high_pct": 3.8,
+"held_min": 4.1,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Flip with thin story (score 30, no X talk) and no r",
+"tape30": [
+[
+227,
+2.5,
+2,
+6,
+0.55,
+0.89
+]
+]
+},
+{
+"id": "AI-SATOSHI-Dbnu-1796965482",
+"symbol": "SATOSHI",
+"entry_px": 4.430938654643613e-06,
+"exit_px": 6.661324511848941e-06,
+"size_usd": 20.0,
+"pnl_usd": 6.32,
+"mfe_pct": 60.5,
+"high_pct": 60.5,
+"held_min": 9.3,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Moon bag on a flip, now 5m sellers 3 vs buyers 1 in",
+"tape30": [
+[
+525,
+59.5,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-SATPAIR-CJC7-1796933065",
+"symbol": "SATPAIR",
+"entry_px": 6.460751249988955e-06,
+"exit_px": 5.1519965646442674e-06,
+"size_usd": 20.0,
+"pnl_usd": -4.83,
+"mfe_pct": 4.8,
+"high_pct": 4.8,
+"held_min": 0.9,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Position is down 20% after only 0.8 minutes, and th",
+"tape30": []
+},
+{
+"id": "AI-SILICONE-2bTh-1796992619",
+"symbol": "SILICONE",
+"entry_px": 1.89e-06,
+"exit_px": 2.0011529936903522e-06,
+"size_usd": 20.0,
+"pnl_usd": 0.14,
+"mfe_pct": 11.7,
+"high_pct": 11.7,
+"held_min": 7.8,
+"stage": "bonding_curve",
+"exit_reason": "push fading at +6%: sold 100% into it (sellers took over: 1.",
+"tape30": [
+[
+449,
+12.2,
+1,
+0,
+1.34,
+0.0
+]
+]
+},
+{
+"id": "AI-SPRINKLES-7U8u-1796981894",
+"symbol": "SPRINKLES",
+"entry_px": 3.907777221419479e-06,
+"exit_px": 4.007854864107105e-06,
+"size_usd": 20.0,
+"pnl_usd": -0.49,
+"mfe_pct": 9.0,
+"high_pct": 9.0,
+"held_min": 2.1,
+"stage": "bonding_curve",
+"exit_reason": "AI trim: Position is up 2.6% with a 9% high since buy, and t",
+"tape30": [
+[
+98,
+5.3,
+1,
+1,
+0.01,
+0.45
+]
+]
+},
+{
+"id": "AI-STOCKING-HBm4-1796956339",
+"symbol": "STOCKING",
+"entry_px": 1.0538441978968498e-05,
+"exit_px": 1.1342345655481059e-05,
+"size_usd": 25.0,
+"pnl_usd": 0.59,
+"mfe_pct": 11.9,
+"high_pct": 11.9,
+"held_min": 3.1,
+"stage": "bonding_curve",
+"exit_reason": "push fading at +8%: sold 100% into it (push stalled: off the",
+"tape30": []
+},
+{
+"id": "AI-SUKI-4uCF-1796971495",
+"symbol": "SUKI",
+"entry_px": 1.7167316063261656e-05,
+"exit_px": 1.814417936808267e-05,
+"size_usd": 20.0,
+"pnl_usd": 0.11,
+"mfe_pct": 9.2,
+"high_pct": 9.2,
+"held_min": 3.2,
+"stage": "bonding_curve",
+"exit_reason": "push fading at +6%: sold 100% into it (push stalled: off the",
+"tape30": [
+[
+162,
+4.4,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-Sakura-ANYq-1796981311",
+"symbol": "Sakura",
+"entry_px": 6.982e-05,
+"exit_px": 5.834348075944811e-05,
+"size_usd": 20.0,
+"pnl_usd": -4.1,
+"mfe_pct": 13.6,
+"high_pct": 13.6,
+"held_min": 3.8,
+"stage": "graduated",
+"exit_reason": "AI sell: Position is -16.4% on a flip with a thin pool; the ",
+"tape30": [
+[
+224,
+-16.4,
+4,
+4,
+1.66,
+10.96
+]
+]
+},
+{
+"id": "AI-Shillers-5mMD-1796984988",
+"symbol": "Shillers",
+"entry_px": 1.2102614603939789e-05,
+"exit_px": 7.566681564200032e-06,
+"size_usd": 20.0,
+"pnl_usd": 1.11,
+"mfe_pct": 33.9,
+"high_pct": 33.9,
+"held_min": 2.1,
+"stage": "bonding_curve",
+"exit_reason": "safety: catastrophe floor -36% on the live tape",
+"tape30": [
+[
+97,
+26.7,
+33,
+28,
+21.88,
+16.0
+]
+]
+},
+{
+"id": "AI-TAPPR-B63R-1796978263",
+"symbol": "TAPPR",
+"entry_px": 8.709e-05,
+"exit_px": 5.584815190574377e-05,
+"size_usd": 10.0,
+"pnl_usd": -3.9,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 3.8,
+"stage": "graduated",
+"exit_reason": "safety: catastrophe floor -36% on the live tape",
+"tape30": [
+[
+226,
+-35.9,
+2,
+2,
+3.0,
+2.42
+]
+]
+},
+{
+"id": "AI-TELETUBBIES-BYJM-1796946929",
+"symbol": "TELETUBBIES",
+"entry_px": 7.752888390337052e-06,
+"exit_px": 1.0212397068282122e-05,
+"size_usd": 20.0,
+"pnl_usd": 5.06,
+"mfe_pct": 31.7,
+"high_pct": 31.7,
+"held_min": 0.2,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +32% (live tick)",
+"tape30": []
+},
+{
+"id": "AI-TELETUBBIES-BYJM-1796948930",
+"symbol": "TELETUBBIES",
+"entry_px": 6.226234528197232e-06,
+"exit_px": 7.230712199640864e-06,
+"size_usd": 20.0,
+"pnl_usd": 2.09,
+"mfe_pct": 16.1,
+"high_pct": 16.1,
+"held_min": 0.9,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +16% (live tick)",
+"tape30": []
+},
+{
+"id": "AI-TELETUBBIES-BYJM-1796956917",
+"symbol": "TELETUBBIES",
+"entry_px": 1.2221737081650501e-05,
+"exit_px": 1.2905902069601934e-05,
+"size_usd": 20.0,
+"pnl_usd": 0.09,
+"mfe_pct": 12.3,
+"high_pct": 12.3,
+"held_min": 1.7,
+"stage": "bonding_curve",
+"exit_reason": "push fading at +6%: sold 100% into it (push stalled: off the",
+"tape30": [
+[
+99,
+1.3,
+3,
+0,
+0.66,
+0.0
+]
+]
+},
+{
+"id": "AI-TWO-7jHG-1796955804",
+"symbol": "TWO",
+"entry_px": 0.0019837115278085508,
+"exit_px": 0.0021117544518487537,
+"size_usd": 10.0,
+"pnl_usd": 0.13,
+"mfe_pct": 6.5,
+"high_pct": 6.5,
+"held_min": 0.1,
+"stage": "graduated",
+"exit_reason": "push fading at +6%: sold 100% into it (sellers took over: 3.",
+"tape30": []
+},
+{
+"id": "AI-TWO-7jHG-1796956730",
+"symbol": "TWO",
+"entry_px": 0.0019493406481752402,
+"exit_px": 0.0017995721512271525,
+"size_usd": 10.0,
+"pnl_usd": -1.22,
+"mfe_pct": 8.3,
+"high_pct": 8.3,
+"held_min": 10.1,
+"stage": "graduated",
+"exit_reason": "AI sell: Flip position at -8.1%, entry thesis gone: the 30s ",
+"tape30": [
+[
+578,
+-7.0,
+4,
+3,
+0.92,
+2.74
+]
+]
+},
+{
+"id": "AI-TWO-7jHG-1796962723",
+"symbol": "TWO",
+"entry_px": 0.0013701200780571457,
+"exit_px": 0.0015162263613099415,
+"size_usd": 10.0,
+"pnl_usd": 0.53,
+"mfe_pct": 10.7,
+"high_pct": 10.7,
+"held_min": 0.6,
+"stage": "graduated",
+"exit_reason": "push fading at +11%: sold 100% into it (sellers took over: 4",
+"tape30": [
+[
+33,
+9.1,
+10,
+30,
+28.4,
+8.88
+]
+]
+},
+{
+"id": "AI-TWO-7jHG-1796991730",
+"symbol": "TWO",
+"entry_px": 0.0007059008670732515,
+"exit_px": 0.0008150138727724289,
+"size_usd": 10.0,
+"pnl_usd": 0.98,
+"mfe_pct": 15.6,
+"high_pct": 15.6,
+"held_min": 6.4,
+"stage": "graduated",
+"exit_reason": "first green: sold 100% at +15% (live tick)",
+"tape30": [
+[
+363,
+7.1,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-Toevid-19-8hoT-1796911828",
+"symbol": "Toevid-19",
+"entry_px": 2.442e-06,
+"exit_px": 2.352e-06,
+"size_usd": 20.0,
+"pnl_usd": -1.68,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 2.1,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Tape has flipped to net sellers: 5m sells 24 vs buy",
+"tape30": []
+},
+{
+"id": "AI-TripleT-J8PS-1796961446",
+"symbol": "TripleT",
+"entry_px": 0.0022088914041008888,
+"exit_px": 0.00214,
+"size_usd": 10.0,
+"pnl_usd": -0.79,
+"mfe_pct": 11.8,
+"high_pct": 11.8,
+"held_min": 10.1,
+"stage": "graduated",
+"exit_reason": "AI sell: Position is a flip with no real story (spam reward-",
+"tape30": [
+[
+577,
+-3.1,
+0,
+0,
+0.0,
+0.0
+]
+]
+},
+{
+"id": "AI-UEI-9djm-1796953211",
+"symbol": "UEI",
+"entry_px": 0.0001376,
+"exit_px": 0.00011078647942104139,
+"size_usd": 10.0,
+"pnl_usd": -2.34,
+"mfe_pct": 4.1,
+"high_pct": 4.1,
+"held_min": 4.9,
+"stage": "graduated",
+"exit_reason": "AI sell: Position is a flip at -19.5% with the buy reason go",
+"tape30": []
+},
+{
+"id": "AI-UEI-9djm-1796957910",
+"symbol": "UEI",
+"entry_px": 0.0001357534960827923,
+"exit_px": 0.0001147660620901063,
+"size_usd": 10.0,
+"pnl_usd": -1.96,
+"mfe_pct": 1.9,
+"high_pct": 1.9,
+"held_min": 1.8,
+"stage": "graduated",
+"exit_reason": "AI sell: UEI is a flip with a thin, caller-template story an",
+"tape30": [
+[
+99,
+-9.1,
+9,
+1,
+3.05,
+0.03
+]
+]
+},
+{
+"id": "AI-UEI-9djm-1796963071",
+"symbol": "UEI",
+"entry_px": 0.0001338,
+"exit_px": 0.00013166867036587955,
+"size_usd": 10.0,
+"pnl_usd": -0.64,
+"mfe_pct": 1.5,
+"high_pct": 1.5,
+"held_min": 20.1,
+"stage": "graduated",
+"exit_reason": "AI sell: UEI is a flip with a weak story (score 25, copycat ",
+"tape30": [
+[
+1191,
+-2.9,
+7,
+2,
+2.42,
+1.57
+]
+]
+},
+{
+"id": "AI-UEI-9djm-1796975472",
+"symbol": "UEI",
+"entry_px": 0.0001106,
+"exit_px": 9.216243608585948e-05,
+"size_usd": 10.0,
+"pnl_usd": -2.07,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 0.9,
+"stage": "graduated",
+"exit_reason": "AI sell: Position is down 16.7% on a flip with no story or f",
+"tape30": [
+[
+32,
+-2.5,
+5,
+3,
+0.1,
+2.05
+]
+]
+},
+{
+"id": "AI-UEI-9djm-1796979256",
+"symbol": "UEI",
+"entry_px": 0.00012847285071410008,
+"exit_px": 0.000134926379733368,
+"size_usd": 10.0,
+"pnl_usd": -0.01,
+"mfe_pct": 5.0,
+"high_pct": 5.0,
+"held_min": 6.5,
+"stage": "graduated",
+"exit_reason": "push fading at +5%: sold 100% into it (sellers took over: 1.",
+"tape30": [
+[
+360,
+0.7,
+6,
+3,
+2.32,
+2.44
+]
+]
+},
+{
+"id": "AI-UEI-9djm-1796988174",
+"symbol": "UEI",
+"entry_px": 0.0001223962613289235,
+"exit_px": 0.0001131045500056539,
+"size_usd": 10.0,
+"pnl_usd": -1.21,
+"mfe_pct": 4.2,
+"high_pct": 4.2,
+"held_min": 10.1,
+"stage": "graduated",
+"exit_reason": "AI sell: Down 7.6% on a flip with the 5m tape now sellers-le",
+"tape30": [
+[
+578,
+-5.2,
+2,
+2,
+0.06,
+1.49
+]
+]
+},
+{
+"id": "AI-WISDOM-A5AE-1796956256",
+"symbol": "WISDOM",
+"entry_px": 7.765066227159298e-06,
+"exit_px": 6.75507041904094e-06,
+"size_usd": 20.0,
+"pnl_usd": -3.45,
+"mfe_pct": 0.8,
+"high_pct": 0.8,
+"held_min": 2.1,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Flip thesis is broken: 5m sellers (16) now outnumbe",
+"tape30": []
+},
+{
+"id": "AI-Wilbur-CWzU-1796981086",
+"symbol": "Wilbur",
+"entry_px": 4.276104548854913e-06,
+"exit_px": 4.986548895471617e-06,
+"size_usd": 20.0,
+"pnl_usd": 2.18,
+"mfe_pct": 16.6,
+"high_pct": 16.6,
+"held_min": 0.3,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +17% (live tick)",
+"tape30": [
+[
+1,
+2.8,
+2,
+1,
+2.41,
+0.44
+]
+]
+},
+{
+"id": "AI-att-2Bt4-1796911082",
+"symbol": "att",
+"entry_px": 3.277926885757881e-06,
+"exit_px": 3.277926885757881e-06,
+"size_usd": 20.0,
+"pnl_usd": -0.98,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 11.4,
+"stage": "bonding_curve",
+"exit_reason": "safety: price data gone for 10 min",
+"tape30": []
+},
+{
+"id": "AI-babyshrek-3C7o-1796970277",
+"symbol": "babyshrek",
+"entry_px": 1.5118454289121053e-05,
+"exit_px": 1.275889279081551e-05,
+"size_usd": 20.0,
+"pnl_usd": -3.95,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 1.8,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Exit plan and R5.51 both call for an immediate exit",
+"tape30": [
+[
+99,
+-8.9,
+2,
+1,
+0.2,
+0.84
+]
+]
+},
+{
+"id": "AI-babyshrek-3C7o-1796974975",
+"symbol": "babyshrek",
+"entry_px": 1.0493853863469648e-05,
+"exit_px": 1.3051404053741358e-05,
+"size_usd": 10.0,
+"pnl_usd": 1.83,
+"mfe_pct": 24.4,
+"high_pct": 24.4,
+"held_min": 0.1,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +24% (live tick)",
+"tape30": [
+[
+1,
+0.3,
+9,
+6,
+12.95,
+6.57
+]
+]
+},
+{
+"id": "AI-babyshrek-3C7o-1796976795",
+"symbol": "babyshrek",
+"entry_px": 1.5274380186325055e-05,
+"exit_px": 1.6042092872684816e-05,
+"size_usd": 10.0,
+"pnl_usd": -0.01,
+"mfe_pct": 5.0,
+"high_pct": 5.0,
+"held_min": 0.2,
+"stage": "bonding_curve",
+"exit_reason": "push fading at +5%: sold 100% into it (sellers took over: 5.",
+"tape30": [
+[
+0,
+0.0,
+14,
+11,
+9.47,
+7.43
+]
+]
+},
+{
+"id": "AI-call-8H6a-1796930770",
+"symbol": "call",
+"entry_px": 2.507e-05,
+"exit_px": 0.0005405513567763199,
+"size_usd": 25.0,
+"pnl_usd": 487.7,
+"mfe_pct": 2056.2,
+"high_pct": 2056.2,
+"held_min": 0.1,
+"stage": "graduated",
+"exit_reason": "first green: sold 100% at +2056% (live tick)",
+"tape30": []
+},
+{
+"id": "AI-feels-AofQ-1796987482",
+"symbol": "feels",
+"entry_px": 4.925848030369875e-06,
+"exit_px": 5.053401660376711e-06,
+"size_usd": 20.0,
+"pnl_usd": -0.48,
+"mfe_pct": 6.9,
+"high_pct": 6.9,
+"held_min": 2.0,
+"stage": "bonding_curve",
+"exit_reason": "AI trim: Flip position up 2.6% with a 6.9% high, but the 30s",
+"tape30": [
+[
+99,
+2.6,
+0,
+3,
+0.0,
+1.11
+]
+]
+},
+{
+"id": "AI-fone-CTPo-1796981535",
+"symbol": "fone",
+"entry_px": 0.0006815,
+"exit_px": 0.0007398018657271552,
+"size_usd": 20.0,
+"pnl_usd": 0.65,
+"mfe_pct": 8.6,
+"high_pct": 8.6,
+"held_min": 13.2,
+"stage": "graduated",
+"exit_reason": "push fading at +9%: sold 100% into it (sellers took over: 0.",
+"tape30": [
+[
+769,
+8.6,
+2,
+1,
+18.11,
+0.43
+]
+]
+},
+{
+"id": "AI-keith-jCuB-1796962980",
+"symbol": "keith",
+"entry_px": 1.2313307941575795e-05,
+"exit_px": 1.4716974320228389e-05,
+"size_usd": 20.0,
+"pnl_usd": 2.74,
+"mfe_pct": 19.5,
+"high_pct": 19.5,
+"held_min": 0.9,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +20% (live tick)",
+"tape30": [
+[
+33,
+-2.4,
+5,
+2,
+1.54,
+2.57
+]
+]
+},
+{
+"id": "AI-keith-jCuB-1796964644",
+"symbol": "keith",
+"entry_px": 1.892e-05,
+"exit_px": 2.4618172352180786e-05,
+"size_usd": 20.0,
+"pnl_usd": 4.75,
+"mfe_pct": 30.1,
+"high_pct": 30.1,
+"held_min": 0.0,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +30% (live tick)",
+"tape30": []
+},
+{
+"id": "AI-keith-jCuB-1796966162",
+"symbol": "keith",
+"entry_px": 1.687e-05,
+"exit_px": 1.385475875350151e-05,
+"size_usd": 25.0,
+"pnl_usd": -5.47,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 0.2,
+"stage": "graduated",
+"exit_reason": "AI sell: Position is -17.9% with the flip thesis broken: the",
+"tape30": [
+[
+2,
+-17.9,
+6,
+4,
+1.84,
+1.88
+]
+]
+},
+{
+"id": "AI-mank-H1AF-1796985761",
+"symbol": "mank",
+"entry_px": 8.492307536534156e-06,
+"exit_px": 1.1265238501296439e-05,
+"size_usd": 20.0,
+"pnl_usd": 5.23,
+"mfe_pct": 32.7,
+"high_pct": 32.7,
+"held_min": 1.7,
+"stage": "bonding_curve",
+"exit_reason": "first green: sold 100% at +33% (live tick)",
+"tape30": [
+[
+98,
+-4.1,
+10,
+7,
+3.41,
+3.38
+]
+]
+},
+{
+"id": "AI-memecoins-Ais1-1796969920",
+"symbol": "memecoins",
+"entry_px": 7.050732354096412e-05,
+"exit_px": 9.0186561947717e-05,
+"size_usd": 25.0,
+"pnl_usd": 3.12,
+"mfe_pct": 43.6,
+"high_pct": 43.6,
+"held_min": 2.5,
+"stage": "graduated",
+"exit_reason": "safety: rug dump (30.3 SOL sold vs 19.8 bought in 20s = 1.48",
+"tape30": [
+[
+132,
+41.9,
+65,
+14,
+21.93,
+9.77
+]
+]
+},
+{
+"id": "AI-memecoins-BvTp-1796965007",
+"symbol": "memecoins",
+"entry_px": 6.013760321109908e-06,
+"exit_px": 4.967138268156195e-06,
+"size_usd": 20.0,
+"pnl_usd": -4.29,
+"mfe_pct": 4.2,
+"high_pct": 4.2,
+"held_min": 0.3,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Position is a small flip at -17.4% with the thesis ",
+"tape30": [
+[
+1,
+-0.0,
+34,
+13,
+24.22,
+9.03
+]
+]
+},
+{
+"id": "AI-mike-7i1M-1796946169",
+"symbol": "mike",
+"entry_px": 2.2764452616182226e-05,
+"exit_px": 2.407e-05,
+"size_usd": 20.0,
+"pnl_usd": 0.11,
+"mfe_pct": 8.9,
+"high_pct": 8.9,
+"held_min": 1.8,
+"stage": "bonding_curve",
+"exit_reason": "push fading at +6%: sold 100% into it (push stalled: off the",
+"tape30": []
+},
+{
+"id": "AI-qSOL-BkoB-1796936494",
+"symbol": "qSOL",
+"entry_px": 6.15926984732989e-06,
+"exit_px": 5.783e-06,
+"size_usd": 20.0,
+"pnl_usd": -2.14,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 6.3,
+"stage": "bonding_curve",
+"exit_reason": "AI sell: Position is a flip at +? small gain-less state (-6.",
+"tape30": []
+},
+{
+"id": "AI-trust-o18P-1796933619",
+"symbol": "trust",
+"entry_px": 7.860101213440706e-05,
+"exit_px": 8.519298464807233e-05,
+"size_usd": 20.0,
+"pnl_usd": 0.62,
+"mfe_pct": 12.6,
+"high_pct": 12.6,
+"held_min": 0.9,
+"stage": "graduated",
+"exit_reason": "push fading at +8%: sold 100% into it (sellers took over: 7.",
+"tape30": []
+},
+{
+"id": "AI-trust-o18P-1796935953",
+"symbol": "trust",
+"entry_px": 5.4043471610625705e-05,
+"exit_px": 3.849e-05,
+"size_usd": 20.0,
+"pnl_usd": -6.45,
+"mfe_pct": 0.0,
+"high_pct": 0.0,
+"held_min": 2.7,
+"stage": "graduated",
+"exit_reason": "AI trim: Position is down 28.8% after a flip entry, with 5m ",
+"tape30": []
+}
+]

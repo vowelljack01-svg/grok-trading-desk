@@ -23,6 +23,7 @@ import threading
 import time
 
 from . import clock
+from . import pricecheck
 
 log = logging.getLogger("desk.aitrader")
 
@@ -863,6 +864,10 @@ class AITrader:
             return
         self._status_t = now
         self.wallet_refill()
+        try:
+            self.audit_book()
+        except Exception:
+            log.exception("book audit failed")
         self._save()   # keeps the X read counters current across deploys
         s = self.spend or {}
         log.info("AI_STATUS %s", json.dumps({"ready": self.ready(), "over_cap": self.over_cap(), "day_usd": s.get("day_usd"),
@@ -2580,7 +2585,7 @@ class AITrader:
                 ts = clock.parse(r["closed_at"]).timestamp()
             except Exception:
                 continue
-            if now_c - ts <= win and not r.get("void"):
+            if now_c - ts <= win and not r.get("voided"):
                 rows.append((ts, float(r.get("pnl_usd") or 0), self._shapes(r.get("src"))))
         rows.sort()
         stats = {}
@@ -3591,6 +3596,16 @@ class AITrader:
                 # DEAD COIN = RUG (Jack Dec 10 8:08 AM CT, ATT): price data vanished (migrated curve, pulled pool). It was
                 # booked at the last stale price (-4.9%); the coin was worth ~$46 mcap. Book it at -99% for real.
                 px = p["entry_px"] * 0.01
+            # ONE PRICE CHECK (pricecheck.guard_exit, Jack Dec 11 7:50 AM CT): every sell goes through it before it is booked
+            px_note = None
+            try:
+                lv_, n60_ = self._live_px(m, 15.0), self._swaps_60s(m)
+                px, px_note = pricecheck.guard_exit(p, px, reason, live=lv_, live_swaps_60s=n60_)
+            except Exception:
+                log.exception("price guard failed")
+            if px_note:
+                log.warning("AI_EXIT_PX_GUARD %s", json.dumps({"id": p["id"], "symbol": p["symbol"], "reason": reason[:80],
+                                                               "note": px_note}))
             if p.get("take_pct") is None and reason.startswith(("first green", "push fading", "AI trim")):
                 # Grok #8 18:26Z: log the take % on every first take, so the day-end sell-all vs runner grade is exact
                 p["take_pct"] = round((px / p["entry_px"] - 1) * 100, 1) if p.get("entry_px") else None
@@ -3623,10 +3638,23 @@ class AITrader:
                     or "price data gone" in reason or "dead coin" in reason):
                 row["rug"] = True
                 row["pnl_usd_rug99"] = round(p["realized_usd"] - proceeds + q * p["fill"] * 0.01 - p["size_usd"], 2)
+            if px_note:
+                row["px_guard"] = px_note
+            row["audited"] = True
+            bad = pricecheck.audit_close(row)
+            if bad:
+                self._quarantine(row, bad)
             self.state["open"].pop(m, None)
             self.state["closed"] = (self.state["closed"] + [row])[-2000:]
             self._save()
         log.info("AI_CLOSE %s", json.dumps(row))
+        if row.get("quarantined"):
+            with self.lock:
+                self.exit_log.append({"mint": m, "symbol": row["symbol"], "t": time.time(), "px": px, "reason": reason[:40],
+                                      "held_min": row["held_min"], "pnl_pct": 0.0})
+            self._notify(f"🤖 AI ⚠️ {row['symbol']} close QUARANTINED (impossible price: {', '.join(row['quarantined'])}); "
+                         f"booked at $0, not counted")
+            return row
         with self.lock:
             self.exit_log.append({"mint": m, "symbol": row["symbol"], "t": time.time(), "px": px, "reason": reason[:40],
                                   "held_min": row["held_min"], "pnl_pct": row["pnl_pct"]})
@@ -3796,6 +3824,44 @@ class AITrader:
                                                 #   (more SOL than the pool holds: a bad stream print, not a rug)
                    "AI-Jimothy-Ge87-1796975288"}  # Dec 11 07:53Z: "-66.6%" rug floor on a 0.35x quote while the stream
                                                   #   sat flat at entry on a 1,888 SOL pool (quote outlier)
+
+    def _quarantine(self, r, reasons):
+        """Book an impossible close at $0 (voided), keep what it claimed in fake_pnl_usd, adjust cash. Caller holds the lock."""
+        fake = float(r.get("pnl_usd") or 0)
+        r.update(voided=True, quarantined=list(reasons), fake_pnl_usd=fake, pnl_usd=0.0, pnl_pct=0.0,
+                 exit_reason="QUARANTINE (" + ", ".join(reasons) + "): " + str(r.get("exit_reason") or "")[:140])
+        if "pnl_usd_rug99" in r:
+            r["pnl_usd_rug99"] = 0.0
+        self.state["cash"] = round(float(self.state.get("cash") or 0) - fake, 4)
+        log.warning("AI_CLOSE_QUARANTINE %s", json.dumps({"id": r.get("id"), "symbol": r.get("symbol"), "reasons": reasons,
+                                                          "fake_pnl_usd": fake, "entry_px": r.get("entry_px"),
+                                                          "exit_px": r.get("exit_px"), "mfe_pct": r.get("mfe_pct")}))
+
+    def audit_book(self):
+        """SELF-CHECK every status tick: any closed row not yet audited (older code, restored state) goes through
+        pricecheck.audit_close; impossible rows are quarantined so nobody has to spot them on the board."""
+        n = 0
+        with self.lock:
+            for r in self.state.get("closed") or []:
+                if r.get("audited") or r.get("voided"):
+                    continue
+                r["audited"] = True
+                bad = pricecheck.audit_close(r)
+                if bad:
+                    self._quarantine(r, bad)
+                    n += 1
+            if n:
+                self._save()
+        return n
+
+    def _swaps_60s(self, m):
+        try:
+            sm = getattr(self.desk, "smart", None)
+            st = (getattr(getattr(sm, "led", None), "mints", {}) or {}).get(m) or {}
+            cut = time.time() - 60
+            return sum(1 for f in list(st.get("flow") or ()) if f and float(f[0] or 0) >= cut)
+        except Exception:
+            return 0
 
     def _void_fake_closes(self):
         """Book known fake-print closes at entry (0 $) once, so the scoreboard only counts real wins and losses."""

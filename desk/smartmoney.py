@@ -486,7 +486,7 @@ class SmartMoney:
                         if 20 < est < 2000:   # robust SOL/USD: median of recent pool-vs-DexScreener estimates
                             self._sol_est.append(est)
                             if len(self._sol_est) >= 5 and not self._sol_ext_fresh(now):
-                                self.sol_usd = sorted(self._sol_est)[len(self._sol_est) // 2]
+                                self.sol_usd = self._sol_fallback(sorted(self._sol_est)[len(self._sol_est) // 2], now)
                 if ev.get("mint") in self.non_sol:
                     continue
                 sc = self.led.on_trade(ev)
@@ -527,6 +527,16 @@ class SmartMoney:
     def _sol_ext_fresh(self, now=None):
         now = now or time.time()
         return bool(getattr(self, "_sol_ext", None) and now - getattr(self, "_sol_ext_ts", 0) <= 300)
+
+    def _sol_fallback(self, est, now=None):
+        """SOL/USD CHECK (hardening pass Dec 11): when the ticker is briefly stale, the swap estimate may move the price at
+        most +-5% from the last ticker seen within the hour (the estimate ran 5-19% high on Dec 10-11 and inflated every
+        stream price). After an hour without the ticker the estimate is used as is."""
+        now = now or time.time()
+        last, ts = getattr(self, "_sol_ext", None), getattr(self, "_sol_ext_ts", 0)
+        if last and now - ts <= 3600:
+            return min(max(est, last * 0.95), last * 1.05)
+        return est
 
     def _fetch_sol_usd(self, now=None):
         now = now or time.time()

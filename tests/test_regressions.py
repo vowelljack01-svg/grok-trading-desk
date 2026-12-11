@@ -1,0 +1,136 @@
+"""REGRESSION WALL (Jack Dec 11 7:50 AM CT: "It's like we're refixing the same stuff every day").
+
+Every bug class that ever booked fake money or stopped trading has a test here, or is named in BUG_CLASSES with the test
+that guards it. The Dockerfile runs the whole suite, so a deploy fails if any of them comes back. When a new bug class
+shows up: add its test AND a line to BUG_CLASSES."""
+import importlib
+import json
+import os
+import time
+
+from desk import pricecheck
+from tests.test_aitrader import TOK, _ai, _live
+
+DATA = os.path.join(os.path.dirname(__file__), "data", "closes_dec10_11.json")
+KNOWN_FAKES = {"AI-call-8H6a-1796930770", "AI-BITPE-4y9v-1796953299", "AI-AU79-CQAQ-1796965769",
+               "AI-Jimothy-Ge87-1796975288"}
+
+# bug class -> the test(s) that keep it dead (module, function)
+BUG_CLASSES = {
+    "stream price 21x the quote marks/sells ('call' +2056%)": [("tests.test_pipeline", "test_stream_outlier_21x_the_quote_never_marks_or_sells")],
+    "stream px 3x the quote on a big graduated coin (BITPE +168%)": [("tests.test_regressions", "test_guard_caps_a_graduated_exit_at_the_agreed_high")],
+    "impossible rug sell bigger than the pool (AU79 -97.5%)": [("tests.test_regressions", "test_real_fakes_are_flagged_and_real_trades_pass")],
+    "quote from another pool books a fake rug floor (Jimothy -66.6%)": [("tests.test_aitrader", "test_quote_outlier_does_not_book_a_fake_rug_floor"),
+                                                                        ("tests.test_regressions", "test_guard_books_a_crash_print_at_the_live_pool_price")],
+    "real rug still books the crash": [("tests.test_regressions", "test_guard_lets_a_real_rug_book_the_crash")],
+    "anything impossible that slips through is quarantined at close": [("tests.test_regressions", "test_impossible_close_is_quarantined_at_once")],
+    "old unaudited rows are quarantined by the self-check": [("tests.test_regressions", "test_book_self_check_quarantines_old_rows")],
+    "SOL/USD estimate drift inflates every stream price": [("tests.test_smartmoney", "test_exchange_sol_usd_anchors_the_swap_estimate")],
+    "fill at a stale quote far from the pool": [("tests.test_aitrader", "test_buy_fills_at_fresh_live_price_when_quote_lags"),
+                                                ("tests.test_aitrader", "test_buy_fills_at_live_price_when_quote_sits_above_the_pool"),
+                                                ("tests.test_pipeline", "test_no_buy_when_live_price_and_quote_disagree")],
+    "known fake closes voided once": [("tests.test_pipeline", "test_known_fake_close_is_voided_once")],
+    "X reads run out overnight (AI blind all morning)": [("tests.test_aitrader", "test_x_reads_are_paced_through_the_day"),
+                                                         ("tests.test_regressions", "test_x_read_budget_lasts_the_day")],
+    "voided trades counted in the loss memory": [("tests.test_regressions", "test_loss_memory_ignores_voided_trades")],
+    "an AI BUY refused after the AI said buy": [("tests.test_pipeline", "test_every_ai_buy_fills_whatever_the_coin")],
+}
+
+
+def test_every_bug_class_has_a_live_test():
+    missing = []
+    for bug, refs in BUG_CLASSES.items():
+        for mod, fn in refs:
+            if not callable(getattr(importlib.import_module(mod), fn, None)):
+                missing.append(f"{bug}: {mod}::{fn}")
+    assert not missing, "regression test missing: " + "; ".join(missing)
+
+
+def test_real_fakes_are_flagged_and_real_trades_pass():
+    # 174 real closes Dec 10 14:00Z - Dec 11 13:50Z: the 4 known fakes fail the audit, every other row passes
+    rows = json.load(open(DATA))
+    flagged = {r["id"] for r in rows if pricecheck.audit_close(r)}
+    assert flagged == KNOWN_FAKES
+
+
+def _open(ai, stage="graduated"):
+    tok = dict(TOK, stage=stage)
+    p = ai.open(tok, 5, "flip", "test")
+    assert p
+    return p
+
+
+def test_guard_caps_a_graduated_exit_at_the_agreed_high(desk, monkeypatch):
+    # BITPE Dec 11 01:49Z: sold at "+182%" while both price sources only ever agreed on +4.4%
+    ai = _ai(desk, monkeypatch, [])
+    p = _open(ai)
+    p["high"], p["last_px"] = 1.044, 2.96
+    row = ai.close("AIm1nt", "AI trim: up 182%")
+    assert abs(row["exit_px"] - 1.044 * 1.10) < 1e-9 and row.get("px_guard") and not row.get("quarantined")
+    assert row["pnl_pct"] < 12
+
+
+def test_guard_books_a_crash_print_at_the_live_pool_price(desk, monkeypatch):
+    # Jimothy: the quote said 0.35x, the pool kept trading at entry
+    ai = _ai(desk, monkeypatch, [])
+    _open(ai)
+    led = _live(desk, 1.0, flow=[(time.time(), True, 0.5, "w1"), (time.time(), False, 0.4, "w2")])
+    ai.state["open"]["AIm1nt"]["last_px"] = 0.35
+    row = ai.close("AIm1nt", "safety: rug floor (price under half of entry)")
+    assert abs(row["exit_px"] - 1.0) < 1e-6 and row["pnl_pct"] > -5
+    assert led.mints["AIm1nt"]["px"]
+
+
+def test_guard_lets_a_real_rug_book_the_crash(desk, monkeypatch):
+    # a pulled pool has no swaps: the crash is real and must be booked
+    ai = _ai(desk, monkeypatch, [])
+    _open(ai)
+    _live(desk, 1.0, flow=[])
+    ai.state["open"]["AIm1nt"]["last_px"] = 0.05
+    row = ai.close("AIm1nt", "safety: rug floor (price under half of entry)")
+    assert row["pnl_pct"] < -90 and not row.get("quarantined")
+
+
+def test_impossible_close_is_quarantined_at_once(desk, monkeypatch):
+    # a curve coin (guard exempt) sold 3x above any price both sources agreed on: booked at $0, cash unchanged
+    ai = _ai(desk, monkeypatch, [])
+    c0 = ai.state["cash"]
+    p = _open(ai, stage="bonding_curve")
+    p["high"], p["last_px"] = 1.0, 3.0
+    row = ai.close("AIm1nt", "first green: sold 100% at +200% (live tick)")
+    assert row["quarantined"] == ["exit_above_high"] and row["voided"] and row["pnl_usd"] == 0.0
+    assert row["fake_pnl_usd"] > 0 and abs(ai.state["cash"] - c0) < 0.01
+    assert ai.state["closed"][-1]["id"] == row["id"]
+
+
+def test_book_self_check_quarantines_old_rows(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [])
+    c0 = ai.state["cash"]
+    ai.state["closed"] = [
+        {"id": "real", "entry_px": 1.0, "exit_px": 1.15, "mfe_pct": 16.0, "size_usd": 20, "pnl_usd": 2.8, "held_min": 3,
+         "stage": "graduated"},
+        {"id": "fake", "entry_px": 1.0, "exit_px": 0.02, "mfe_pct": 0.0, "size_usd": 20, "pnl_usd": -19.5, "held_min": 0.9,
+         "stage": "graduated", "tape30": [[34, -0.3, 7, 4, 0.72, 0.43]]}]
+    assert ai.audit_book() == 1
+    real, fake = ai.state["closed"]
+    assert not real.get("voided") and fake["quarantined"] == ["tape_disagrees"] and fake["pnl_usd"] == 0.0
+    assert abs(ai.state["cash"] - (c0 + 19.5)) < 1e-6
+    assert ai.audit_book() == 0                                       # each row once
+
+
+def test_loss_memory_ignores_voided_trades(desk, monkeypatch):
+    from datetime import timedelta
+    from desk import clock
+    ai = _ai(desk, monkeypatch, [])
+    base = clock.now() - timedelta(hours=2)
+    ai.state["closed"] = [{"mint": f"V{i}", "closed_at": (base + timedelta(minutes=i)).isoformat(), "pnl_usd": -5.0,
+                           "voided": True, "src": {"watch40": 42}} for i in range(12)]
+    ai._lossmem = None
+    assert "watch40" not in (ai.loss_memory().get("killed") or [])
+
+
+def test_x_read_budget_lasts_the_day(desk, monkeypatch):
+    # Dec 11: 1000 reads were gone by 06:30Z and the AI had no X all morning; the cap must leave room for a full
+    # day at the overnight pace (~140 reads/h), and the monthly $ cap must not be the thing that cuts it
+    ai = _ai(desk, monkeypatch, [])
+    assert float(ai.cfg["x_daily_reads"]) >= 24 * 120

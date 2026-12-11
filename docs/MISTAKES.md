@@ -38,3 +38,8 @@ A running list of mistakes the bot has made more than once: the coins, what happ
 - **Didn't split both halves:** 30s sold/bought, 5m change at entry (25%+ bad in H1, fine in H2; red 5m bad in H2), stage, age, AI value.
 - **Tags today (H2, net $):** watch40 11 trades +$0.95, old_flip 10 trades -$0.23, thin_burst 11 trades +$5.17, tell 5 trades +$5.43, dev_sold 6 trades +$0.07, young_curve 7 trades -$14.53, two_sided 23 trades -$6.50.
 - **Fix:** none shipped tonight (evidence thin). #328 logs the 30 s tape while held, to test exit timing on Dec 11.
+
+## Price bugs keep coming back (Dec 11, hardening pass)
+- **Repeat:** fake wins and losses from ONE price source being believed alone: 'call' +2056% (stream 21x quote), BITPE +168% (stream 3x quote), AU79 -97.5% (sell bigger than the pool), Jimothy -66.6% (quote from another pool), SOL/USD estimate 5-19% high (overstated live-tick takes). Each got its own patch; Jack had to spot them.
+- **Fix:** `desk/pricecheck.py`. `guard_exit` runs on every sell before it is booked (graduated: never above the agreed high x1.10; a crash print while the pool still trades near entry books at the pool price; real rugs with no swaps still book the crash). `audit_close` checks every closed row; impossible rows are quarantined at once ($0, voided, AI_CLOSE_QUARANTINE, Telegram note) and the book is re-audited every status tick. SOL/USD fallback moves at most 5% from the last ticker within the hour.
+- **Rule:** every new bug class gets a test in `tests/test_regressions.py` and a line in `BUG_CLASSES`. Merge only after CI is green.

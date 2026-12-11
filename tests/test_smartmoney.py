@@ -214,6 +214,9 @@ def test_exchange_sol_usd_anchors_the_swap_estimate(tmp_path):
     for i in range(10):    # swaps imply 100 USD/SOL
         sm.handle([{"ev": "trade", "venue": "amm", "pool": "P", "user": f"w{i}", "buy": True, "sol": 0.5, "tok": 1.0, "px": 0.01}])
     assert sm.sol_usd == 60.0                                      # fresh ticker wins
-    sm._sol_ext_ts = time.time() - 600                             # ticker stale: the estimate takes over
+    sm._sol_ext_ts = time.time() - 600                             # ticker stale 10 min: estimate moves it only +-5%
     sm.handle([{"ev": "trade", "venue": "amm", "pool": "P", "user": "wx", "buy": True, "sol": 0.5, "tok": 1.0, "px": 0.01}])
+    assert abs(sm.sol_usd - 63.0) < 1e-6
+    sm._sol_ext_ts = time.time() - 7200                            # no ticker for 2 h: the estimate takes over
+    sm.handle([{"ev": "trade", "venue": "amm", "pool": "P", "user": "wy", "buy": True, "sol": 0.5, "tok": 1.0, "px": 0.01}])
     assert abs(sm.sol_usd - 100.0) < 1e-6
