@@ -217,7 +217,8 @@ def test_small_old_coin_is_a_normal_flip_not_big_old(desk, monkeypatch):
     # a $120k coin 7.7 h old is still big/old: flips refused
     big_old = dict(COIN, mint="BigOld1111pump", mcap=120000, pair_age_min=462.0)
     ai._entry(dict(big_old, _src={"signal": "scan", "call_score": 60}), {"coin": {}})
-    assert "BigOld1111pump" not in ai.state["open"] and ai.pipe.get("out:big_old_flip") == 1
+    p = ai.state["open"]["BigOld1111pump"]      # Dec 10 7:15 PM CT: big/old flips open at the smallest size
+    assert p["src"].get("old_flip") and p["size_pct"] <= 4 and not ai.pipe.get("out:big_old_flip")
 
 
 def test_small_old_coin_gets_the_fast_exit_clock_and_unknown_mcap_uses_liquidity(desk, monkeypatch):
@@ -232,6 +233,7 @@ def test_small_old_coin_gets_the_fast_exit_clock_and_unknown_mcap_uses_liquidity
     buy = {"action": "BUY", "value": 55, "setup": "base held", "story_score": 30, "mode": "flip", "size_pct": 4,
            "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x"}
     ai2 = _live_ai(desk, monkeypatch, [buy])
+    ai2.cfg["big_old_flip_small"] = False
     ai2._entry(dict(COIN, mint="NoMcap1111pump", mcap=None, pair_age_min=462.0,
                     _src={"signal": "scan", "call_score": 60}), {"coin": {}})
     assert "NoMcap1111pump" not in ai2.state["open"] and ai2.pipe.get("out:big_old_flip") == 1

@@ -1157,7 +1157,7 @@ def test_big_old_coins_reach_the_ai_for_story_holds_only(desk, monkeypatch):
     flip = {"action": "BUY", "size_pct": 8, "watch_for": "", "rules_used": [], "value": 60, "exit_plan": "x", "reason": "x",
             "mode": "flip", "story_score": 40, "setup": "floor"}
     hold = dict(flip, mode="conviction_hold", story_score=80)
-    ai = _ai(desk, monkeypatch, [flip, hold])
+    ai = _ai(desk, monkeypatch, [flip])
     ai.cfg["big_old_skip"] = "story"
     ai._x_heat = lambda tok: None
     ai._chart = lambda tok, **kw: None
@@ -1167,11 +1167,18 @@ def test_big_old_coins_reach_the_ai_for_story_holds_only(desk, monkeypatch):
     assert not ai.client.calls and ai.why_not.get("big_old_pace") == 1   # spend ahead of pace: big/old asks wait
     ai.pace_ahead = lambda: False
     ai._entry(dict(big), {"coin": {}})
-    assert ai.client.calls and not ai.state["open"]            # asked, but a flip on a big coin is refused
+    p = ai.state["open"]["AIm1nt"]                             # a flip on a big coin opens at the smallest size
+    assert p["src"].get("old_flip") and p["size_pct"] <= 4 and p["story"]["mode"] == "flip"
+    ai.state["open"].clear()
+    ai.cfg["big_old_flip_small"] = False                       # switch off: flips refused, story holds only
+    ai.client.bodies = [flip, hold]
     ai.asked.clear()
     ai._entry(dict(big), {"coin": {}})
-    p = ai.state["open"]["AIm1nt"]
-    assert p["story"]["mode"] == "conviction_hold"
+    assert not ai.state["open"]
+    ai.asked.clear()
+    ai._entry(dict(big), {"coin": {}})
+    assert ai.state["open"]["AIm1nt"]["story"]["mode"] == "conviction_hold"
+
 
 
 def test_x_hot_lifts_a_borderline_call_over_the_bar(desk, monkeypatch):

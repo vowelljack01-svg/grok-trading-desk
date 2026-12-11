@@ -1622,9 +1622,13 @@ class AITrader:
                 # 9:02 AM CT "Why are so few trades happening now?"): big/old coins reach the AI again, but only a
                 # conviction_hold buy on a live, un-run story is allowed (checked after the answer). No quick flips here.
                 tok["_big_old"] = True
-                snap["big_old"] = ("BIG/OLD COIN (mcap $300k+ or 6 h+ old): no quick flips on these, they move slowly. BUY only "
+                snap["big_old"] = (("BIG/OLD COIN (mcap $300k+ or 6 h+ old): these move slowly and rug less (old coins lost "
+                                    "-$0.94/trade vs -$3.57 young). A clean flip setup (held floor, buyers leading) is a BUY at "
+                                    "smallest size; a live un-run story (story_score 70+) is a conviction_hold for hours.")
+                                   if self.cfg.get("big_old_flip_small", True) else
+                                   ("BIG/OLD COIN (mcap $300k+ or 6 h+ old): no quick flips on these, they move slowly. BUY only "
                                    "as mode conviction_hold (story_score 70+, story alive and growing, holders/flow steady, "
-                                   "not already run) to hold for hours; otherwise WATCH or SKIP.")
+                                   "not already run) to hold for hours; otherwise WATCH or SKIP."))
             elif bo_hit_:
                 log.info("AI_SHADOW_PATH %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "why": "big_old",
                                                           "signal": (tok.get("_src") or {}).get("signal"), "price": tok.get("price_usd"),
@@ -2156,7 +2160,15 @@ class AITrader:
             # LATE STORY (Grok #8 14:31Z, 557 rules-desk trades: past half-life ran +20% 14.9% vs 22.6%): flip only, same size
             mode_ = "flip"
             tok["_story_late"] = True
-        if tok.get("_big_old") and mode_ != "conviction_hold" and not manual_:
+        if (tok.get("_big_old") and mode_ != "conviction_hold" and not manual_
+                and self.cfg.get("big_old_flip_small", True)):
+            # OLD-COIN FLIPS AT SMALLEST SIZE (Jack Dec 10 7:15 PM CT "Where are the trades"): 18:30-19:15 CT the AI said BUY
+            # 5 times on big/old coins at value 45-48 (TWO x3, QOGE, UEI) and all 5 were refused as big_old_flip, the only
+            # buys it wanted. Dec 9-11 study: old coins (3 h+) -$0.94/trade vs young -$3.57, 0/98 closes <= -50%. So a flip
+            # on a big/old coin opens at the smallest size instead of a refusal. Flip off: ai_trader.big_old_flip_small.
+            size_pct = min(size_pct, int((self.cfg.get("fresh_lane") or {}).get("small_size_pct", 4)))
+            tok.setdefault("_src", {})["old_flip"] = True
+        elif tok.get("_big_old") and mode_ != "conviction_hold" and not manual_:
             log.info("AI_LOW_CONVICTION %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "value": val_, "why": "big_old_flip",
                                                          "story_score": ss_, "mcap": tok.get("mcap"), "age_min": tok.get("pair_age_min"),
                                                          "reason": out.get("reason", "")[:200]}))
