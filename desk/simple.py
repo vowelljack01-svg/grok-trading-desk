@@ -195,7 +195,17 @@ def board(desk, open_rows=None):
                                          sorted((C.get("score_hits") or {}).items())],
                           "hits": sorted(([k, v.get("n", 0), v.get("win", 0), v.get("loss", 0)] for k, v in (C.get("hits") or {}).items()),
                                          key=lambda x: -x[1])}
-    return {"label": _day_label(st), "day_start": st.isoformat(), "ai": ai, "rules": rules, "perps": perps_board(st)}
+    perps = perps_board(st)
+    # ONE TOTAL ON TOP (Jack Dec 10 10:18 PM CT "Can we add the totals together at the top?"): today's AI meme wallet +
+    # Coinbase perps (+ rules bot when it trades). Today only; all-time stays a small footer (Jack: all-time is a vibe killer).
+    parts = [("AI", (ai or {}).get("today_pnl_usd"), (ai or {}).get("today_trades")),
+             ("Perps", (perps or {}).get("today_pnl_usd"), (perps or {}).get("today_trades"))]
+    if not calls_only:
+        parts.append(("Rules", rules.get("today_pnl_usd"), rules.get("today_trades")))
+    parts = [p for p in parts if p[1] is not None]
+    total = {"today_pnl_usd": round(sum(float(p[1]) for p in parts), 2), "today_trades": sum(int(p[2] or 0) for p in parts),
+             "parts": [{"name": n, "pnl_usd": round(float(v), 2), "trades": t} for n, v, t in parts]}
+    return {"label": _day_label(st), "day_start": st.isoformat(), "ai": ai, "rules": rules, "perps": perps, "total": total}
 
 
 def perps_board(st):
