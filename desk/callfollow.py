@@ -103,6 +103,9 @@ class CallFollow:
                            "setup": str(d.get("setup") or "")[:120]}
             elif name == "AI_CLOSE":
                 r["exit_px"] = d.get("exit_px") or r.get("exit_px")
+                # HOLD LONGER? (Jack Dec 10 6:20 PM CT "Are we not holding long enough?"): after every sell, the coin's
+                # price vs our exit at 5/15/30 min and the best/worst by then -> CALL_FOLLOW after_exit
+                r["exit_t"], r["after_exit"], r["ax_hi"], r["ax_lo"] = time.time(), {}, None, None
                 if d.get("pnl_pct") is not None:
                     r["pnl_pct"] = -99.0 if d.get("rug") else d.get("pnl_pct")
                 r["exit_why"] = str(d.get("exit_reason") or "")[:120]
@@ -139,7 +142,15 @@ class CallFollow:
                 r["last"], r["last_t"] = round(pct, 1), now
                 r["n_px"] = r.get("n_px", 0) + 1
                 if r.get("exit_px"):
-                    r["after_exit_hi"] = round(max(r.get("after_exit_hi", -100.0), (px / float(r["exit_px"]) - 1) * 100), 1)
+                    xp = (px / float(r["exit_px"]) - 1) * 100
+                    r["after_exit_hi"] = round(max(r.get("after_exit_hi", -100.0), xp), 1)
+                    if r.get("exit_t") is not None:
+                        r["ax_hi"] = round(xp if r.get("ax_hi") is None else max(r["ax_hi"], xp), 1)
+                        r["ax_lo"] = round(xp if r.get("ax_lo") is None else min(r["ax_lo"], xp), 1)
+                        ax = r.setdefault("after_exit", {})
+                        for w in (5, 15, 30):
+                            if str(w) not in ax and now - float(r["exit_t"]) >= w * 60:
+                                ax[str(w)] = {"at": round(xp, 1), "hi": r["ax_hi"], "lo": r["ax_lo"]}
         self._log_day(now)
         self._persist(now)
 
@@ -186,7 +197,7 @@ class CallFollow:
                      "peak_min": r["hi_min"], "peak_mcap": r.get("hi_mcap"), "low_pct": r["lo"],
                      "end_pct": r["last"] if r.get("last_t") else None, "calls": r.get("calls"), "n_px": r.get("n_px", 0), "fate": r.get("fate"),
                      "fates": r.get("fates"), "ai": r.get("ai"), "bought": r.get("bought"), "pnl_pct": r.get("pnl_pct"),
-                     "after_exit_hi": r.get("after_exit_hi"), "exit_why": r.get("exit_why")}
+                     "after_exit_hi": r.get("after_exit_hi"), "after_exit": r.get("after_exit"), "exit_why": r.get("exit_why")}
                 if self.day.get("day") != _ct_day(now):
                     self.day = {"day": _ct_day(now), "n": 0, "verdicts": {}}
                 self.day["n"] += 1
