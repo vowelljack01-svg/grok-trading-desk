@@ -17,6 +17,7 @@ KNOWN_FAKES = {"AI-call-8H6a-1796930770", "AI-BITPE-4y9v-1796953299", "AI-AU79-C
 
 # bug class -> the test(s) that keep it dead (module, function)
 BUG_CLASSES = {
+    "real old closes quarantined for missing price fields (Dec 11 13:57Z)": [("tests.test_regressions", "test_old_rows_without_price_fields_are_not_quarantined")],
     "one-dimensional buys (watch40/watch35 or a BUY on one tell) without 5+ of 9 reasons": [("tests.test_pipeline", "test_buy_needs_five_reasons_and_watch_conversions_too")],
     "red trades sold in 1-5 min, never given time to come back (hold experiment)": [("tests.test_pipeline", "test_hold_experiment_keeps_red_trades_and_sells_back_at_even")],
     "buying 1 h+ old curve coins that already ran 50%+ in the hour (Patrick)": [("tests.test_pipeline", "test_curve_coin_that_already_ran_is_not_bought")],
@@ -123,6 +124,22 @@ def test_book_self_check_quarantines_old_rows(desk, monkeypatch):
     assert not real.get("voided") and fake["quarantined"] == ["tape_disagrees"] and fake["pnl_usd"] == 0.0
     assert abs(ai.state["cash"] - (c0 + 19.5)) < 1e-6
     assert ai.audit_book() == 0                                       # each row once
+
+
+def test_old_rows_without_price_fields_are_not_quarantined(desk, monkeypatch):
+    # Dec 11 13:57Z: ~250 real Dec 9-10 closes (no entry_px/exit_px yet) were quarantined as bad_price_fields (~+$106 lost)
+    ai = _ai(desk, monkeypatch, [])
+    c0 = ai.state["cash"]
+    ai.state["closed"] = [
+        {"id": "old", "size_usd": 20, "pnl_usd": 3.0, "held_min": 3},
+        {"id": "hit", "size_usd": 20, "pnl_usd": 0.0, "pnl_pct": 0.0, "voided": True, "quarantined": ["bad_price_fields"],
+         "fake_pnl_usd": -4.0, "exit_reason": "QUARANTINE (bad_price_fields): AI sell"}]
+    assert ai.audit_book() == 0
+    old, hit = ai.state["closed"]
+    assert not old.get("voided") and not hit.get("voided") and hit["pnl_usd"] == -4.0 and hit["pnl_pct"] == -20.0
+    assert hit["exit_reason"] == "AI sell" and abs(ai.state["cash"] - (c0 - 4.0)) < 1e-6
+    ai.audit_book()
+    assert abs(ai.state["cash"] - (c0 - 4.0)) < 1e-6                 # restored once
 
 
 def test_loss_memory_ignores_voided_trades(desk, monkeypatch):
