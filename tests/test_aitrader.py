@@ -1645,3 +1645,14 @@ def test_quote_outlier_does_not_book_a_fake_rug_floor(desk, monkeypatch):
     led.mints["AIm1nt"]["last"] = time.time()
     ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 0.35, "liq_usd": 30000}})
     assert "AIm1nt" not in ai.state["open"]
+
+
+def test_live_tick_takes_in_the_bad_sol_usd_window_are_tagged(desk, monkeypatch):
+    ai = _ai(desk, monkeypatch, [])
+    ai.state["closed"] = [
+        {"id": "a", "closed_at": "2026-12-11T05:00:00+00:00", "exit_reason": "first green: sold 100% at +17% (live tick)", "pnl_usd": 2.0},
+        {"id": "b", "closed_at": "2026-12-11T05:00:00+00:00", "exit_reason": "AI sell: x", "pnl_usd": -1.0},
+        {"id": "c", "closed_at": "2026-12-11T10:00:00+00:00", "exit_reason": "first green: sold 100% at +17% (live tick)", "pnl_usd": 2.0}]
+    ai._void_fake_closes()
+    assert [bool(r.get("px_suspect")) for r in ai.state["closed"]] == [True, False, False]
+    assert ai.state["closed"][0]["pnl_usd"] == 2.0                                    # tagged, not voided

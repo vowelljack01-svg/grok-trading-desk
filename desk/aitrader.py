@@ -3613,6 +3613,16 @@ class AITrader:
                          exit_reason="VOID fake print: " + str(r.get("exit_reason") or "")[:150])
                 self.state["cash"] = round(float(self.state.get("cash") or 0) - fake, 4)
                 log.info("AI_CLOSE_VOID %s", json.dumps({"id": r["id"], "symbol": r.get("symbol"), "fake_pnl_usd": fake}))
+        # PX SUSPECT (Grok #8 09:55Z): sol_usd came from a swap-vs-quote median that ran 5-19% high until the Coinbase
+        # ticker (#344, 09:24Z Dec 11). Live-tick takes from Dec 10 21:57Z on were marked on inflated stream USD prices:
+        # 17 of 29 checked sat above the GeckoTerminal minute high (median +18%), ~$40 of $86 overstated. Not voided:
+        # tagged px_suspect so grades can be run as booked and with the take capped.
+        lo_, hi_ = "2026-12-10T21:57:00", "2026-12-11T09:24:00"
+        for r in self.state.get("closed") or []:
+            ca = str(r.get("closed_at") or "")[:19]
+            if (not r.get("px_suspect") and lo_ <= ca < hi_
+                    and "(live tick)" in str(r.get("exit_reason") or "")):
+                r["px_suspect"] = True
 
     def wallet_refill(self, now_dt=None):
         """DAILY PAPER WALLET (Dec 10 12:31 PM CT loop): the AI wallet never reset, so after Dec 9-10 losses it held $19
