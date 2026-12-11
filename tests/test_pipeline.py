@@ -758,8 +758,16 @@ def test_hold_experiment_keeps_red_trades_and_sells_back_at_even(desk, monkeypat
     ai.mark(lookup=lambda ms: {m: dict(COIN, price_usd=p["entry_px"] * 1.02)})   # back above entry: out at even
     assert m not in ai.state["open"] and "back to even" in ai.state["closed"][-1]["exit_reason"]
     assert ai.state["closed"][-1]["src"]["hold_exp"]
-    # a clear seller takeover still sells at once
+    # a 30s sell burst no longer sells a red trade early (Grok 17:25Z: the tested B exit has no takeover; DONATEGG)
+    ai0 = _live_ai(desk, monkeypatch, [dict(BUY50, value=60), {"verdict": "SELL", "reason": "sell burst"}])
+    ai0._entry(dict(COIN, mint="Burst11coinpump", pair_age_min=30.0, _src={"signal": "watch_entry"}), {"coin": {}})
+    burst = dict(TAPE, **{"30s": {"buyers": 1, "sellers": 9, "sol_bought": 0.5, "sol_sold": 6.0}})
+    monkeypatch.setattr(A, "tape_view", lambda d, mm, now=None: dict(burst))
+    ai0._hold("Burst11coinpump", {"position": {"symbol": "E2E", "pnl_pct": -8.0}, "coin_now": {}})
+    assert "Burst11coinpump" in ai0.state["open"]
+    # the takeover escape can still be switched back on
     ai2 = _live_ai(desk, monkeypatch, [dict(BUY50, value=60), {"verdict": "SELL", "reason": "sellers took over"}])
+    ai2.cfg["hold_exp"] = dict(ai2.cfg.get("hold_exp") or {}, takeover_x=2.0)
     ai2._entry(dict(COIN, mint="Dump11coinpump", pair_age_min=30.0, _src={"signal": "watch_entry"}), {"coin": {}})
     assert "Dump11coinpump" in ai2.state["open"]
     dump = dict(TAPE, **{"30s": {"buyers": 1, "sellers": 9, "sol_bought": 0.5, "sol_sold": 6.0}})
