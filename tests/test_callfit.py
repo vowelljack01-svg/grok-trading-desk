@@ -27,3 +27,16 @@ def test_candidate_gap_and_old_first_sight():
     rows = [_row("C", t0, 1.0, age=500), _row("C", t0 + 300, 1.0, age=505), _row("C", t0 + 1300, 1.0, age=522)]
     kinds = sorted(mo.kind for mo, _ in callfit.collect(iter(rows)))
     assert kinds == ["cand", "cand"]   # 20-min gap between call moments; a 500-min-old coin is no first sight
+
+
+def test_score_v3_parts_and_grade():
+    from desk import callscore
+    base = {"stage": "bonding_curve", "pair_age_min": 20, "chg_1h": 5, "mcap": 2000, "flow_buy_sol": 20, "flow_sell_sol": 2,
+            "flow_buyers": 60}
+    _, p = callscore.score(base)
+    assert p["tiny"] == -15 and p["flat"] == -10 and p["strong_money"] == 10
+    _, g = callscore.score({"stage": "graduated", "pair_age_min": 30, "mcap": 100000, "vol_5m": 100})
+    assert g["young_pool"] == 10 and g["asleep"] == -15
+    assert callscore.grade(75, "bonding_curve")[0] == "A"
+    assert callscore.grade(10, "graduated")[0] == "C"
+    assert callscore.grade(50, "other") is None

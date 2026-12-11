@@ -1193,6 +1193,13 @@ class AITrader:
                                           "pair_age_min": _r(tok.get("pair_age_min"), 1) if tok.get("pair_age_min") is not None else None,
                                           "follow_up": bool(snap_note) and not watch_note,
                                           "watched": bool(watch_note)}.items() if v is not None}
+        try:   # CALL GRADE (callfit v2, Dec 11): the call bot's band with its measured hit rates; informs, never gates
+            from .callscore import grade as _grade
+            gr_ = _grade(sr.get("call_score"), tok.get("stage"))
+            if gr_:
+                snap["call"]["call_bot_grade"] = f"{gr_[0]} (score {int(sr['call_score'])}): {gr_[1]} (last 40 h)"
+        except Exception:
+            pass
         past = [r for r in (self.state.get("closed") or [])[-400:] if r.get("mint") == m][-3:]
         if past:   # COIN MEMORY (ROADMAP call channel #2): what happened the last times we traded this coin
             snap["your_history_with_this_coin"] = [

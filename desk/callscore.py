@@ -80,6 +80,25 @@ def score(tok, holders=None, tape=None):
                 parts["crowd_in"] = 5
         if c5 is not None and c5 >= 150 and net_ <= 0:
             parts["spike_sold"] = -15   # 5m >= +153% with net <= 0 rugged 16% -> 35% (Grok)
+    stage_ = str(t.get("stage") or "")
+    c1raw, mcraw, ageraw = _f(t.get("chg_1h")), _f(t.get("mcap")), _f(t.get("pair_age_min"))
+    # CALL FIT v2 (Dec 11, desk/callfit.py: 40 h of scan moments, H1 cuts checked on H2; +50% before -20% within 60 min):
+    if stage_ == "bonding_curve":
+        if mcraw is not None and mcraw < 2500:
+            parts["tiny"] = -15          # curve coin under $2.5k: +50% first 6/5% of moments (dead launches)
+        if c1raw is not None and c1raw < 10 and (ageraw or 0) >= 10:
+            parts["flat"] = -10          # 10+ min old and not moving on the hour: runners 6/4%
+        if fb_ is not None and fs_ is not None and fb_ - fs_ >= 12:
+            parts["strong_money"] = 10   # 12+ SOL net bought in 3 min; with tiny/flat: 70+ band 34/33% +50 first (was 32/30)
+    elif stage_ == "graduated":
+        # The graduated score did not rank (70+ band 8/7% +50 first vs 11-13% mid). Young pools and live volume do:
+        # with these two, 70+ 13/11% vs under 25 4/4%, +20 first 25/24% vs 8/7%, $ a little better too (both halves).
+        if ageraw is not None and ageraw < 75:
+            parts["young_pool"] = 10
+        v5_ = _f(t.get("vol_5m"))
+        if v5_ is not None and mcraw:
+            if v5_ / mcraw < 0.005:
+                parts["asleep"] = -15
     c1 = _f(t.get("chg_1h"))
     mc_ = _f(t.get("mcap"))
     if mc_ is not None and 0 < mc_ < 30000:
@@ -107,6 +126,30 @@ def score(tok, holders=None, tape=None):
         if str(t.get("stage") or "") == "graduated":
             parts["fresh_grad"] = -10
     return max(0, min(100, 30 + sum(parts.values()))), parts
+
+
+# CALL GRADE for the AI (Dec 11, callfit v2 on 40 h of call moments, both halves): how often calls in this score band
+# went +20% / +50% before falling 20% within an hour. Information for the AI's read, never a gate.
+GRADES = {
+    "bonding_curve": ((70, "A", "about 1 in 2 calls like this went +20% before -20%, 1 in 3 went +50% first"),
+                      (50, "B", "about 1 in 3 went +20% before -20%, 1 in 6 went +50% first"),
+                      (35, "C", "about 1 in 4 went +20% before -20%, 1 in 7 went +50% first"),
+                      (0, "D", "about 1 in 7 went +20% before -20%, 1 in 12 went +50% first")),
+    "graduated": ((70, "A", "about 1 in 4 went +20% before -20%, 1 in 8 went +50% first"),
+                  (35, "B", "about 1 in 5 went +20% before -20%, 1 in 10 went +50% first"),
+                  (0, "C", "about 1 in 10 went +20% before -20%, 1 in 20 went +50% first")),
+}
+
+
+def grade(sc, stage):
+    """('A'..'D', plain hit-rate text) for a call score, or None."""
+    rows = GRADES.get(str(stage or ""))
+    if sc is None or not rows:
+        return None
+    for lo, g, text in rows:
+        if sc >= lo:
+            return g, text
+    return None
 
 
 class Swarm:
