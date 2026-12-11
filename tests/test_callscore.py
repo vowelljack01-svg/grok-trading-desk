@@ -59,3 +59,16 @@ def test_dec9_winner_traits_add_points_not_gates():
     p = cs.score(dict(base, chg_5m=-8.9), tape=tape)[1]
     assert p["crowd"] == 10 and p["live_lead"] == 5
     assert "crowd" not in cs.score(dict(base, chg_5m=1), tape={"live": False})[1]
+
+
+def test_live_flow_ranks_curve_runners_above_duds():
+    # Grok #8 15:57Z: net SOL in, buyer SOL share and unique buyers rank curve runners (49/53% vs 12/13% both halves)
+    base = {"stage": "bonding_curve", "mcap": 5000, "pair_age_min": 3, "buys_5m": 40, "sells_5m": 20, "vol_5m": 3000,
+            "chg_5m": 40}
+    hot, p_hot = cs.score(dict(base, flow_buy_sol=10.0, flow_sell_sol=3.0, flow_buyers=60))
+    dud, p_dud = cs.score(dict(base, flow_buy_sol=2.0, flow_sell_sol=3.0, flow_buyers=20))
+    assert hot - dud >= 40 and p_hot["crowd_in"] == 5 and p_dud["net_flow"] == -15
+    _, p_spike = cs.score(dict(base, chg_5m=200, flow_buy_sol=1.0, flow_sell_sol=2.0, flow_buyers=30))
+    assert p_spike["spike_sold"] == -15
+    _, p_grad = cs.score(dict(base, stage="graduated", flow_buy_sol=10.0, flow_sell_sol=0.0, flow_buyers=60))
+    assert "net_flow" not in p_grad                                   # tested on curve coins only

@@ -17,6 +17,8 @@ KNOWN_FAKES = {"AI-call-8H6a-1796930770", "AI-BITPE-4y9v-1796953299", "AI-AU79-C
 
 # bug class -> the test(s) that keep it dead (module, function)
 BUG_CLASSES = {
+    "call score did not rank runners (flat ~20% at every score)": [("tests.test_callscore", "test_live_flow_ranks_curve_runners_above_duds")],
+    "zero X talk acting as a buy gate on micro curve coins via the 5-of-9 reasons": [("tests.test_pipeline", "test_micro_curve_coin_counts_tape_reasons_not_x")],
     "real old closes quarantined for missing price fields (Dec 11 13:57Z)": [("tests.test_regressions", "test_old_rows_without_price_fields_are_not_quarantined")],
     "one-dimensional buys (watch40/watch35 or a BUY on one tell) without 5+ of 9 reasons": [("tests.test_pipeline", "test_buy_needs_five_reasons_and_watch_conversions_too")],
     "red trades sold in 1-5 min, never given time to come back (hold experiment)": [("tests.test_pipeline", "test_hold_experiment_keeps_red_trades_and_sells_back_at_even")],
