@@ -17,6 +17,7 @@ KNOWN_FAKES = {"AI-call-8H6a-1796930770", "AI-BITPE-4y9v-1796953299", "AI-AU79-C
 
 # bug class -> the test(s) that keep it dead (module, function)
 BUG_CLASSES = {
+    "red trades sold in 1-5 min, never given time to come back (hold experiment)": [("tests.test_pipeline", "test_hold_experiment_keeps_red_trades_and_sells_back_at_even")],
     "buying 1 h+ old curve coins that already ran 50%+ in the hour (Patrick)": [("tests.test_pipeline", "test_curve_coin_that_already_ran_is_not_bought")],
     "stacked perps cut back to first fill (one-time Dec 11)": [("tests.test_cbbreakout", "test_one_time_unstack_cuts_positions_back_to_the_first_fill")],
     "perps bot blind to its own open perps, stacked BTC/ETH 9x shorts on every bar/deploy": [("tests.test_cbbreakout", "test_open_perp_is_never_stacked_after_a_restart")],

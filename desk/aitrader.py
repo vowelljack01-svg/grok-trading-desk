@@ -3009,6 +3009,13 @@ class AITrader:
                         self.close(m, f"runner trail: {self._runner_trail(p):.0f}% off the high or back to entry "
                                       f"(high +{(p['high'] / p['entry_px'] - 1) * 100:.0f}%)", frac=1.0)
                         continue
+            he_ = self.cfg.get("hold_exp") or {}
+            if (px and he_.get("on", True) and (p.get("src") or {}).get("hold_exp") and not p.get("first_take")
+                    and (px / p["entry_px"] - 1) * 100 >= float(he_.get("even_pct", 1.0))):
+                # MONEY BACK (hold experiment, Jack Dec 11 9:30 AM CT): a red trade we held instead of selling is out at even.
+                p["last_px"] = px
+                self.close(m, f"hold experiment: back to even (+{(px / p['entry_px'] - 1) * 100:.1f}%)", frac=1.0)
+                continue
             if not px or not self.ready() or self.over_cap():
                 continue
             mins = (now - p["opened_ts"]) / 60
@@ -3633,6 +3640,27 @@ class AITrader:
                 p_ = dict(self.state["open"].get(m) or {})
             oc_ = self.cfg.get("old_coin") or {}
             held_ = (time.time() - float(p_.get("opened_ts") or time.time())) / 60
+            he_ = self.cfg.get("hold_exp") or {}
+            pnl_now_ = snap["position"].get("pnl_pct")
+            if (p_ and he_.get("on", True) and not p_.get("first_take") and pnl_now_ is not None and float(pnl_now_) < 0
+                    and held_ < float(he_.get("min", 20))):
+                t30_ = ((tape_view(self.desk, m) or {}).get("30s") or {})
+                sold_, bought_ = float(t30_.get("sol_sold") or 0), float(t30_.get("sol_bought") or 0)
+                takeover_ = sold_ >= float(he_.get("takeover_x", 2.0)) * bought_ and sold_ >= float(he_.get("takeover_sol", 1.0))
+                if not takeover_:
+                    # HOLD-TO-EVEN EXPERIMENT (Jack Dec 11 9:30 AM CT "every trade ... $20, holding for a minute to 5 minutes
+                    # ... then a loss. Experiment with trying to get your money back, hold a little bit longer"): an AI sell
+                    # on a red trade in its first 20 min is kept as a hold, unless sellers clearly took over (30s SOL sold
+                    # >= 2x bought and >= 1 SOL). Rug safety and the -35% floor still act in code. Back to entry +1% = out
+                    # at even. Every such trade carries src.hold_exp; graded in net $ each round. Off: ai_trader.hold_exp.on.
+                    with self.lock:
+                        p_l = self.state["open"].get(m)
+                        if p_l is not None:
+                            p_l.setdefault("src", {})["hold_exp"] = True
+                    log.info("AI_HOLD_EXP_KEEP %s", json.dumps({"symbol": p_.get("symbol"), "mint": m, "held_min": round(held_, 1),
+                                                                "pnl_pct": pnl_now_, "t30_sold": sold_, "t30_bought": bought_,
+                                                                "reason": why}))
+                    return
             if (p_ and (p_.get("src") or {}).get("old_hold") and not p_.get("first_take")
                     and held_ < float(oc_.get("hold_min", 20))):
                 # HOLD A LITTLE ON OLDER COINS (Jack Dec 11 6:36 AM CT: "You're going to have to hold for a little bit on

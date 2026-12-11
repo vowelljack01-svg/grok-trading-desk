@@ -49,6 +49,7 @@ def _ai(desk, monkeypatch, bodies):
                                        "big_old_skip": False, "need_setup": False,
                                        # runner/trail tests sell half at the first take; sell-all has its own test
                                        "first_take_frac": 0.5, "moon_bag": False,   # the moon bag has its own test
+                                       "hold_exp": {"on": False},   # the hold-to-even experiment has its own test
                                        # skip follow-up tests; passes-onto-watchlist has its own test
                                        "watch_pass_min": 101,
                                        # legacy % gates keep their own tests; live default hands them to the AI as notes
