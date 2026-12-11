@@ -121,3 +121,10 @@ def test_break1h_skips_breakouts_against_the_1h_trend(monkeypatch):
     b2 = cb.CbBreakout(None, {"coins": ["BTC"], "setups": ["break1h"]}, api=api)
     monkeypatch.setattr(b2, "bars", lambda pid, *a: dn2)
     assert b2.tick() == ["BTC"] and api.orders[-1]["side"] == "sell"
+
+
+def test_universe_skips_coins_whose_one_contract_cannot_fit():
+    # Dec 11: gold/PAXG needed ~$780 margin for one lot (max $120) and took universe slots without ever trading
+    mk = dict(_MkMany().markets(), GOLD={"pid": "GLD", "lot": 1, "mark": 3900.0, "max_lev": 5, "vol_24h": 8e8})
+    b = cb.CbBreakout(None, {"setups": ["break1h"], "max_coins": 3}, api=_Api())
+    assert b.universe(mk) == ["BTC", "SOL", "DOGE"]
