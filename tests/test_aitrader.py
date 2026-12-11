@@ -665,6 +665,7 @@ def test_scalp_dip_ask_at_minus_15(desk, monkeypatch):
 
 def test_first_green_sells_75_then_runner_trails(desk, monkeypatch):
     ai = _ai(desk, monkeypatch, [])
+    ai.cfg["moon_bag"] = False   # the fixed-fraction runner (fallback when the moon bag is off)
     ai.open({**TOK, "pair_age_min": 60.0}, 4, "day_hold", "test")
     q0 = ai.state["open"]["AIm1nt"]["qty"]
     ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 1.11}})   # +11%: under the +15% lock, nothing
@@ -1245,6 +1246,7 @@ def test_big_old_coin_exits_on_a_slow_clock(desk, monkeypatch):
 def test_exit_judge_turns_code_signals_into_ai_asks(desk, monkeypatch):
     # Jack Dec 10 7:38 AM CT: no one-dimensional rules; only rug safety is automatic
     ai = _bought(desk, monkeypatch)
+    ai.cfg["moon_bag"] = False   # the trimmed-runner trail path (moon bags are judged by the AI, see the moon bag test)
     ai.cfg["exit_judge"] = {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600}
     p = ai.state["open"]["AIm1nt"]
     led = _live(desk, 1.20)
@@ -1435,14 +1437,26 @@ def test_junk_skip_is_not_re_asked_for_an_hour(desk, monkeypatch):
 def test_quick_flip_sells_all_at_first_take_conviction_hold_keeps_a_runner(desk, monkeypatch):
     # Jack Dec 10 12:18 PM CT: 134 half-sells replayed, sell-all +$226.58 vs actual +$32.58 -> flips sell everything
     from desk.aitrader import conf
-    # Jack Dec 11 10:58 PM CT "missing 2-3x gains": flips now keep a 25% runner (entry floor, 40% trail, no AI sell)
-    assert conf({})["first_take_frac"] == 0.75 and conf({})["runner_trail_pct_flip"] == 40.0   # live default
+    # Jack Dec 11 11:04 PM CT moon bag: the first take sells the stake back, the free rest is judged by the AI
+    assert conf({})["moon_bag"] is True and conf({})["first_take_frac"] == 1.0          # live default
     ai = _bought(desk, monkeypatch)
-    ai.cfg["first_take_frac"] = conf({})["first_take_frac"]
+    ai.cfg["first_take_frac"] = 1.0
+    ai.cfg["moon_bag"] = True
     ai.cfg["exit_judge"] = {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600}
+    p = ai.state["open"]["AIm1nt"]
+    q0, cost = p["qty"], p["size_usd"]
     led = _live(desk, 1.20)
     assert _tick(ai, led, 1.20) == ["AIm1nt"] and "AIm1nt" in ai.state["open"] and ai.q.empty()
-    assert ai.state["open"]["AIm1nt"]["realized_usd"] > 0 and ai.state["open"]["AIm1nt"]["first_take"]
+    assert 0.85 < 1 - p["qty"] / q0 < 0.92                    # ~88% sold at +20%
+    assert p["realized_usd"] >= cost * 0.99                    # the stake is back
+    # no code trail / entry floor on the bag: back below entry it is the AI's call, on the moon bag note
+    p["opened_ts"] = time.time() - 200
+    led = _live(desk, 0.99)
+    assert _tick(ai, led, 0.99) == [] and "AIm1nt" in ai.state["open"]
+    p["judge_ts"] = 0
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 0.99}})
+    job = ai.q.get_nowait()
+    assert job[0] == "hold" and job[2]["position"]["moment"].startswith("MOON BAG")
     ai.close("AIm1nt", "test done", frac=1.0)
     # a conviction_hold story buy sells half and rides the rest
     desk.smart = None
@@ -1458,6 +1472,7 @@ def test_first_take_logs_take_pct(desk, monkeypatch):
     # Grok #8 18:26Z: take % on every first take for the exact sell-all vs runner grade
     ai = _bought(desk, monkeypatch)
     ai.cfg["first_take_frac"] = 1.0
+    ai.cfg["moon_bag"] = False
     led = _live(desk, 1.20)
     assert _tick(ai, led, 1.20) == ["AIm1nt"]
     assert ai.state["closed"][-1]["take_pct"] is not None and ai.state["closed"][-1]["take_pct"] > 0

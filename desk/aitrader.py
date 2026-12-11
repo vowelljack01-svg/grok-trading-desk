@@ -29,9 +29,14 @@ log = logging.getLogger("desk.aitrader")
 DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 3.00, "monthly_usd": 60.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 6.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
-            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "rebuy_win_block_min": 15.0, "watch_min": 120.0, "watch_looks": 16, "watch_gap_s": 60, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "watch_x_daily": 250, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 500, "reread_s": 1800, "only": True, "best_min": 0, "min_value": 40, "small_value": 50, "small_size_pct": 4, "confident_value": 60, "confident_size_pct": 10, "strong_value": 70, "strong_size_pct": 12, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "old_mcap_min": 50000, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 0.75, "first_take_frac_hold": 0.5, "runner_trail_pct": 15.0, "runner_trail_pct_flip": 40.0, "runner_no_judge": True, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
+            "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "rebuy_win_block_min": 15.0, "watch_min": 120.0, "watch_looks": 16, "watch_gap_s": 60, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "watch_x_daily": 250, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 500, "reread_s": 1800, "only": True, "best_min": 0, "min_value": 40, "small_value": 50, "small_size_pct": 4, "confident_value": 60, "confident_size_pct": 10, "strong_value": 70, "strong_size_pct": 12, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "old_mcap_min": 50000, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 1.0, "first_take_frac_hold": 0.5, "runner_trail_pct": 15.0, "runner_trail_pct_flip": 40.0, "moon_bag": True, "moon_bag_cover": 1.06, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
             "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 1000, "live_hold_s": 300.0, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
+
+MOON_NOTE = ("MOON BAG (stake already sold back, this rest is free profit; Jack: 'idk how high you ride it'): no fixed "
+             "target or trail. Ride it while the run is alive (buyers still paying up, new wallets arriving, X talk "
+             "growing, higher lows); SELL when the run is over (sellers own the tape, crowd stopped arriving, story "
+             "fading, lower highs). A normal dip on a live run is not a reason to sell. Moment: ")
 
 JUDGE_NOTE = ("EXIT JUDGE (Jack Dec 10 7:38 AM CT: no one-dimensional, arbitrary trade rules). The code no longer sells on "
               "fixed percents. Only rug safety is automatic (price under half of entry, pool pulled, dump into the pool, dev "
@@ -2709,7 +2714,7 @@ class AITrader:
             if px and ft is not None and not (self._judge_on() and self.ready() and not self.over_cap()):
                 pct_now = (px / p["entry_px"] - 1) * 100
                 if not p.get("first_take") and pct_now >= float(ft):
-                    p["first_take"] = True
+                    p["first_take"], p["last_px"] = True, px
                     self.close(m, f"first green: sold {int(self._take_frac(p) * 100)}% at +{pct_now:.0f}%",
                                frac=self._take_frac(p))
                     continue
@@ -2753,10 +2758,8 @@ class AITrader:
                 every_s = float(ej.get("big_check_s", 600)) if self._exit_clock(p) >= 300 else float(ej.get("small_check_s", 120))
                 if not moment and now - float(p.get("judge_ts") or p["opened_ts"]) >= every_s:
                     moment = "check-in on the coin's clock"
-                if (moment and p.get("first_take") and self.cfg.get("runner_no_judge", True)
-                        and (p.get("story") or {}).get("mode") != "conviction_hold"):
-                    # the runner piece is the plan itself (entry floor + trail, rug safety): no AI sell on a check-in
-                    moment = None
+                if moment and p.get("first_take") and self._moon(p):
+                    moment = MOON_NOTE + moment
                 if moment:
                     with self.lock:
                         if self._judge_ask(m, p, moment, coin=coin_view(tok)):
@@ -2978,6 +2981,8 @@ class AITrader:
                     # sellers are clearly ahead, instead of waiting for the AI's next look or the -50% rug floor.
                     p["last_px"] = live
                     act = (f"cut: never went green, down {(down / p['entry_px'] - 1) * 100:.0f}% with sellers in control on the live tape", 1.0)
+                elif p.get("first_take") and self._moon_judged(p):
+                    pass   # MOON BAG: the stake is back; the AI judges the rest on flow/crowd/story (rug safety still runs)
                 elif p.get("first_take") and (p.get("src") or {}).get("lane") == "fresh":
                     # FRESH RUNNERS GET ROOM (Jack Dec 10 7:33 AM CT: ETHPAD bought at $6k mcap, half sold at +17%, the
                     # rest sold 2 s later at entry by a 1 s dip, then it doubled). The tested plan judged the trail and
@@ -3027,6 +3032,17 @@ class AITrader:
                 out.append(m)
         return out
 
+    def _moon(self, p):
+        """MOON BAG (Jack Dec 11 11:04 PM CT: "The decisions have to be nuanced ... that's starting to get back to the 50/50
+        thing. What about a moon bag? Sell initials at what is comfortable and the moon bag is profit idk how high you ride
+        it"). Flips sell back the stake at the first take; what is left is free profit the AI rides."""
+        return bool(self.cfg.get("moon_bag", True)) and (p.get("story") or {}).get("mode") != "conviction_hold"
+
+    def _moon_judged(self, p):
+        """The moon bag has no code trail or entry floor while the AI judge is up; rug safety and the catastrophe floor
+        still run. Over the AI cap or without a key, the 40% trail with an entry floor manages it instead."""
+        return self._moon(p) and self._judge_on() and self.ready() and not self.over_cap()
+
     def _runner_trail(self, p):
         """RUNNER PIECE (Jack Dec 11 10:58 PM CT "your entries are really good ... but the exits you're missing 2-3x gains"):
         a flip keeps 25% after the first take. Tonight's 18 green takes: keith +134% and Graham +127% 30 min after we
@@ -3045,6 +3061,15 @@ class AITrader:
         everything at the first take (and on an AI TRIM); only conviction_hold story buys keep a runner."""
         if ((p.get("story") or {}).get("mode") == "conviction_hold"):
             return float(self.cfg.get("first_take_frac_hold", 0.5))
+        if self._moon(p):
+            # sell just enough to get the stake back (plus ~6% cover for fill costs): +15% sells ~92%, +30% ~82%,
+            # +100% ~53%. The bigger the push, the bigger the free bag.
+            try:
+                up = float(p.get("last_px") or 0) / float(p["entry_px"])
+            except (TypeError, ValueError, ZeroDivisionError, KeyError):
+                up = 0.0
+            if up > 1.0:
+                return round(min(1.0, max(0.5, float(self.cfg.get("moon_bag_cover", 1.06)) / up)), 3)
         return float(self.cfg.get("first_take_frac", 1.0))
 
     def _judge_on(self):
