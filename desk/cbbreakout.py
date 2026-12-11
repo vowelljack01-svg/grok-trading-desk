@@ -9,13 +9,27 @@ Rule (checked a few minutes after each hour closes):
   trail  = trail_atr x 1h ATR(14), armed once the trade is up that much
 One position per coin; source "brain:cb_breakout" keeps its dollars separate. Grok hasn't backtested it on Coinbase
 data: it is graded on paper, net of fees and funding, before anything else leans on it.
+
+MORE PERPS (Jack Dec 11 5:57 AM CT "Why aren't we doing more perps and coin base stuff?"; it fired once in 2 days on BTC/ETH
+only). Now:
+  coins   = "auto": every Coinbase US perpetual-style market with 24h volume >= min_vol_usd (top max_coins by volume)
+  setups  = break1h (above), break15m (same rule on 15-min bars: 1h range, vol_mult_15m), pullback1h (1h trend by
+            EMA20 vs EMA50, price dips to the EMA20 and the last bar closes back past the prior bar's high/low; stop
+            1.5 ATR, trail 2 ATR). Longs and shorts.
+  risk    = margin_usd per trade, lev capped by Coinbase's margin rate and lev_alt (5x) off BTC/ETH; stop always well
+            inside liquidation (sl <= max_sl_pct and < 60% of 1/lev); at most max_open positions.
+Each close carries tag setup=<name> so every setup is graded on its own net $.
 """
 import json, logging, threading, time, urllib.parse
 
 log = logging.getLogger("desk.cbbreakout")
 
-DEFAULTS = {"enabled": True, "coins": ["BTC", "ETH"], "margin_usd": 60.0, "max_margin_usd": 120.0, "lev": 10.0, "vol_mult": 1.5, "range_bars": 4,
-            "trail_atr": 2.0, "max_sl_pct": 4.0, "min_sl_pct": 0.3, "max_minutes": 720, "check_min": 5}
+DEFAULTS = {"enabled": True, "coins": "auto", "majors": ["BTC", "ETH"], "min_vol_usd": 5e6, "max_coins": 12,
+            "setups": ["break1h", "break15m", "pullback1h"], "max_open": 6,
+            "margin_usd": 60.0, "max_margin_usd": 120.0, "lev": 10.0, "lev_alt": 5.0, "vol_mult": 1.5, "vol_mult_15m": 2.0,
+            "range_bars": 4, "trail_atr": 2.0, "max_sl_pct": 4.0, "min_sl_pct": 0.3, "max_minutes": 720,
+            "max_minutes_15m": 240, "pb_sl_atr": 1.5, "pb_touch_atr": 0.3, "check_min": 5}
+GRAN = {"ONE_HOUR": 3600, "FIFTEEN_MINUTE": 900}
 BASE = "https://api.coinbase.com/api/v3/brokerage"
 
 
@@ -49,7 +63,46 @@ def signal(bars, cfg=None):
             "vol_x": round(last["volume"] / avg, 2), "atr_pct": round(atr / close * 100, 3)}
 
 
-def parse_candles(r):
+def _ema(xs, n):
+    k = 2 / (n + 1)
+    e = xs[0]
+    for x in xs[1:]:
+        e = x * k + e * (1 - k)
+    return e
+
+
+def _atr(bars, n=14):
+    trs = [max(b["high"] - b["low"], abs(b["high"] - p["close"]), abs(b["low"] - p["close"]))
+           for p, b in zip(bars[-n - 1:-1], bars[-n:])]
+    return sum(trs) / len(trs) if trs else 0.0
+
+
+def pullback(bars, cfg=None):
+    """Trend pullback on closed 1h bars: EMA20 above EMA50 (up trend), the last bar's low came within pb_touch_atr x ATR
+    of the EMA20, and it closed back above the prior bar's high -> long. Mirror for a down trend -> short."""
+    c = {**DEFAULTS, **(cfg or {})}
+    if len(bars) < 55:
+        return None
+    closes = [b["close"] for b in bars]
+    e20, e50 = _ema(closes[-60:], 20), _ema(closes[-60:], 50)
+    last, prev = bars[-1], bars[-2]
+    atr = _atr(bars)
+    if not atr:
+        return None
+    touch = float(c["pb_touch_atr"]) * atr
+    close = last["close"]
+    if e20 > e50 and last["low"] <= e20 + touch and close > prev["high"] and close > e20:
+        side = "long"
+    elif e20 < e50 and last["high"] >= e20 - touch and close < prev["low"] and close < e20:
+        side = "short"
+    else:
+        return None
+    sl = min(float(c["max_sl_pct"]), max(float(c["min_sl_pct"]), float(c["pb_sl_atr"]) * atr / close * 100))
+    return {"side": side, "close": close, "ema": [round(e20, 6), round(e50, 6)], "sl_pct": round(sl, 3),
+            "trail_pct": round(float(c["trail_atr"]) * atr / close * 100, 3), "atr_pct": round(atr / close * 100, 3), "vol_x": None}
+
+
+def parse_candles(r, bar_s=3600):
     """Coinbase /candles response (newest first) -> closed bars oldest first (the still-open bar is dropped)."""
     rows = []
     for x in (r or {}).get("candles") or []:
@@ -60,7 +113,7 @@ def parse_candles(r):
             continue
     rows.sort(key=lambda b: b["start"])
     now = time.time()
-    return [b for b in rows if b["start"] + 3600 <= now]
+    return [b for b in rows if b["start"] + bar_s <= now]
 
 
 class CbBreakout:
@@ -83,10 +136,36 @@ class CbBreakout:
             self.api = api
         return self.api
 
-    def bars(self, pid):
+    def bars(self, pid, gran="ONE_HOUR", n=40):
         end = int(time.time())
-        q = {"start": end - 40 * 3600, "end": end, "granularity": "ONE_HOUR"}
-        return parse_candles(self._http(f"{BASE}/market/products/{pid}/candles?{urllib.parse.urlencode(q)}"))
+        bs = GRAN.get(gran, 3600)
+        q = {"start": end - n * bs, "end": end, "granularity": gran}
+        return parse_candles(self._http(f"{BASE}/market/products/{pid}/candles?{urllib.parse.urlencode(q)}"), bs)
+
+    def universe(self, mk):
+        coins = self.cfg["coins"]
+        if coins != "auto":
+            return [c for c in coins if c in mk]
+        rows = sorted(((float(m.get("vol_24h") or 0), c) for c, m in mk.items()), reverse=True)
+        out = [c for v, c in rows if v >= float(self.cfg["min_vol_usd"])][: int(self.cfg["max_coins"])]
+        now = time.time()
+        if now - getattr(self, "_uni_t", 0) >= 3600:
+            self._uni_t = now
+            log.info("CB_PERPS_UNIVERSE %s", json.dumps({"coins": out, "all": len(mk),
+                                                         "vol_m": {c: round(float(mk[c].get("vol_24h") or 0) / 1e6, 1) for c in out}}))
+        return out
+
+    def _signal(self, setup, pid):
+        if setup == "break1h":
+            b = self.bars(pid, "ONE_HOUR", 40)
+            return b, (signal(b, self.cfg) if b else None)
+        if setup == "break15m":
+            b = self.bars(pid, "FIFTEEN_MINUTE", 40)
+            return b, (signal(b, {**self.cfg, "vol_mult": self.cfg["vol_mult_15m"]}) if b else None)
+        if setup == "pullback1h":
+            b = self.bars(pid, "ONE_HOUR", 70)
+            return b, (pullback(b, self.cfg) if b else None)
+        return None, None
 
     def tick(self):
         api = self._api()
@@ -97,32 +176,42 @@ class CbBreakout:
         mk = cb.hl.markets()
         st = api.status() or {}
         held = {(p.get("chain"), str(p.get("token"))) for p in st.get("positions") or []}
+        n_open = sum(1 for k in held if k[0] == "cb")
         out = []
-        for coin in self.cfg["coins"]:
+        for coin in self.universe(mk):
             m = mk.get(coin)
             if not m or ("cb", coin) in held:
                 continue
-            bars = self.bars(m["pid"])
-            if not bars or self.done.get(coin) == bars[-1]["start"]:
-                continue
-            self.done[coin] = bars[-1]["start"]
-            sig = signal(bars, self.cfg)
-            if not sig:
-                continue
-            lev = min(float(self.cfg["lev"]), float(m.get("max_lev") or 1))
-            need = float(m.get("lot") or 0) * float(m.get("mark") or 0) / lev * 1.05   # one whole contract
-            margin = max(float(self.cfg["margin_usd"]), need)
-            if margin > float(self.cfg["max_margin_usd"]):
-                log.info("CB_BREAKOUT_SKIP %s", json.dumps({"coin": coin, "why": f"one contract needs ${need:.0f} margin"}))
-                continue
-            o = {"side": "buy" if sig["side"] == "long" else "sell", "chain": "cb", "token": coin,
-                 "size_usd": round(margin, 2), "lev": lev,
-                 "exits": {"sl_pct": sig["sl_pct"], "trail_pct": sig["trail_pct"], "trail_arm_pct": sig["trail_pct"],
-                           "max_minutes": float(self.cfg["max_minutes"])},
-                 "source": "brain:cb_breakout", "tag": f"cb_breakout;vol_x={sig['vol_x']};atr={sig['atr_pct']}"}
-            res = api.submit(o)
-            log.info("CB_BREAKOUT %s", json.dumps({"coin": coin, "signal": sig, "order": o, "result": res}, default=str))
-            out.append(coin)
+            for setup in self.cfg["setups"]:
+                if n_open >= int(self.cfg["max_open"]):
+                    return out
+                bars, sig = self._signal(setup, m["pid"])
+                if not bars or self.done.get((coin, setup)) == bars[-1]["start"]:
+                    continue
+                self.done[(coin, setup)] = bars[-1]["start"]
+                if not sig:
+                    continue
+                cap = float(self.cfg["lev"]) if coin in self.cfg["majors"] else float(self.cfg["lev_alt"])
+                lev = min(cap, float(m.get("max_lev") or 1))
+                # stop always well inside liquidation (~100/lev %): never risk a liquidation before the stop
+                sl = min(sig["sl_pct"], 0.6 * 100 / lev)
+                need = float(m.get("lot") or 0) * float(m.get("mark") or 0) / lev * 1.05   # one whole contract
+                margin = max(float(self.cfg["margin_usd"]), need)
+                if margin > float(self.cfg["max_margin_usd"]):
+                    log.info("CB_BREAKOUT_SKIP %s", json.dumps({"coin": coin, "setup": setup, "why": f"one contract needs ${need:.0f} margin"}))
+                    continue
+                mins = float(self.cfg["max_minutes_15m"] if setup == "break15m" else self.cfg["max_minutes"])
+                o = {"side": "buy" if sig["side"] == "long" else "sell", "chain": "cb", "token": coin,
+                     "size_usd": round(margin, 2), "lev": lev,
+                     "exits": {"sl_pct": round(sl, 3), "trail_pct": sig["trail_pct"], "trail_arm_pct": sig["trail_pct"],
+                               "max_minutes": mins},
+                     "source": "brain:cb_breakout",
+                     "tag": f"cb_breakout;setup={setup};vol_x={sig.get('vol_x')};atr={sig['atr_pct']}"}
+                res = api.submit(o)
+                log.info("CB_BREAKOUT %s", json.dumps({"coin": coin, "setup": setup, "signal": sig, "order": o, "result": res}, default=str))
+                out.append(coin)
+                n_open += 1
+                break
         return out
 
     def start(self):
