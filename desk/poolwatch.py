@@ -197,7 +197,7 @@ class PoolWatch:
                     self.error = None
                     while True:
                         self._take_wants(ws, pending, rid)
-                        rid += 2
+                        rid = max(rid, getattr(self, "_rid", 0)) + 1
                         self._expire(ws)
                         self._log()
                         try:
@@ -241,9 +241,12 @@ class PoolWatch:
             with self.lock:
                 self.pools[mint] = {"pair": pair, "t0": time.time(), "coin_v": v[0], "sol_v": v[1], "sol": None,
                                     "buys": 0, "sells": 0, "sol_b": 0.0, "sol_s": 0.0, "updates": 0}
-            for i, (kind, acct) in enumerate((("coin", v[0]), ("sol", v[1]))):
-                pending[rid + i + 1] = (mint, kind)
-                ws.send(json.dumps({"jsonrpc": "2.0", "id": rid + i + 1, "method": "accountSubscribe",
+            for kind, acct in (("coin", v[0]), ("sol", v[1])):
+                # one fresh request id per subscribe (Dec 11 01:00Z: two pools taken in one pass reused rid+1/rid+2, so
+                # a coin vault answered as another pool's SOL vault: 'sol_b 3,140,778' on POOL_WATCH_FLOW)
+                self._rid = max(getattr(self, "_rid", 0), rid) + 1
+                pending[self._rid] = (mint, kind)
+                ws.send(json.dumps({"jsonrpc": "2.0", "id": self._rid, "method": "accountSubscribe",
                                     "params": [acct, {"encoding": "jsonParsed", "commitment": "confirmed"}]}))
             log.info("POOL_WATCH %s", json.dumps({"mint": mint, "pair": pair, "vaults": list(v)}))
 
