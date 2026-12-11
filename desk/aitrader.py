@@ -92,6 +92,14 @@ SYSTEM = (
     "back once they are 8+ minutes old and moving (Dec 9: 12 buys under 5 min old, 1 winner, about -$66). Young coins "
     "(8-30 min) are NOT asleep just because they have few holders or a quiet minute - that is what launches look like "
     "(Dec 9 after 5 PM: buys 9-22 min old went 4 for 4 green). "
+    "JACK'S ENTRY PLAYBOOK (Jack Dec 10 6:59 PM CT, how he wins): 'Focus on the idea and the X sentiment and if it's been "
+    "done before. You find a coin you like with a little bit of price action, do a little research, and if it looks solid "
+    "and it has a good floor and the wallets that are buying look good, then it's more than likely a good buy.' So read "
+    "five things on every coin and fill 'playbook': (1) the IDEA, and whether it has been done before (idea_history shows "
+    "how often we have seen this name); (2) X sentiment, real people vs caller templates; (3) only a LITTLE price action so "
+    "far, not a finished run; (4) a good floor; (5) the buyer_wallets: proven or track-record wallets buying and few "
+    "flagged bots/bundles is good, a crowd of flagged or brand-new wallets is not. All five lining up is a confident BUY "
+    "(60+); four is a BUY; a missing idea or bad wallets is the usual reason a coin dumps. "
     "TRADE ACTIVELY, NEVER GAMBLE (Jack Dec 10 8:29 AM CT: 'a quick flip is fine, but it needs to make sense ... you don't "
     "have a deep basis on it. It's just a gamble, and you got to stop that'). Buy the several best setups every hour, "
     "but every BUY needs a real basis you can name in 'setup': a story or talk building plus buyers stepping in on a floor "
@@ -185,11 +193,17 @@ ENTRY_SCHEMA = {"type": "object", "properties": {
     "mode": {"type": "string", "enum": ["flip", "conviction_hold"], "description": "flip = quick flip into buy pressure; "
              "conviction_hold = strong story that hasn't run yet: hold for 2-4x through normal dips while the story is alive"},
     "story_why": {"type": "string", "description": "one line: new or done before? news/meta tie-in? funny? already ran?"},
+    "playbook": {"type": "object", "description": "JACK'S ENTRY PLAYBOOK, one honest yes/no each: idea_new = the idea "
+                 "has not been done before (see idea_history); x_good = X sentiment is real and positive (not caller-ring "
+                 "templates); little_move = a little price action, not already run; floor = a good floor holding; "
+                 "wallets_good = the wallets buying look good (buyer_wallets: proven/track-record wallets in, few flagged)",
+                 "properties": {k: {"type": "boolean"} for k in ("idea_new", "x_good", "little_move", "floor", "wallets_good")},
+                 "required": ["idea_new", "x_good", "little_move", "floor", "wallets_good"], "additionalProperties": False},
     "setup": {"type": "string", "description": "BUY only: the basis for this trade in one line (story/talk + what the chart "
               "and buyers are doing). 'buyers arriving, no rug signs' is not a setup. Empty otherwise"},
     "reason": {"type": "string"}},
     "required": ["action", "size_pct", "watch_for", "rules_used", "value", "exit_plan", "story_score", "mode", "story_why", "setup",
-                 "reason"], "additionalProperties": False}
+                 "playbook", "reason"], "additionalProperties": False}
 
 HOLD_SCHEMA = {"type": "object", "properties": {
     "verdict": {"type": "string", "enum": ["HOLD", "SELL", "TRIM"]},
@@ -322,6 +336,52 @@ def trust_tape(tv, coin):
                 "note": f"live stream is lagging (DexScreener shows {dx} trades in 5m, stream saw {seen5}); "
                         "judge activity from buys_5m/sells_5m and the chart, not from this tape"}
     return tv
+
+
+def buyer_wallets(desk, mint, now=None, win_s=600):
+    """WHO IS BUYING (Jack Dec 10 6:59 PM CT: "...if it has a good floor and the wallets that are buying look good, then
+    it's more than likely a good buy"). Distinct buyers of this coin in the last 10 min, scored from the smart-money ledger:
+    proven wallets (our tracked smart list), wallets with a track record and their hit rate, flagged wallets (bot, bundle,
+    wash or dev history) and fresh wallets we have never scored. {} when the stream lacks the coin."""
+    sm = getattr(desk, "smart", None)
+    led = getattr(sm, "led", None)
+    if led is None or not mint:
+        return {}
+    now = now or time.time()
+    try:
+        with (getattr(sm, "lock", None) or threading.RLock()):
+            st = led.mints.get(mint)
+            if not st:
+                return {}
+            bw = {}
+            for ts, buy, sol, w in list(st.get("flow") or ()):
+                if buy and ts >= now - win_s:
+                    bw[w] = bw.get(w, 0.0) + float(sol or 0)
+            smart = flagged = known = fresh = 0
+            hit_sum = 0.0
+            smart_sol = 0.0
+            for w, sol in bw.items():
+                ws = led.wallets.get(w)
+                if w in led.tracked:
+                    smart += 1
+                    smart_sol += sol
+                if ws is None:
+                    fresh += 1
+                    continue
+                if led.flagged(ws):
+                    flagged += 1
+                elif ws.get("n", 0) >= 3:
+                    known += 1
+                    hit_sum += (ws["hits"] + 1) / (ws["n"] + 3)
+    except Exception:
+        return {}
+    n = len(bw)
+    if not n:
+        return {"buyers_10m": 0}
+    return {"buyers_10m": n, "smart_wallets": smart, "smart_sol": round(smart_sol, 2),
+            "track_record_wallets": known, "their_avg_hit_rate": round(hit_sum / known, 2) if known else None,
+            "flagged_wallets": flagged, "flagged_pct": round(100 * flagged / n), "fresh_wallets": fresh,
+            "biggest_buy_sol": round(max(bw.values()), 2)}
 
 
 def tape_view(desk, mint, now=None):
@@ -1676,6 +1736,10 @@ class AITrader:
                          "website": tok.get("website"), "dex_paid": bool(tok.get("dex_paid")), "boosts": tok.get("boosts"),
                          "x": ({k: xs_.get(k) for k in ("heat", "authors", "posts", "texts", "news_domains", "first_post_min_ago")}
                                if xs_ else "no X read")}
+        bwq_ = buyer_wallets(self.desk, tok.get("mint"))
+        if bwq_:
+            snap["buyer_wallets"] = bwq_
+        snap["idea_history"] = self._idea_history(tok)
         try:
             c1_ = float(tok.get("chg_1h") or 0)
         except (TypeError, ValueError):
@@ -1996,6 +2060,10 @@ class AITrader:
             self._nope("low_conviction")
             self._watch_pass(tok, out, "low_conviction")
             return
+        pb_ = out.get("playbook") if isinstance(out.get("playbook"), dict) else None
+        if pb_ and isinstance(tok.get("_src"), dict):
+            tok["_src"]["playbook"] = sum(1 for v in pb_.values() if v is True)   # Jack's 5-point read, graded by CT day
+            tok["_src"]["playbook_miss"] = [k for k, v in pb_.items() if v is not True]
         size_pct = max(4, min(int(self.cfg["max_size_pct"]), int(out.get("size_pct") or 8)))
         if not manual_ and val_ < int(fl_.get("small_value", 50)):
             # SMALL-SIZE BUYS AT 45-49 (Jack Dec 10 4:47 PM CT "Need to be trading more. Get on the horse"): the 40-49 band
@@ -2288,6 +2356,39 @@ class AITrader:
             return chart_words(data.candles(tok.get("pair"), limit=15, max_wait_s=2.0, **kw))
         except Exception:
             return None
+
+    def _idea_history(self, tok, now=None):
+        """HAS IT BEEN DONE BEFORE? (Jack Dec 10 6:59 PM CT). Every coin we look at goes in a 14-day name index (symbol
+        and name, lowercased); returns how many OTHER coins carried this name and when we first saw one."""
+        now = now or time.time()
+        keys = {re.sub(r"[^a-z0-9]", "", str(tok.get(k) or "").lower()) for k in ("symbol", "name")}
+        keys = {k for k in keys if len(k) >= 3}
+        m = tok.get("mint")
+        with self.lock:
+            return self._idea_history_locked(tok, keys, m, now)
+
+    def _idea_history_locked(self, tok, keys, m, now):
+        idx = self.state.setdefault("names", {})
+        others, first = set(), None
+        for k in keys:
+            e = idx.get(k)
+            if e:
+                ms = [x for x in e.get("mints", []) if x != m]
+                others.update(ms)
+                if ms and (first is None or e["first"] < first):
+                    first = e["first"]
+            e = idx.setdefault(k, {"first": now, "mints": []})
+            if m and m not in e["mints"]:
+                e["mints"] = (e["mints"] + [m])[-20:]
+            e["last"] = now
+        if len(idx) > int(self.cfg.get("names_max", 8000)):   # bounded: the index is saved with the trader state
+            keep = sorted(idx.items(), key=lambda kv: -kv[1].get("last", kv[1]["first"]))[:int(self.cfg.get("names_max", 8000)) * 3 // 4]
+            cut = now - 14 * 86400
+            self.state["names"] = {k: v for k, v in keep if v.get("last", v["first"]) >= cut}
+        if not others:
+            return "first coin with this name we have seen in 14 days (an original idea, or one nobody has tried yet)"
+        return (f"done before: {len(others)}{'+' if len(others) >= 20 else ''} other coins with this name since "
+                f"{time.strftime('%b %d %H:%MZ', time.gmtime(first))}" if first else f"{len(others)} other coins with this name")
 
     def _meta_wave(self, tok):
         """Free news tell: the coin's own SYMBOL word on 3+ coins seen in the last 2 h (a fresh wave, not a side word like
