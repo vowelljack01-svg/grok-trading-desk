@@ -485,7 +485,7 @@ class SmartMoney:
                         est = tp / ev["px"]
                         if 20 < est < 2000:   # robust SOL/USD: median of recent pool-vs-DexScreener estimates
                             self._sol_est.append(est)
-                            if len(self._sol_est) >= 5:
+                            if len(self._sol_est) >= 5 and not self._sol_ext_fresh(now):
                                 self.sol_usd = sorted(self._sol_est)[len(self._sol_est) // 2]
                 if ev.get("mint") in self.non_sol:
                     continue
@@ -518,9 +518,42 @@ class SmartMoney:
                              "sol": round(ev["sol"], 4), "score": score, "liq_usd": liq,
                              "liq_sol": round(ev["liq_sol"], 3) if ev.get("liq_sol") is not None else None, "venue": ev["venue"]})
 
+    # SOL/USD FROM AN EXCHANGE (Dec 11 08:56-09:16Z: the swap-vs-DexScreener median estimate read 59.7 -> 59.2 -> 68.4
+    # in 20 min. Every stream price in USD = SOL px x sol_usd, so a 15% swing in the estimate moved every coin's live
+    # price 15% at once: fake first takes, fake floors). Coinbase's public SOL-USD ticker (no key) anchors it; the
+    # estimate is the fallback when the ticker is stale (> 5 min) or out of 20-2000.
+    SOL_TICKER = "https://api.exchange.coinbase.com/products/SOL-USD/ticker"
+
+    def _sol_ext_fresh(self, now=None):
+        now = now or time.time()
+        return bool(getattr(self, "_sol_ext", None) and now - getattr(self, "_sol_ext_ts", 0) <= 300)
+
+    def _fetch_sol_usd(self, now=None):
+        now = now or time.time()
+        try:
+            import urllib.request
+            req = urllib.request.Request(self.SOL_TICKER, headers={"User-Agent": "paper-desk/1.0"})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                v = float(json.loads(r.read().decode()).get("price") or 0)
+        except Exception as e:
+            if now - getattr(self, "_sol_ext_err_ts", 0) >= 3600:
+                self._sol_ext_err_ts = now
+                log.warning("SOL_USD ticker failed (%s); using the swap estimate", e)
+            return None
+        if 20 < v < 2000:
+            with self.lock:
+                self._sol_ext, self._sol_ext_ts = v, now
+                self.sol_usd = v
+            return v
+        return None
+
     def _maint(self):
         last_score = 0.0
         while not self._stop.is_set():
+            try:
+                self._fetch_sol_usd()
+            except Exception:
+                pass
             self._stop.wait(60)
             try:
                 now = time.time()
@@ -538,9 +571,12 @@ class SmartMoney:
                         self._last_save = now
                         self.save_state()
                     log.info("smart money: %d tracked wallets, %d wallets scored, %d open positions, %d coins, %d events, "
-                             "sol_usd %s, tape-only pools %d",
+                             "sol_usd %s (ticker %s, swap est %s), tape-only pools %d",
                              len(self.led.tracked), len(self.led.wallets), len(self.led.pos), len(self.led.mints), self.led.events,
-                             round(self.sol_usd, 2) if self.sol_usd else None, len(getattr(self, "_tape_pools", ()) or ()))
+                             round(self.sol_usd, 2) if self.sol_usd else None,
+                             round(self._sol_ext, 2) if self._sol_ext_fresh(now) else None,
+                             round(sorted(self._sol_est)[len(self._sol_est) // 2], 2) if self._sol_est else None,
+                             len(getattr(self, "_tape_pools", ()) or ()))
             except Exception:
                 log.exception("smart-money maintenance failed")
 
