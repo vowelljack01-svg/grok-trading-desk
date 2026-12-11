@@ -185,6 +185,7 @@ h2{margin:0;font-size:16px}.big{font-size:30px;font-weight:700;margin:4px 0 0}.k
 .btn.main{background:#1e3a5f;color:#dbeafe}.chip{font-size:11px;color:var(--mut);border:1px solid #333a47;border-radius:99px;padding:1px 7px;margin-left:6px;font-weight:500}
 </style></head><body><div class="w">
 <div class="mut" style="display:flex;justify-content:space-between;margin:2px 2px 10px"><span>PAPER MONEY · <span id="day"></span></span><span id="upd"></span></div>
+<div class="card" id="total" style="margin-bottom:10px"></div>
 <div class="two"><div class="card" id="ai"></div><div class="card" id="rules"></div></div>
 <div class="card" id="perps" style="margin-top:10px"></div>
 <div class="card" id="book" style="margin-top:10px"></div>
@@ -241,7 +242,7 @@ return `<h2>🧠 What the AI has taught itself</h2><div class="mut">${R.length?`
 ${R.map(r=>{const k=r.record;return `<div class="it"><span><b>${esc(r.id)}</b> ${esc(r.rule)}<span class="why">${esc(r.evidence)}</span></span><span class="${k?sg(k.net):""}" style="white-space:nowrap">${k?m(k.net)+`<span class="why" style="text-align:right">${k.n} trades</span>`:'<span class="mut">new</span>'}</span></div>`}).join("")}
 ${(P.lessons||[]).length?`<h4>Latest lessons</h4>`+P.lessons.map(l=>`<div class="it"><span>${esc(l.lesson)}<span class="why">${esc(l.symbol)} ${pc(l.result_pct)}</span></span></div>`).join(""):""}`}
 async function load(){try{const b=await fetch("/api/board",{cache:"no-store"}).then(r=>r.json());$("day").textContent=b.label||"";
-$("ai").innerHTML=side("🤖",b.ai);$("alltime").textContent=(b.ai&&b.ai.total_pnl_usd!=null)?`AI wallet all-time since first start: ${m(b.ai.total_pnl_usd)}`:"";$("book").innerHTML=book((b.ai||{}).playbook);$("rules").innerHTML=(b.rules&&b.rules.calls_only)?calls(b.rules):side("📐",b.rules);$("perps").innerHTML=perps(b.perps);$("upd").textContent=new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}
+$("ai").innerHTML=side("🤖",b.ai);$("alltime").textContent=(b.ai&&b.ai.total_pnl_usd!=null)?`AI wallet all-time since first start: ${m(b.ai.total_pnl_usd)}`:"";$("book").innerHTML=book((b.ai||{}).playbook);$("rules").innerHTML=(b.rules&&b.rules.calls_only)?calls(b.rules):side("📐",b.rules);$("perps").innerHTML=perps(b.perps);const T=b.total||{};$("total").innerHTML=`<div class="mut">All bots today</div><div class="${sg(T.today_pnl_usd)}" style="font-size:34px;font-weight:700">${m(T.today_pnl_usd)}</div><div class="mut">${T.today_trades||0} trades · `+(T.parts||[]).map(p=>`${esc(p.name)} ${m(p.pnl_usd)}`).join(" · ")+`</div>`;$("upd").textContent=new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}
 catch(e){$("upd").textContent="OFFLINE"}}load();setInterval(load,10000);
 </script></body></html>"""
 
