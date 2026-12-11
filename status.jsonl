@@ -7,3 +7,6 @@
 {"id": "s-361", "ts": "2026-12-11T14:46:00Z", "kind": "shipped", "text": "Coins pushed with scam reward links are no longer bought, and weak buys stay at the smallest size", "pr": 361, "effect": "puchi overbet cost -$7.84"}
 {"id": "s-362", "ts": "2026-12-11T14:56:00Z", "kind": "shipped", "text": "Perps bot now sees its open trades and stops piling onto the same BTC/ETH shorts", "pr": 362, "effect": "had stacked ~$520 margin"}
 {"id": "s-364", "ts": "2026-12-11T15:01:00Z", "kind": "shipped", "text": "Young coins the AI rates 35-39 get a small buy when buyers lead the tape (more trades)", "pr": 364, "effect": null}
+{"id": "s-367", "ts": "2026-12-11T15:25:00Z", "kind": "shipped", "text": "Scam reply-spam under a coin now shrinks the buy instead of blocking it (it was blocking real coins)", "pr": 367, "effect": null}
+{"id": "s-368", "ts": "2026-12-11T15:29:00Z", "kind": "shipped", "text": "No more buying old curve coins that already pumped 50%+ in the last hour", "pr": 368, "effect": "25 past trades -$20.31"}
+{"id": "f-hold-exp", "ts": "2026-12-11T15:36:00Z", "kind": "fixing", "text": "Testing live: red trades held up to 20 min to get back to even before selling", "pr": 369, "effect": null}
