@@ -2678,6 +2678,10 @@ class AITrader:
                 p["last_px"], p["last_seen"], p["high"] = px, now, max(p.get("high") or px, px)
                 if tok.get("liq_usd") is not None:
                     p["last_liq"] = tok["liq_usd"]
+            try:
+                self._tape30(p, m, now)
+            except Exception:
+                log.exception("tape30 log failed")
             why = self._safety(p, tok, now)
             if why:
                 self.close(m, why, frac=1.0)
@@ -3191,6 +3195,22 @@ class AITrader:
             if p and p["realized_usd"] <= 0:
                 self.close(m, "AI trim: " + why, frac=self._take_frac(p))
 
+    def _tape30(self, p, m, now):
+        """TAPE WHILE HELD (Grok #8 02:35Z, Dec 11): one row per 30 s window while a position is open (first 20 min):
+        seconds since buy, % vs entry, 30s buyers/sellers/SOL in/out. Lets the day-end grade replay exit rules such as
+        'two sell-led 30s windows in a row' against the AI's actual sells in net $. Log only, never a trade decision."""
+        rows = p.setdefault("tape30", [])
+        t0 = p.get("opened_ts") or p.get("t0") or now
+        if now - t0 > 1200 or (rows and now - p.get("tape30_ts", 0) < 30):
+            return
+        tv = tape_view(self.desk, m, now) or {}
+        w = tv.get("30s")
+        if not tv.get("live") or not w:
+            return
+        p["tape30_ts"] = now
+        pct = round((p["last_px"] / p["entry_px"] - 1) * 100, 1) if p.get("last_px") and p.get("entry_px") else None
+        rows.append([int(now - t0), pct, w["buyers"], w["sellers"], w["sol_bought"], w["sol_sold"]])
+
     def close(self, m, reason, frac=1.0):
         c = self.cfg
         with self.lock:
@@ -3228,7 +3248,7 @@ class AITrader:
                    "rules_used": p.get("rules_used") or [], "pair_age_min": p.get("age0"), "stage": p.get("stage0"), "activity": p.get("act0"),
                    "reoffer": p.get("reoffer", 0), "sellers_ahead": p.get("sellers_ahead"), "chg1h_0": p.get("chg1h_0"), "mcap0": p.get("mcap0"), "tape0": p.get("tape0") or {}, "chg5_0": p.get("chg5_0"),
                    "entry_px": p.get("entry_px"), "exit_px": px, "url": p.get("url"), "pair": p.get("pair"),
-                   "x": p.get("x"), "hold_shadow": p.get("hold_shadow"), "liq0": p.get("liq0"), "value": p.get("value"), "exit_plan": p.get("exit_plan"), "story": p.get("story"), "setup": p.get("setup"), "mfe_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1), "take_pct": p.get("take_pct"), "quote_sym": p.get("quote_sym")}
+                   "x": p.get("x"), "hold_shadow": p.get("hold_shadow"), "liq0": p.get("liq0"), "value": p.get("value"), "exit_plan": p.get("exit_plan"), "story": p.get("story"), "setup": p.get("setup"), "mfe_pct": round((p["high"] / p["entry_px"] - 1) * 100, 1), "take_pct": p.get("take_pct"), "quote_sym": p.get("quote_sym"), "tape30": p.get("tape30")}
             # grading (Grok #8): rugs count at -99% on the part still held, same as the rules bot's scorecard
             if (reason.startswith("safety: rug") or reason.startswith("safety: pool drained")
                     or "price data gone" in reason or "dead coin" in reason):

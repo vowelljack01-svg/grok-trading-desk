@@ -1525,3 +1525,22 @@ def test_coverage_splits_stream_runners_into_called_early_late_never(desk, monke
     assert [r["mint"] for r in out["early"]] == ["EARLYpump"] and [r["mint"] for r in out["late"]] == ["LATEpump"]
     assert [r["mint"] for r in out["never"]] == ["NEVERpump"] and out["never"][0]["run_pct"] == 300
     assert ai.cov_day["runners"] == 3 and ai.coverage_check(now=t0 + 1900) is None   # every 30 min only
+
+
+def test_open_flip_logs_30s_tape_windows_on_close(desk, monkeypatch):
+    import collections
+    # Grok #8 02:35Z Dec 11: log each 30s window while a flip is open, so 'two sell-led windows' can be graded later
+    ai = _ai(desk, monkeypatch, [])
+    ai.open({**TOK, "pair_age_min": 60.0}, 4, "flip", "test")
+    now = time.time()
+    led = type("L", (), {})()
+    led.mints = {"AIm1nt": {"flow": collections.deque([(now - 5, True, 1.0, "w1"), (now - 3, False, 2.5, "w2")]),
+                            "dev": None, "last": now - 3}}
+    led.pos = {}
+    desk.smart = type("S", (), {"led": led})()
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 0.97}})
+    ai.mark(lookup=lambda m: {"AIm1nt": {**TOK, "price_usd": 0.96}})   # same 30 s window: no second row
+    rows = ai.state["open"]["AIm1nt"]["tape30"]
+    assert len(rows) == 1 and rows[0][2:] == [1, 1, 1.0, 2.5]
+    ai.close("AIm1nt", "AI sell: test")
+    assert ai.state["closed"][-1]["tape30"] == rows
