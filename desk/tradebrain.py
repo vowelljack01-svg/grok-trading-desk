@@ -523,7 +523,7 @@ def boot_rows(db, days, c=None):
     return out
 
 
-REPLAY_FLAG = "tradebrain_replay_v1"
+REPLAY_FLAG = "tradebrain_replay_v2"
 
 
 def replay(rows, c=None):
@@ -534,16 +534,26 @@ def replay(rows, c=None):
     trade; AI buys also with their ACTUAL closed %. No rug-tell filter (the call book has no live tape)."""
     from . import gbt
     c = {**CFG, **(c or {})}
+    # walk-forward blocks: CT days when there are several, else equal time blocks (the call book only began Dec 11, so the
+    # first live run had one CT day and no out-of-sample day: 04:33Z Dec 12, empty result)
     days = {}
     for r in rows:
         days.setdefault(_ct_day(r["t"]), []).append(r)
-    order = sorted(days)
+    if len([d for d in days.values() if len(d) >= int(c.get("replay_min_train", 150))]) < 2 and len(rows) >= 200:
+        rows = sorted(rows, key=lambda r: r["t"])
+        nb = int(c.get("replay_blocks", 5))
+        days = {}
+        for i, r in enumerate(rows):
+            b = min(nb - 1, i * nb // len(rows))
+            days.setdefault(b, []).append(r)
+        days = {f"block{b + 1} {_ct_hm(v[0]['t'])}-{_ct_hm(v[-1]['t'])} CT": v for b, v in days.items()}
+    order = sorted(days, key=lambda d: days[d][0]["t"])
     out = {"days": {}, "note": "walk-forward: each day read by a brain fit only on earlier days"}
     tot = {"brain": [], "ai_yard": [], "ai_real": [], "all": [], "combo": [], "ai_sized": []}
     for i, d in enumerate(order):
         train = [r for dd in order[:i] for r in days[dd]]
         test = days[d]
-        if len(train) < int(c.get("replay_min_train", 150)) or not test:
+        if len(train) < int(c.get("replay_min_train_block", 100)) or not test:
             continue
         ml = max(20, min(80, len(train) // 60))
         kw = {"n_trees": c["n_trees"], "depth": c["depth"], "lr": c["lr"], "min_leaf": ml}
@@ -637,6 +647,15 @@ def start_replay_once(desk, c=None, delay_s=90.0):
     th = threading.Thread(target=go, name="tradebrain_replay", daemon=True)
     th.start()
     return th
+
+
+def _ct_hm(ts):
+    try:
+        from zoneinfo import ZoneInfo
+        import datetime as dt
+        return dt.datetime.fromtimestamp(ts, ZoneInfo("America/Chicago")).strftime("%b %d %H:%M")
+    except Exception:
+        return time.strftime("%b %d %H:%M", time.gmtime(ts - 6 * 3600))
 
 
 def _ct_day(ts):

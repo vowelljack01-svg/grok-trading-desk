@@ -192,3 +192,13 @@ def test_low_support_coin_types_never_get_a_brain_buy():
         assert "LOW CONFIDENCE" in tb.note(r2)
     finally:
         tb.STATE["m"] = None
+
+
+def test_replay_falls_back_to_time_blocks_inside_one_day():
+    rows = _synth(500)
+    for i, r in enumerate(rows):
+        r["t"] = 1797000000 + i * 60   # all inside ~8 h
+        r["symbol"] = f"S{i}"
+    out = tb.replay(rows, {"n_trees": 10})
+    assert len(out["days"]) == 4 and all(k.startswith("block") for k in out["days"])
+    assert [v["train_n"] for v in out["days"].values()] == [100, 200, 300, 400]
