@@ -163,3 +163,19 @@ def test_one_time_unstack_cuts_positions_back_to_the_first_fill():
     exp = 10.0 + (362.0 - 51.7833 + 1.63 - 0.233 - 0.7 * (1 - 0.01 / 0.07)) + (160.8 - 48.3 + 0.72 - 0.2174 - 0.3 * 0.7)
     assert abs(eng.state["cash_usd"] - exp) < 0.01
     assert b.unstack(eng) == [] and eng.state["perps_unstack_dec11"]          # runs once only
+
+
+def test_donchian_fresh_day_break_and_wide_exit_plan(monkeypatch):
+    up = [{"start": i, "high": 100 + i * 0.2 + 0.5, "low": 100 + i * 0.2 - 0.5, "close": 100 + i * 0.2, "volume": 10.0}
+          for i in range(70)]
+    up[-2] = {**up[-2], "close": up[-3]["high"] - 0.1, "high": up[-3]["high"]}
+    up[-1] = {"start": 69, "high": up[-2]["high"] + 2, "low": up[-2]["close"], "close": up[-2]["high"] + 1.5, "volume": 10.0}
+    sig = cb.donchian(up)
+    assert sig and sig["side"] == "long"
+    api = _Api()
+    b = cb.CbBreakout(None, {"coins": ["BTC"], "setups": ["donch24"]}, api=api)
+    monkeypatch.setattr(b, "bars", lambda pid, *a: up)
+    assert b.tick() == ["BTC"]
+    ex = api.orders[0]["exits"]
+    assert ex["max_minutes"] == 4320 and abs(ex["trail_pct"] - 3 * sig["atr_pct"]) < 0.01
+    assert abs(ex["trail_arm_pct"] - 2 * sig["atr_pct"]) < 0.01 and ex["sl_pct"] <= 4.0

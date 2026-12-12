@@ -35,7 +35,7 @@ import urllib.parse
 
 log = logging.getLogger("desk.perpfit")
 
-FLAG = "perpfit_dec12_v1"
+FLAG = "perpfit_dec12_v2"   # v2: neighbours of the wide exit, real Coinbase leverage caps, break4+donch24 combined
 BASE = "https://api.coinbase.com/api/v3/brokerage"
 DAYS = 120
 FEE = 0.0005
@@ -50,9 +50,19 @@ EXITS = {
     "wide":  {"sl_atr": 2.0, "trail_atr": 3.0, "arm_atr": 2.0, "tp_atr": None, "be_atr": None, "hours": 72},
     "be":    {"sl_atr": 1.5, "trail_atr": 2.5, "arm_atr": 3.0, "tp_atr": None, "be_atr": 1.5, "hours": 48},
     "quick": {"sl_atr": 1.0, "trail_atr": None, "arm_atr": None, "tp_atr": 1.5, "be_atr": None, "hours": 12},
+    # v2 neighbours of "wide": a real edge holds when each knob moves a notch
+    "w_t25": {"sl_atr": 2.0, "trail_atr": 2.5, "arm_atr": 2.0, "tp_atr": None, "be_atr": None, "hours": 72},
+    "w_t4":  {"sl_atr": 2.0, "trail_atr": 4.0, "arm_atr": 2.0, "tp_atr": None, "be_atr": None, "hours": 72},
+    "w_a1":  {"sl_atr": 2.0, "trail_atr": 3.0, "arm_atr": 1.0, "tp_atr": None, "be_atr": None, "hours": 72},
+    "w_a3":  {"sl_atr": 2.0, "trail_atr": 3.0, "arm_atr": 3.0, "tp_atr": None, "be_atr": None, "hours": 72},
+    "w_s15": {"sl_atr": 1.5, "trail_atr": 3.0, "arm_atr": 2.0, "tp_atr": None, "be_atr": None, "hours": 72},
+    "w_s25": {"sl_atr": 2.5, "trail_atr": 3.0, "arm_atr": 2.0, "tp_atr": None, "be_atr": None, "hours": 72},
+    "w_48h": {"sl_atr": 2.0, "trail_atr": 3.0, "arm_atr": 2.0, "tp_atr": None, "be_atr": None, "hours": 48},
+    "w_120": {"sl_atr": 2.0, "trail_atr": 3.0, "arm_atr": 2.0, "tp_atr": None, "be_atr": None, "hours": 120},
 }
-ENTRIES = ("break4", "donch24", "donch48", "pullback")
-FILTERS = ("t1h", "any", "mtf", "mtfbtc")
+ENTRIES = ("break4", "donch24", "combo", "pullback")
+FILTERS = ("t1h", "any")
+RUN_EXITS = ("cur", "wide", "w_t25", "w_t4", "w_a1", "w_a3", "w_s15", "w_s25", "w_48h", "w_120")
 
 
 # ---------------------------------------------------------------- bars + indicators
@@ -150,6 +160,17 @@ def signals(h1, entry, ctx):
     return out
 
 
+def signals_any(h1, entry, ctx):
+    if entry != "combo":
+        return signals(h1, entry, ctx)
+    # live set (Dec 12): break4 and donch24 share one position per coin; the earlier signal wins
+    seen = {}
+    for e in ("break4", "donch24"):
+        for i, s, st in signals(h1, e, ctx):
+            seen.setdefault(i, (i, s, st))
+    return [seen[i] for i in sorted(seen)]
+
+
 def passes(filt, side, i, h1, ctx, btc_tr4):
     if filt == "any":
         return True
@@ -207,7 +228,7 @@ def simulate(m15, idx15, t_entry, side, entry_px, atr, stop_cur, plan, cap_pct):
 
 
 # ---------------------------------------------------------------- run
-def backtest(data, funding, lots, entries=ENTRIES, filters=FILTERS, exits=tuple(EXITS)):
+def backtest(data, funding, lots, entries=ENTRIES, filters=FILTERS, exits=tuple(EXITS), max_lev=None):
     """data: coin -> 15m bars. Returns {variant: [trade dicts]}."""
     btc_tr4 = None
     prep = {}
@@ -225,12 +246,12 @@ def backtest(data, funding, lots, entries=ENTRIES, filters=FILTERS, exits=tuple(
     res = {}
     for coin, (m15, idx15, h1, ctx) in prep.items():
         major = ctx["major"]
-        lev = LEV_MAJOR if major else LEV_ALT
+        lev = min(LEV_MAJOR if major else LEV_ALT, float((max_lev or {}).get(coin) or 99))   # Coinbase caps (BTC 9x, alts 3-4x)
         slip = SLIP_MAJOR if major else SLIP_ALT
         cap = min(4.0, 0.6 * 100 / lev)
         fund = float(funding.get(coin) or 0.0)
         for entry in entries:
-            sigs = signals(h1, entry, ctx)
+            sigs = signals_any(h1, entry, ctx)
             for filt in filters:
                 if entry == "pullback" and filt == "any":
                     continue   # pullback is a trend setup by definition: "any" = t1h
@@ -337,7 +358,8 @@ def run(desk, get=None, markets=None):
     t0 += 60 * 3600   # warm-up for the 1h EMA50 etc.
     log.info("PERPFIT_DATA %s", json.dumps({"bars": {c: len(v) for c, v in data.items()}, "from": t0, "to": t1,
                                             "funding": {c: markets[c].get("funding") for c in uni}}))
-    res = backtest(data, {c: markets[c].get("funding") for c in uni}, {c: markets[c].get("lot") for c in uni})
+    res = backtest(data, {c: markets[c].get("funding") for c in uni}, {c: markets[c].get("lot") for c in uni},
+                   max_lev={c: markets[c].get("max_lev") for c in uni}, exits=RUN_EXITS)
     rows = []
     for key, trades in res.items():
         g = grade([x for x in trades if x["t"] >= t0], t0, t1)
