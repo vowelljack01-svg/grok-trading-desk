@@ -196,7 +196,7 @@ def test_daily_trend_long_after_day_close_short_when_down_and_waits_if_late(monk
     monkeypatch.setattr(cb.time, "time", lambda: close_t + 300)
     assert b.tick() == ["BTC"]
     o = api.orders[0]
-    assert o["side"] == "buy" and o["exits"]["max_minutes"] == 4320 and "setup=trend20d" in o["tag"]
+    assert o["side"] == "buy" and o["exits"]["max_minutes"] == 7200 and "setup=trend20d" in o["tag"]
 
 
 def test_perps_wallet_sizes_trades_and_stops_when_full(monkeypatch):
