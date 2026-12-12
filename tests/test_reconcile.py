@@ -94,3 +94,11 @@ def test_learning_scorecard_kept_by_day_in_state(desk, monkeypatch):
     rec = ai.reconcile_log(force=True)
     today = rec["today_key"]
     assert ai.state["learning"][today]["n"] == 3 and rec["learning"][-1]["real"] == 100.0
+
+
+def test_diff_ci_is_wide_on_small_samples_and_tight_on_big_ones():
+    small = R.diff_ci([1, -1, 2], [0, 1, -1])
+    big = R.diff_ci([1.0, 0.0] * 200, [0.0, -1.0] * 200)
+    assert small["hi"] - small["lo"] > big["hi"] - big["lo"]
+    assert big["lo"] > 0.8 and big["p_better"] == 1.0
+    assert R.diff_ci([], [1])["diff"] is None

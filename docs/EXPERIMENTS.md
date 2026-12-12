@@ -4,27 +4,40 @@ The persistent record Jack asked for on Dec 12 (7:10 PM CT, "Trading Bot Improve
 hypothesis, how it was tested, the pass/fail rule set BEFORE the test, the result, and what it taught. Failed experiments
 stay here so nobody re-runs them. Newest milestone first. Paper only: nothing here authorizes live orders.
 
-## How the research loop runs (Jack Dec 12 9:08 PM CT: "Why isn't it truly automatic and building daily")
-A scheduled task ("Gronkbot research loop") fires every 4 hours with no chat open. Each run:
-1. Reads this file. Grades any experiment whose data is now in (pass/fail rule already written here). Never changes a rule
-   after seeing the data; a new idea is a new backlog line.
-2. Runs the TOP backlog item: writes hypothesis + pass/fail here BEFORE pulling data, then tests it on both halves by time.
-3. FAIL: writes what it taught under "Experiments already run and failed" and moves to the next item.
-4. PASS: ships it in SHADOW first (logged decision, no trading change), with its own pass/fail on fresh forward data.
-   Shadow PASS on fresh data (not the data that found it) -> ships to paper trading as one tested PR, with a rollback
-   line. Instrumentation, logging and docs ship straight away. Never: live orders, new spend, raising size/risk limits.
-5. Keeps the backlog ranked (expected $ effect x confidence / effort) and adds what the run learned.
-6. Coordinates: the 30-min improvement loop owns live trader fixes; this loop owns experiments. Changes to desk/aitrader.py
-   are announced to that loop's thread before merging. Grok/ChatGPT review on PR #8 (one version, builder/reviewer).
-7. One results post a day (first run at or after 7 AM CT): what was tested, pass/fail, what shipped, what's next.
-8. LEARNING SCORECARD (Jack Dec 12 9:08 PM CT "We need learning"): `AI_LEARNING` (every 30 min, kept per CT day in the
-   wallet state, last 7 days in `/api/reconcile`). From the first-passage labels on every AI answer (+20% before -35% in
-   30 min, from the coin's own path): Brier score of p_take (lower = better), said vs real take rate (calibration), real
-   take rate of the AI's top-half vs bottom-half forecasts (does it rank?), BUY real rate; plus net/trade, gross %, dead
-   share, 15-min entry move. What learns today: the call brain refits every 6 h on matured call outcomes (#396), the AI
-   reads its past lookalikes' outcomes on every entry ask (#395) and the live loss memory (#349). The scorecard is how we
-   find out whether that learning helps: the daily post shows today vs the day before, and a learner whose Brier and
-   top-vs-bottom spread don't improve over 3 days goes on the backlog as broken.
+## How the research loop runs (Jack Dec 12 9:08 PM CT "Why isn't it truly automatic", 9:13 PM CT "don't make it that arbitrary, make it nuanced")
+**When it works: when evidence is ready, not on a clock.** A scheduled check wakes every hour only to look; it does real
+work when one of these is true, and otherwise does nothing:
+- enough new matured outcomes arrived for the top open question that its answer could change (the uncertainty interval on
+  the effect it is waiting for would shrink meaningfully: roughly, the new data adds 25%+ to what the last read used);
+- something notable happened: a losing streak beyond what the day's own spread explains, a missed runner, a regime shift
+  (market-wide volume/breadth from the regime snapshots moving out of its recent range), an `AI_RECONCILE_GAP`, a learner
+  whose forecasts just got clearly worse.
+
+**How an idea is judged: effect size and how sure we are, in context.** Before pulling data, each test writes the effect
+it is looking for ($/trade or take rate), the comparison (idea vs current baseline), and what result would change a
+decision. The read is `desk/reconcile.diff_ci`: the effect with a 90% bootstrap interval and the chance it is really
+better. Then:
+- the interval must clear zero by more than the extra cost/risk the idea adds, and the effect must point the same way in
+  each half of time AND in each market condition we have data for (busy vs quiet tape, curve vs graduated, young vs old);
+  an idea that only works in one condition is kept for that condition only, never as a blanket rule;
+- a wide interval is not a fail: it says "keep collecting", and the loop moves to the next question meanwhile;
+- a result that would have been the opposite at a slightly different cutoff is reported as fragile, not as a finding.
+
+**Promotion.** Evidence-backed ideas go to SHADOW first (logged decision only). Shadow is graded the same way on data that
+did not find the idea; once its interval clears zero there, it ships to paper trading as one tested PR with a rollback
+line. Instrumentation, logging and docs ship directly. Never: live orders, new spend, bigger size or risk limits.
+
+**Learning check.** `AI_LEARNING` (per CT day, kept in state): Brier score of p_take, said vs real take rate, top-half vs
+bottom-half real take rate, BUY real rate, net/trade, dead share, 15-min entry move. A learner is called broken when we are
+confident it is not improving: the trend of its Brier score and top-vs-bottom spread across the days we have, with its
+interval, says "flat or worse" (not "we only have 2 days"). Then feeding it matured outcomes or fixing it goes to the top.
+What learns today: the call brain (refits on matured call outcomes, #396), the AI's lookalike memory (#395), the live loss
+memory (#349).
+
+**Failed ideas** are written up with what they taught. The backlog is ranked by expected $ effect x how sure we are /
+effort. Coordination: the 30-min improvement loop owns live trader fixes; this loop owns experiments; changes to
+desk/aitrader.py are announced to that loop's thread first. Grok/ChatGPT review shipped versions on PR #8.
+**Posting:** one results message a day (first look at or after 7 AM CT), plus a post when something notable happens.
 
 ---
 
@@ -147,11 +160,13 @@ on fresh data only. Caveat: market caps at call and buy may come from different 
 
 ### Backlog (ranked, next first)
 - **B7 (next): are BUY answers right on the coin's own path?** From CALL_LABEL (#413, +20% before -35% within 30 min of
-  the AI's answer, exit-independent), once 100+ BUY labels exist. Pass (exits are the lever): BUY answers take 45%+ while
-  our trades on the same coins lose. Fail (entries are the lever): BUY take rate under 35%, i.e. not better than WATCH/SKIP.
-- **B6: fast buys after the call.** Pre-registered on data from Dec 12 03:15Z on: buys < 15 min after the first call
-  lose 1.5x+ per trade vs 15+ min buys in both halves of the fresh data (n >= 40 each). PASS -> shadow a 'wait 15 min'
-  flag (log only) before any trading change.
+  the AI's answer, exit-independent). Effect: BUY take rate minus WATCH/SKIP take rate (diff_ci), by half and by
+  condition (curve/graduated, young/old). Decision: if BUY clearly beats the rest while our trades on the same coins lose,
+  exits are the lever; if the interval sits on zero, the AI's buy call adds nothing and entries stay the lever.
+- **B6: how soon after the call we buy.** Fresh data from Dec 12 03:15Z on. Treat delay as a continuous read (minutes
+  since first call, and what the coin did in between), not a 15-min cutoff: $/trade and dead share vs delay, diff_ci of
+  early vs late halves, same direction in both time halves and in curve vs graduated. Clear effect -> shadow a "wait for
+  the first pullback after the call" read (log only).
 - **B5 (done, FAIL, see above): call-to-fill delay.** For each AI buy, the time and price of the first call vs our fill (AI_OPEN src + the
   CALL_FOLLOW/ call_book row). Hypothesis: we fill later and higher than the call, and the gap explains the dead entries.
   Pass: buys filled 10%+ above the first call price lose 2x+ per trade vs the rest, in both halves. Then the fix is
