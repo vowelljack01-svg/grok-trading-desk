@@ -74,6 +74,8 @@ class Desk:
                 from . import prerun
                 prerun.start_once(self)   # one-time "what did coins look like BEFORE a 300% run" study (Jack, Dec 10)
                 prerun.start_x_once(self)   # + early X authors on young curve coins vs outcome (Jack 6:34 AM CT Dec 10)
+                from . import profilefit
+                profilefit.start_once(self)   # Jack's own profile replayed in $ ($5-20k, -40%, DCA, partial take; Jack Dec 11 8:13 PM CT)
                 from . import callbrain
                 callbrain.start(self, (self.cfg.get("call_bot") or {}).get("brain"))   # self-learning call brain (Jack Dec 11 6:35 PM CT)
                 from . import callfit
