@@ -17,6 +17,7 @@ KNOWN_FAKES = {"AI-call-8H6a-1796930770", "AI-BITPE-4y9v-1796953299", "AI-AU79-C
 
 # bug class -> the test(s) that keep it dead (module, function)
 BUG_CLASSES = {
+    "a stale watch40/watch35 tag from an earlier look made a fresh AI BUY skip the Sonnet final + few-reasons checks (ChatGPT 09:28Z)": [("tests.test_regressions", "test_stale_watch40_tag_never_makes_a_fresh_ai_buy_skip_the_final_check")],
     "fit_all graded H1/H2 EV with a 'neither' value computed from held-out rows (ChatGPT 06:31Z)": [("tests.test_tradebrain", "test_held_out_neither_returns_cannot_change_earlier_ev_or_rank")],
     "boot rows stamped an AI answer given up to 60 s after the call as a call-time input (ChatGPT 06:31Z)": [("tests.test_tradebrain", "test_boot_rows_use_ai_first_only_when_given_at_call_time")],
     "H2 calibration used H1 outcomes not yet available at H2's prediction time": [("tests.test_tradebrain", "test_unavailable_h1_outcomes_cannot_change_h2_calibration"), ("tests.test_tradebrain", "test_h2_calibrator_receives_only_mature_h1_outcomes")],
@@ -321,3 +322,17 @@ def test_call_follow_freezes_the_first_ai_answer():
     assert r["ai_first"]["t"] > 0 and r["ai_first"]["since_call_s"] >= 0
     g = cf.finish([], now=r["t0"] + cf.follow_s + 1)[0]
     assert g["ai_first"]["value"] == 20 and g["ai"]["value"] == 95
+
+
+def test_stale_watch40_tag_never_makes_a_fresh_ai_buy_skip_the_final_check(desk, monkeypatch):
+    # ChatGPT 09:28Z Dec 12: a watch re-look carried watch40 from an earlier look; a genuine AI BUY then skipped the
+    # Sonnet final check (and the few-reasons check) as if it were a smallest-stake conversion
+    from tests.test_pipeline import _live_ai, _final_on, COIN
+    buy = {"action": "BUY", "value": 55, "setup": "held floor, buyers back", "story_score": 40, "mode": "flip", "size_pct": 5,
+           "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x", "p_take": 40}
+    ai = _live_ai(desk, monkeypatch, [dict(buy), dict(buy)])
+    _final_on(ai)
+    ai._entry(dict(COIN, _src={"signal": "watch_entry", "call_score": 60, "watch40": 42, "reasons_loose": True}), {"coin": {}})
+    p = ai.state["open"][COIN["mint"]]
+    assert ai.client.calls[1]["model"] == "claude-sonnet-5-5" and p["src"]["final"]["action"] == "BUY"
+    assert "watch40" not in p["src"] and p["src"]["prev_watch40"] == 42 and "reasons_loose" not in p["src"]
