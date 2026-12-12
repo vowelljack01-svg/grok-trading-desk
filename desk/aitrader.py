@@ -221,6 +221,12 @@ ENTRY_SCHEMA = {"type": "object", "properties": {
                    "(organic posts, not caller templates; a burst of posts at the top is a sell signal, not a buy). 70+ = "
                    "a meme people will want to hold and share. No picture = judge the rest, don't punish it."},
     "meme_why": {"type": "string", "description": "one line: picture, name, funny or not, talk, dex paid"},
+    "p_take": {"type": "integer", "description": "0-100, a CALIBRATED PROBABILITY, not a grade (Jack Dec 11 6:34 PM CT 'dial in "
+               "these brains'; your value never went above 59 and did not rank winners): your honest % chance that THIS coin, "
+               "bought now, trades +20% above entry before it falls -35%, within 30 min. Our buys so far hit that about 30% "
+               "of the time; a trade only makes money above ~73%. Use the whole range: 5-15 = launch pop or dump in "
+               "progress, 20-35 = our usual buy, 50+ = clearly better than our past buys, 75+ = rare. Lean on PAST "
+               "LOOKALIKES when they are shown: that is how often coins shaped like this one actually reached +20 for us."},
     "playbook": {"type": "object", "description": "JACK'S ENTRY PLAYBOOK, one honest yes/no each: idea_new = the idea "
                  "has not been done before (see idea_history); x_good = X sentiment is real and positive (not caller-ring "
                  "templates); little_move = a little price action, not already run; floor = a good floor holding; "
@@ -241,7 +247,7 @@ ENTRY_SCHEMA = {"type": "object", "properties": {
               "and buyers are doing). 'buyers arriving, no rug signs' is not a setup. Empty otherwise"},
     "reason": {"type": "string"}},
     "required": ["action", "size_pct", "watch_for", "rules_used", "value", "exit_plan", "story_score", "mode", "story_why",
-                 "meme_score", "meme_why", "setup",
+                 "meme_score", "meme_why", "p_take", "setup",
                  "playbook", "reasons", "reason"], "additionalProperties": False}
 
 HOLD_SCHEMA = {"type": "object", "properties": {
@@ -1974,6 +1980,12 @@ class AITrader:
         # buy are shown to the AI before it decides; it sizes from the whole picture. Rug-linked halvings stay in code.
         notes_ = []
         try:
+            lk_ = self._lookalikes_note(tok, snap.get("live_tape"))
+            if lk_:
+                notes_.append(lk_)
+        except Exception:
+            log.exception("lookalikes note failed")
+        try:
             lmn_ = self._loss_memory_note()
             if lmn_:
                 notes_.append(lmn_)
@@ -2225,6 +2237,8 @@ class AITrader:
             out = self._call(text_, ENTRY_SCHEMA)
         if out and out.get("meme_score") is not None and isinstance(tok.get("_src"), dict):
             tok["_src"]["meme_score"] = out.get("meme_score")   # graded: net $ by meme_score at the buy
+        if out and out.get("p_take") is not None and isinstance(tok.get("_src"), dict):
+            tok["_src"]["p_take"] = out.get("p_take")   # graded: calibration (said % vs real +20-first rate) by bucket
         if not out:
             self._nope("ai_failed")
             if orig_sv:   # failed call (timeout/API/bad JSON) keeps the re-offer queued (Grok #8 17:48Z)
@@ -2376,7 +2390,7 @@ class AITrader:
                 self._pipe("sa_watch")   # Grok 17:44Z: if these climb without buys, the note becomes "size small" only
             log.info("AI_WATCH %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "look": (w or {}).get("looks", 0),
                                                 "sellers_ahead": tok.get("_sellers_ahead"),
-                                                "value": out.get("value"), "story_score": out.get("story_score"), "meme_score": out.get("meme_score"),
+                                                "value": out.get("value"), "story_score": out.get("story_score"), "meme_score": out.get("meme_score"), "p_take": out.get("p_take"),
                                                 "reasons": (tok.get("_src") or {}).get("reasons"),
                                                 "reasons_miss": (tok.get("_src") or {}).get("reasons_miss"),
                                                 "watch_for": out.get("watch_for", "")[:160], "reason": out.get("reason", "")[:200]}))
@@ -2394,7 +2408,7 @@ class AITrader:
                     w["why"] = str(out.get("reason") or "")[:200]
             if keep:
                 log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "watched": 1, "kept": 1,
-                                                   "value": out.get("value"), "story_score": out.get("story_score"), "meme_score": out.get("meme_score"),
+                                                   "value": out.get("value"), "story_score": out.get("story_score"), "meme_score": out.get("meme_score"), "p_take": out.get("p_take"),
                                                    "reasons": (tok.get("_src") or {}).get("reasons"),
                                                    "reason": out.get("reason", "")[:240]}))
                 self._mark("ai_skip_kept")
@@ -2407,7 +2421,7 @@ class AITrader:
                                                  "worst_pct": (w or {}).get("lo")}))
             if out.get("action") != "BUY":
                 log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "watched": 1,
-                                                   "value": out.get("value"), "story_score": out.get("story_score"), "meme_score": out.get("meme_score"),
+                                                   "value": out.get("value"), "story_score": out.get("story_score"), "meme_score": out.get("meme_score"), "p_take": out.get("p_take"),
                                                    "reasons": (tok.get("_src") or {}).get("reasons"),
                                                    "reason": out.get("reason", "")[:240]}))
                 self._mark("ai_skip")
@@ -2423,7 +2437,7 @@ class AITrader:
                     if len(self.skipped_vertical) > 2000:
                         self.skipped_vertical.clear()
             log.info("AI_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "src": tok.get("_src"),
-                                               "value": out.get("value"), "story_score": out.get("story_score"), "meme_score": out.get("meme_score"),
+                                               "value": out.get("value"), "story_score": out.get("story_score"), "meme_score": out.get("meme_score"), "p_take": out.get("p_take"),
                                                "reoffer": int(reoffer),
                                                "dev_net_sol": _dev_net(snap.get("live_tape")),
                                                "reason": out.get("reason", "")[:240]}))
@@ -2977,6 +2991,64 @@ class AITrader:
                                                       "stats": {k: out[k] for k in sorted(killed) if k in out}}))
         self._lossmem = {"t": now, "stats": out, "killed": killed}
         return self._lossmem
+
+    @staticmethod
+    def _look_feats(age, stage, mcap, chg5, b30, s30):
+        """Shape of a coin at the buy, in coarse buckets: age, curve vs graduated, market cap, 5m move, 30s tape lead."""
+        def bk(v, cuts):
+            if v is None:
+                return None
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                return None
+            return sum(1 for c in cuts if v >= c)
+        lead = None
+        if b30 is not None or s30 is not None:
+            lead = int(float(b30 or 0) > float(s30 or 0))
+        return {"age": bk(age, (15, 60, 180, 720)), "curve": int(stage == "bonding_curve") if stage else None,
+                "mcap": bk(mcap, (10000, 30000, 100000, 500000)), "chg5": bk(chg5, (0, 15, 40)), "lead": lead}
+
+    def _lookalikes(self, tok, k=12, tape=None):
+        """PAST LOOKALIKES (Jack Dec 11 6:34 PM CT "dial in these brains ... dig deep"): the closed trades whose shape at
+        the buy best matches this coin, and how often they actually reached +20% (mfe_pct) while we held them."""
+        lt = tape if isinstance(tape, dict) else {}
+        t30 = lt.get("30s") or {}
+        cur = self._look_feats(tok.get("pair_age_min"), tok.get("stage"), self._mcap_of(tok)[0], tok.get("chg_5m"),
+                               t30.get("sol_bought"), t30.get("sol_sold"))
+        rows = []
+        for r in (self.state.get("closed") or [])[-600:]:
+            if r.get("voided") or r.get("mfe_pct") is None or r.get("mint") == tok.get("mint"):
+                continue
+            t0 = (r.get("tape0") or {}).get("30s") or {}
+            f = self._look_feats(r.get("pair_age_min"), r.get("stage"), r.get("mcap0"), r.get("chg5_0"),
+                                 t0.get("sol_bought"), t0.get("sol_sold"))
+            score = sum(1 for key, v in cur.items() if v is not None and f.get(key) is not None and f[key] == v)
+            known = sum(1 for key, v in cur.items() if v is not None and f.get(key) is not None)
+            if known >= 3 and score >= known - 1 and score >= 3:
+                rows.append((score, r))
+        rows.sort(key=lambda x: (x[0], x[1].get("closed_at") or ""), reverse=True)   # best match, then newest
+        return [r for _, r in rows[:k]]
+
+    def _lookalikes_note(self, tok, tape=None):
+        c = self.cfg.get("lookalikes") or {}
+        if not c.get("on", True):
+            return None
+        rows = self._lookalikes(tok, int(c.get("k", 12)), tape)
+        if len(rows) < int(c.get("min_n", 5)):
+            return None
+        hit = [r for r in rows if float(r.get("mfe_pct") or 0) >= 20]
+        usd = sum(float(r.get("pnl_usd") or 0) for r in rows)
+        ex = lambda rs: ", ".join(f"{r.get('symbol')} best {float(r.get('mfe_pct') or 0):+.0f}% closed "
+                                  f"{float(r.get('pnl_pct') or 0):+.0f}%" for rs_ in [rs] for r in rs_[:2])
+        miss = [r for r in rows if float(r.get("mfe_pct") or 0) < 20]
+        if isinstance(tok.get("_src"), dict):
+            tok["_src"]["look_n"], tok["_src"]["look_hit"] = len(rows), round(len(hit) / len(rows) * 100)
+        return (f"PAST LOOKALIKES (our own closed trades with the same age / curve-or-graduated / market cap / 5m move / "
+                f"30s tape shape at the buy): {len(rows)} trades, {len(hit)} reached +20% while held "
+                f"({len(hit) / len(rows) * 100:.0f}%), net ${usd:+.2f}. "
+                + (f"Reached it: {ex(hit)}. " if hit else "") + (f"Never did: {ex(miss)}. " if miss else "")
+                + "Set p_take from this base rate, then move it only for what is clearly different about this coin.")
 
     def _loss_memory_note(self):
         lm = self.loss_memory()

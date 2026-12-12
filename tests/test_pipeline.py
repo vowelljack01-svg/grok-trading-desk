@@ -876,3 +876,25 @@ def test_watch_climb_shadow_logs_once_and_never_buys(desk, monkeypatch, caplog):
     rows = [r.getMessage() for r in caplog.records if r.getMessage().startswith("WATCH_CLIMB_SHADOW")]
     assert len(rows) == 1 and '"pct": 25.0' in rows[0]
     assert ai.pipe.get("watch_climb_shadow") == 1
+
+
+def test_past_lookalikes_note_gives_the_real_hit_rate(desk, monkeypatch):
+    # Jack Dec 11 6:34 PM CT "dial in these brains": AI value never went above 59 and didn't rank winners; the AI now
+    # sees how often our own past trades shaped like this coin reached +20%, and states p_take as a probability
+    ai = _live_ai(desk, monkeypatch, [])
+    tape0 = {"30s": {"sol_bought": 4.0, "sol_sold": 1.0}}
+    rows = []
+    for i in range(8):
+        rows.append({"symbol": f"W{i}", "mint": f"m{i}", "pair_age_min": 90.0, "stage": "graduated", "mcap0": 60000,
+                     "chg5_0": 4.0, "tape0": tape0, "mfe_pct": 25.0 if i < 2 else 5.0, "pnl_usd": 1.0 if i < 2 else -2.0,
+                     "pnl_pct": 5.0 if i < 2 else -10.0, "closed_at": f"2026-12-11T0{i}:00:00Z"})
+    rows.append({"symbol": "OTHER", "mint": "x", "pair_age_min": 3.0, "stage": "bonding_curve", "mcap0": 5000,
+                 "chg5_0": 80.0, "tape0": {"30s": {"sol_bought": 0, "sol_sold": 3}}, "mfe_pct": 90.0, "pnl_usd": 5.0})
+    ai.state["closed"] = rows
+    tok = dict(COIN, _src={})
+    note = ai._lookalikes_note(tok, TAPE)
+    assert note and "8 trades, 2 reached +20%" in note and "OTHER" not in note
+    assert tok["_src"]["look_n"] == 8 and tok["_src"]["look_hit"] == 25
+    assert "p_take" in A.ENTRY_SCHEMA["required"]
+    ai.state["closed"] = rows[:3]
+    assert ai._lookalikes_note(dict(COIN), TAPE) is None                      # too few lookalikes = no note
