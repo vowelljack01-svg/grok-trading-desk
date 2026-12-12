@@ -494,9 +494,126 @@ def boot_rows(db, days, c=None):
                     "story_score": ai.get("story")}
         bf = features(tok, None, out_, now=t0)
         out.append({"t": t0, "label": lab, "end_pct": d.get("end_pct"), "bf": bf, "ai_p_take": None,
-                    "ai_buy": bool(d.get("bought")), "boot": True})
+                    "ai_buy": bool(d.get("bought")), "boot": True, "pnl_pct": _f(d.get("pnl_pct")),
+                    "symbol": d.get("symbol")})
     out.sort(key=lambda r: r["t"])
     return out
+
+
+REPLAY_FLAG = "tradebrain_replay_v1"
+
+
+def replay(rows, c=None):
+    """WHAT IF WE'D HAD THE BRAIN ALL ALONG (Jack Dec 12 10:26 PM CT). Walk-forward by CT day over the call book: for each
+    day, fit on every call BEFORE that day only, read that day's calls, and pick the way the live brain does (top-20% read
+    by the cut points of the training reads, edge over the training average, run likelier than dump). Same yardstick for
+    everyone (call book 2 h path: +20% first = +20, -35% first = -35, else the end move, minus 4.8% cost), $ at $20 a
+    trade; AI buys also with their ACTUAL closed %. No rug-tell filter (the call book has no live tape)."""
+    from . import gbt
+    c = {**CFG, **(c or {})}
+    days = {}
+    for r in rows:
+        days.setdefault(_ct_day(r["t"]), []).append(r)
+    order = sorted(days)
+    out = {"days": {}, "note": "walk-forward: each day read by a brain fit only on earlier days"}
+    tot = {"brain": [], "ai_yard": [], "ai_real": [], "all": [], "combo": [], "ai_sized": []}
+    for i, d in enumerate(order):
+        train = [r for dd in order[:i] for r in days[dd]]
+        test = days[d]
+        if len(train) < int(c.get("replay_min_train", 150)) or not test:
+            continue
+        ml = max(20, min(80, len(train) // 60))
+        kw = {"n_trees": c["n_trees"], "depth": c["depth"], "lr": c["lr"], "min_leaf": ml}
+        X = [vec(r["bf"], POST) for r in train]
+        mt = gbt.fit(X, [1 if r["label"] == "take" else 0 for r in train], **kw)
+        mf = gbt.fit(X, [1 if r["label"] == "floor" else 0 for r in train], **kw)
+        tr_ev = sorted(20 * gbt.predict(mt, x) - 35 * gbt.predict(mf, x) for x in X)
+        mean_ev = sum(tr_ev) / len(tr_ev)
+        cut20, cut10, cut30 = tr_ev[int(len(tr_ev) * 0.8)], tr_ev[int(len(tr_ev) * 0.9)], tr_ev[int(len(tr_ev) * 0.3)]
+        rec = {"train_n": len(train), "calls": len(test), "brain": [], "ai_yard": [], "ai_real": [], "all": [], "combo": [],
+               "ai_sized": [], "picks": []}
+        for r in test:
+            x = vec(r["bf"], POST)
+            pt, pf = gbt.predict(mt, x), gbt.predict(mf, x)
+            ev = 20 * pt - 35 * pf
+            y = label_ev(r, c)
+            rec["all"].append(y)
+            pick = ev >= cut20 and ev > mean_ev and pt > pf
+            if pick:
+                rec["brain"].append(y)
+                rec["picks"].append([r.get("symbol"), r["label"], round(y, 1), "top10" if ev >= cut10 else "top20"])
+            if r.get("ai_buy"):
+                rec["ai_yard"].append(y)
+                if r.get("pnl_pct") is not None:
+                    rec["ai_real"].append(max(float(r["pnl_pct"]), -99.0))
+                mult = 1.5 if ev >= cut10 else 1.3 if ev >= cut20 else 1.1 if ev >= mean_ev else 0.85 if ev >= cut30 else 0.6
+                rec["ai_sized"].append(y * mult)
+            if pick or r.get("ai_buy"):
+                rec["combo"].append(y)
+        summ = {"train_n": rec["train_n"], "calls": rec["calls"]}
+        for k in ("brain", "ai_yard", "ai_real", "all", "combo", "ai_sized"):
+            v = rec[k]
+            tot[k].extend(v)
+            summ[k] = {"n": len(v), "avg_pct": _mean(v), "usd_at_20": round(sum(v) * 0.2, 2) if v else 0.0,
+                       "win": _mean([1 if a > 0 else 0 for a in v])}
+        summ["picks"] = rec["picks"][:40]
+        out["days"][d] = summ
+    out["total"] = {k: {"n": len(v), "avg_pct": _mean(v), "usd_at_20": round(sum(v) * 0.2, 2) if v else 0.0,
+                        "win": _mean([1 if a > 0 else 0 for a in v])} for k, v in tot.items()}
+    from .reconcile import diff_ci
+    if tot["brain"] and tot["ai_yard"]:
+        out["brain_vs_ai_buys"] = diff_ci(tot["brain"], tot["ai_yard"], n_boot=1000)
+    if tot["brain"] and tot["all"]:
+        out["brain_vs_all_calls"] = diff_ci(tot["brain"], tot["all"], n_boot=1000)
+    return out
+
+
+def _replay_child(rows, c, q):
+    try:
+        q.put(("ok", replay(rows, c)))
+    except Exception as e:   # pragma: no cover
+        q.put(("err", repr(e)))
+
+
+def run_replay(desk, c=None):
+    import multiprocessing as mp
+    c = {**CFG, **(c or {})}
+    rows = boot_rows(desk.db, 60, c)
+    ctx = mp.get_context("spawn")
+    q = ctx.Queue()
+    p = ctx.Process(target=_replay_child, args=(rows, c, q), daemon=True)
+    p.start()
+    try:
+        kind, val = q.get(timeout=900)
+    finally:
+        p.join(5)
+    if kind != "ok":
+        raise RuntimeError(val)
+    log.info("TRADEBRAIN_REPLAY %s", json.dumps(val, default=str))
+    try:
+        desk.db.set_meta(REPLAY_FLAG, {"at": time.time(), "result": val})
+    except Exception:
+        log.exception("replay save failed")
+    return val
+
+
+def start_replay_once(desk, c=None, delay_s=90.0):
+    try:
+        if desk.db.get_meta(REPLAY_FLAG):
+            return None
+    except Exception:
+        return None
+
+    def go():
+        time.sleep(delay_s)
+        try:
+            run_replay(desk, c)
+        except Exception as e:
+            log.warning("TRADEBRAIN_REPLAY failed: %s", e)
+
+    th = threading.Thread(target=go, name="tradebrain_replay", daemon=True)
+    th.start()
+    return th
 
 
 def _ct_day(ts):
@@ -649,4 +766,5 @@ def start(desk, cfg=None):
 
     th = threading.Thread(target=loop, name="tradebrain", daemon=True)
     th.start()
+    start_replay_once(desk, c)   # one-time "what if we'd had it all along" walk-forward (Jack Dec 12 10:26 PM CT)
     return th
