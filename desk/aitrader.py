@@ -1702,6 +1702,7 @@ class AITrader:
         with self.lock:
             for e in due:
                 px = live.get(e["mint"]) or (toks.get(e["mint"]) or {}).get("price_usd")
+                how = "live" if live.get(e["mint"]) else ("quote" if px else None)
                 for m in reconcile.FWD_MIN:
                     if str(m) in e["fwd"] or now - e["t"] < m * 60:
                         continue
@@ -1710,6 +1711,9 @@ class AITrader:
                         e["fwd"][str(m)] = None
                         continue
                     e["fwd"][str(m)] = round(max(-99.0, (float(px) / e["px"] - 1) * 100), 2) if px and e["px"] else None
+                    # each mark keeps when it was really read and from which source (ChatGPT review #8 7641855503:
+                    # a lagging quote can fill a slot, so grades can drop quote marks or late marks)
+                    e.setdefault("obs", {})[str(m)] = [round(now - e["t"], 1), how]
                 xs = [v for v in e["fwd"].values() if v is not None]
                 if xs:
                     e["best"] = max([e.get("best", -99.0)] + xs)

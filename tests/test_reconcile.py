@@ -63,6 +63,7 @@ def test_entry_path_marks_1_5_15_30_min_and_keeps_going_after_the_sell(desk, mon
     assert not ai.entry_log and len(ai.entry_paths) == 1
     p = ai.entry_paths[-1]
     assert p["fwd"] == {"1": 10.0, "5": -10.0, "15": -20.0, "30": 20.0} and p["best"] == 20.0 and p["worst"] == -20.0
+    assert p["obs"]["30"][1] == "quote" and 1800 <= p["obs"]["30"][0] <= 1802
     edge = R.entry_edge(ai.entry_paths, cost_pct=5.0)
     assert edge["m5"]["avg"] == -10.0 and edge["best_over_cost_share"] == 1.0
 
