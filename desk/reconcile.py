@@ -12,11 +12,12 @@ Two read-only instruments, no trading change:
       * AUDITABILITY: rows without entry/exit prices (can't be re-priced vs the chain) and voided/quarantined rows.
 
   entry paths (aitrader._grade_entries) - every buy's price 1, 5, 15 and 30 min after the fill, kept running after we sell
-      (AI_ENTRY_PATH). That is the entry's own edge, independent of the exit rules: if the average coin is lower 5-30 min
-      after we buy, no exit can fix it.
+      (AI_ENTRY_PATH), with each mark's real read time and source (live pool / quote). Fixed-horizon moves describe the
+      entry but cannot settle entry vs exit alone: a coin can hit +15% at 30 s and fade, red at every mark yet a green
+      +15% take. Pair them with first-passage labels (CALL_LABEL, #413) before judging exits.
 
 Baseline it was built on (Railway AI_CLOSE log, Dec 9 16:46Z - Dec 11 20:43Z, 450 closes, 5 fake prints voided):
-net -$592.76 (-$1.32/trade, 38% won), modeled costs $369.52, gross before costs -$223.24; 140 buys (31%) never got above
+net -$596.36 (-$1.33/trade, 38% won; latest row per id), exact modeled costs $363.74, gross before costs -$232.62; 140 buys (31%) never got above
 +3% and lost -$524.41 net. Recorded in docs/EXPERIMENTS.md.
 """
 

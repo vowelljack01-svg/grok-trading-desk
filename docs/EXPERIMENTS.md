@@ -46,7 +46,9 @@ No booking bug found in the rows. 252 closes (56%, Dec 9-10) have no prices and 
   $0.04. Every cash move has a ledger row.
 - In-bot ledger all time: 450 real closes, -$596.36 (-$1.33/trade), exact modeled costs $363.74 (4.81%), gross -$232.62
   (-3.08%), 140 dead entries -$524.41, 252 unauditable, 5 voided (+$480.87 fake), rug99 -$732.72.
-- Log rebuild vs ledger: -$592.76 vs -$596.36, a $3.60 gap, probably the 3 ids logged twice. Not yet traced.
+- Log rebuild vs ledger: -$592.76 vs -$596.36. Traced (ChatGPT review, PR #8 comment 7641855503): the 3 ids logged twice
+  (iPay, BAIT, POTLUCK) are revised closes; keeping the LATEST row per id reproduces -$596.36 exactly. Rule for every log
+  rebuild: dedupe AI_CLOSE by id, keep the latest.
 - The daily wallet top-ups ($472.58 so far) put the wallet back to $500 each morning, so the wallet balance alone never shows
   the running loss. Judge the bot on closed P&L, not the balance.
 - Today (CT day from 8 AM Dec 11): 20 trades -$44.34, 60% dead on entry, gross -6.95%.
@@ -60,9 +62,13 @@ No booking bug found in the rows. 252 closes (56%, Dec 9-10) have no prices and 
      shook us out" can't be told apart, and there is no exit-independent measure of entry edge.
    - Hypothesis H1 (falsifiable): the average AI entry is not above its fill price 15 and 30 min later (mid, before costs).
    - Test: `AI_ENTRY_PATH` (shipped this milestone) logs the mid price 1/5/15/30 min after every buy, whether or not we sold.
-   - Pass/fail, set now: after 150 entry paths (one per mint per day), if the mean 15-min AND 30-min moves are both under
-     +2% (less than half the round-trip cost), H1 holds: entry selection has no edge and exit work cannot fix it. If the mean
-     30-min move is +5% or more, entries are fine and the exits are giving it away (bottleneck 1 moves to exits).
+   - Pass/fail, set now: after 150 entry paths (one per mint per day, live-pool marks read within 1.5x of their slot), if
+     the mean 15-min AND 30-min moves are both under +2% (less than half the round-trip cost) AND under 40% of entries
+     reach +20% before -35% within 30 min (CALL_LABEL first-passage, #413), H1 holds: entry selection has no edge. If the
+     fixed marks are flat but most entries hit the +20% barrier first, the edge is there early and exit timing is the
+     lever. If the mean 30-min move is +5% or more, entries are fine and exits are giving it away.
+   - Review note (ChatGPT, #8 7641855503): fixed-horizon marks alone can't settle entry vs exit (a +15% at 30 s that fades
+     is red at every mark but a green take). Each mark now logs its read time and source (`obs`).
 2. **Costs are bigger than the edge we have.** At ~$17 average size and ~3 min median hold, the modeled 4.9% round trip
    is $0.82/trade, 62% of the loss. The winners we do catch (+15% first take) net ~+9% after costs, while dead entries lose
    ~18% median in ~2 min. This is math, not an excuse: any entry rule must beat ~5% to be green.
