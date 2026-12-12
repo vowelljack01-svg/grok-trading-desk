@@ -1490,10 +1490,12 @@ class AITrader:
             rows.append(rv.popleft())
         early_pct, good_pct = float(eb.get("early_pct", 30.0)), float(eb.get("good_pct", -20.0))
         with self.lock:
-            closed = {c.get("mint"): c for c in (self.state.get("closed") or [])[-300:]}
+            rows_ = (self.state.get("closed") or [])[-300:]
+            closed = {c.get("mint"): c for c in rows_}
+            by_id = {c.get("id"): c for c in rows_ if c.get("id")}
             book = list(self.state.get("exit_book") or [])
             for r in rows:
-                c = closed.get(r["mint"]) or {}
+                c = by_id.get(r.get("id")) or closed.get(r["mint"]) or {}
                 if c.get("id") in voided or c.get("voided"):
                     continue
                 hi, lo = r.get("hi"), r.get("lo")
@@ -1501,7 +1503,7 @@ class AITrader:
                         "good_sell" if lo is not None and lo <= good_pct and (hi is None or hi < 10) else None)
                 if not kind:
                     continue
-                e = {"t": clock.iso(), "kind": kind, "symbol": r.get("symbol"), "mint": r["mint"],
+                e = {"t": clock.iso(), "kind": kind, "id": r.get("id") or c.get("id"), "symbol": r.get("symbol"), "mint": r["mint"],
                      "pnl_pct": r.get("pnl_pct"), "exit_why": str(r.get("exit_why") or "")[:90],
                      "after_hi": hi, "after_lo": lo, "after_30m": r.get("at30"), "held_min": c.get("held_min")}
                 book.append(e)
@@ -1509,7 +1511,7 @@ class AITrader:
                 if kind == "sold_early" and self.ready():
                     self.learn_todo.append(("lesson", {
                         "symbol": e["symbol"], "result_pct": e["pnl_pct"], "held_min": e["held_min"],
-                        "why_sold": e["exit_why"], "plan": c.get("plan"), "why_bought": c.get("why"),
+                        "close_id": e["id"], "why_sold": e["exit_why"], "plan": c.get("plan"), "why_bought": c.get("why"),
                         "after_our_sell": {"best_pct_vs_exit_30m": hi, "worst_pct_vs_exit_30m": lo, "at_30m": r.get("at30")},
                         "note": "EXIT REVIEW 30 min after this sell: the coin kept running. What in the tape/story at the "
                                 "sell said it was a shakeout, not the end? Lesson about=exit."}))
