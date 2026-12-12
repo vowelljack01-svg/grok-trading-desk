@@ -810,8 +810,9 @@ class AITrader:
         # IMPORT CONTRACT v3 (ChatGPT #8 03:27Z, Grok 03:30Z per-row check): the CSV labels are authoritative and `rug` is
         # an informational column (our exit heuristic, never a label input). Grok's corrections are applied in the CSV:
         # 6 floors forced only by our rug exit, FOOL (take and exit in one bar) and 32 'neither' rows with < 30 min of bars
-        # are 'unknown' -> take 146 / floor 108 / neither 124 / unknown 60. Older seeds are removed and re-seeded once.
-        if any(r.get("kind") == "BUY_BACKFILL" and r.get("rev") == 3 for r in self.follow.labels):
+        # are unknown; rev 4 (Grok 03:37Z) adds px0/pool/take_t/floor_t/exit_t/cover_min/gap_max_s per row and makes 2
+        # same-bar take+floor rows unknown -> take 146 / floor 106 / neither 124 / unknown 62. Older seeds are re-seeded once.
+        if any(r.get("kind") == "BUY_BACKFILL" and r.get("rev") == 4 for r in self.follow.labels):
             return 0
         old_ = [r for r in self.follow.labels if r.get("kind") == "BUY_BACKFILL"]
         for r in old_:
@@ -838,12 +839,12 @@ class AITrader:
                 except Exception:
                     t = 0.0
                 self.follow.labels.appendleft({"mint": c.get("mint"), "symbol": c.get("symbol"), "t": t, "kind": "BUY_BACKFILL",
-                                               "rev": 3,
+                                               "rev": 4,
                                                "label": row["label"], "feats": self._look_feats(c.get("pair_age_min"), c.get("stage"),
                                                                                                 c.get("mcap0"), c.get("chg5_0"),
                                                                                                 t30.get("sol_bought"), t30.get("sol_sold"))})
                 n += 1
-        log.info("LABEL_BACKFILL %s", json.dumps({"seeded": n, "rev": 3, "removed_old": len(old_), "skipped": skipped}))
+        log.info("LABEL_BACKFILL %s", json.dumps({"seeded": n, "rev": 4, "removed_old": len(old_), "skipped": skipped}))
         return n
 
     # ---------------------------------------------------------------- persistence / spend
