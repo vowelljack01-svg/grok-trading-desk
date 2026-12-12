@@ -35,7 +35,8 @@ import urllib.parse
 
 log = logging.getLogger("desk.perpfit")
 
-FLAG = "perpfit_dec12_v4c"   # v4c: 429s no longer cut a coin's history short
+FLAG = "perpfit_dec12_v5"   # v5: daily trend lookbacks/blend/holds, BTC + strength filters, vol sizing, 1-day reversal, all markets
+# v4c   # v4c: 429s no longer cut a coin's history short
 # v4b   # v4b: drawdown in close order (ChatGPT #8 review)
 # v4   # v4: fades + daily momentum on 240 days (v3b: breakouts red in H1 everywhere)
 # v3b   # v3: 240 days, every liquid perp, regime/time/size breakdown of the live set
@@ -44,7 +45,8 @@ BASE = "https://api.coinbase.com/api/v3/brokerage"
 DAYS = 240
 FEE = 0.0005
 SLIP_MAJOR, SLIP_ALT = 0.0002, 0.0004
-MARGIN, LEV_MAJOR, LEV_ALT, MAX_MARGIN = 60.0, 10.0, 5.0, 120.0   # study every liquid coin; tag fits = one contract <= $120
+MARGIN, LEV_MAJOR, LEV_ALT, MAX_MARGIN = 60.0, 10.0, 5.0, 1000.0   # v5: all markets, tag fits
+VOL_USD = 12.0   # study every liquid coin; tag fits = one contract <= $120
 RISK_USD = 6.0
 MAJORS = ("BTC", "ETH")
 
@@ -68,11 +70,13 @@ EXITS = {
     "mr3":   {"sl_atr": 1.5, "trail_atr": None, "arm_atr": None, "tp_atr": 2.5, "be_atr": None, "hours": 24},
     "day":   {"sl_atr": 10.0, "trail_atr": None, "arm_atr": None, "tp_atr": None, "be_atr": None, "hours": 24},
     "day3":  {"sl_atr": 10.0, "trail_atr": None, "arm_atr": None, "tp_atr": None, "be_atr": None, "hours": 72},
+    "day5":  {"sl_atr": 10.0, "trail_atr": None, "arm_atr": None, "tp_atr": None, "be_atr": None, "hours": 120},
+    "day10": {"sl_atr": 10.0, "trail_atr": None, "arm_atr": None, "tp_atr": None, "be_atr": None, "hours": 240},
     "w_120": {"sl_atr": 2.0, "trail_atr": 3.0, "arm_atr": 2.0, "tp_atr": None, "be_atr": None, "hours": 120},
 }
-ENTRIES = ("combo", "fade4", "stretch", "stretch_rng", "stretch3", "tsmom20", "tsmom5")
-FILTERS = ("any",)
-RUN_EXITS = ("wide", "mr", "mr2", "mr3", "day", "day3")
+ENTRIES = ("tsm10", "tsm20", "tsm40", "tsm60", "tsmE", "tsmS20", "rev1")
+FILTERS = ("any", "btc20")
+RUN_EXITS = ("day", "day3", "day5", "day10")
 
 
 # ---------------------------------------------------------------- bars + indicators
@@ -174,6 +178,30 @@ def signals(h1, entry, ctx):
                 if entry == "stretch_rng" and abs(e20[i] - e50[i]) >= 0.5 * a:
                     side = 0
             stop = a
+        elif entry.startswith("tsm") or entry == "rev1":
+            # v5 DAILY family, evaluated only at the UTC day close
+            if (b[0] + 3600) % 86400 != 0 or i < 24 * 61:
+                continue
+            rets = [h1[i - 24 * k][4] / h1[i - 24 * (k + 1)][4] - 1 for k in range(20)]
+            m_ = sum(rets) / 20
+            dvol = (sum((r - m_) ** 2 for r in rets) / 19) ** 0.5 or 1e-9
+            ctx.setdefault("dvol", {})[i] = dvol
+            sgn = lambda n: 1 if c > h1[i - 24 * n][4] else -1   # noqa: E731
+            if entry == "rev1":
+                r1 = rets[0]
+                if abs(r1) >= 2 * dvol:
+                    side = -1 if r1 > 0 else 1
+            elif entry == "tsmE":
+                s3 = [sgn(10), sgn(20), sgn(60)]
+                if abs(sum(s3)) == 3:
+                    side = s3[0]
+            elif entry == "tsmS20":
+                r20 = c / h1[i - 480][4] - 1
+                if abs(r20) >= 0.5 * dvol * 20 ** 0.5:
+                    side = 1 if r20 > 0 else -1
+            else:
+                side = sgn(int(entry[3:]))
+            stop = None
         elif entry in ("tsmom20", "tsmom5"):
             # DAILY MOMENTUM: at each UTC day close, hold the direction of the last N days' return for a day
             n = 480 if entry == "tsmom20" else 120
@@ -209,6 +237,12 @@ def signals_any(h1, entry, ctx):
 def passes(filt, side, i, h1, ctx, btc_tr4):
     if filt == "any":
         return True
+    if filt == "btc20":
+        # alts only trade the way BTC's own 20-day return points (BTC/ETH always)
+        if ctx["major"]:
+            return True
+        bs = ctx.get("btc20", {}).get(h1[i][0])
+        return bs is None or bs == side
     t1 = 1 if ctx["e20"][i] > ctx["e50"][i] else -1
     if side != t1:
         return False
@@ -277,6 +311,10 @@ def backtest(data, funding, lots, entries=ENTRIES, filters=FILTERS, exits=tuple(
         ctx["atrp"] = [x / c * 100 for x, c in zip(ctx["atr"], cl1)]
         prep[coin] = (m15, {b[0]: k for k, b in enumerate(m15)}, h1, ctx)
     if "BTC" in prep:
+        bh1 = prep["BTC"][2]
+        b20 = {bh1[j][0]: (1 if bh1[j][4] > bh1[j - 480][4] else -1) for j in range(480, len(bh1))}
+        for v in prep.values():
+            v[3]["btc20"] = b20
         bctx = prep["BTC"][3]
         btc_tr4 = lambda t: trend_at(bctx["h4"], bctx["h4e20"], bctx["h4e50"], t)   # noqa: E731
     res = {}
@@ -325,6 +363,9 @@ def backtest(data, funding, lots, entries=ENTRIES, filters=FILTERS, exits=tuple(
                         # RISK SIZING: the same trade sized so the stop costs RISK_USD (notional capped at 2x the fixed size)
                         ntl_r = min(RISK_USD / (sl_pct / 100), 2 * ntl)
                         net_r = net * ntl_r / ntl
+                        # VOL SIZING (v5): notional so a 1-sigma day moves VOL_USD (cap 2x the fixed size)
+                        dv = (ctx.get("dvol") or {}).get(i)
+                        net_v = net * min(VOL_USD / dv, 2 * ntl) / ntl if dv else net
                         atrp = a / h1[i][4] * 100
                         hist = ctx["atrp"][max(0, i - 720):i]
                         rank = sum(1 for x in hist if x < atrp) / len(hist) if hist else 0.5
@@ -339,7 +380,7 @@ def backtest(data, funding, lots, entries=ENTRIES, filters=FILTERS, exits=tuple(
                                 "side": "L" if side > 0 else "S", "fits": "y" if need <= 120 else "n",
                                 "maj": "y" if major else "n"}
                         lst.append({"coin": coin, "t": t_entry, "side": side, "net": net, "why": why, "h": hours, "t_exit": t_exit,
-                                    "net_r": net_r, "tags": tags})
+                                    "net_r": net_r, "net_v": net_v, "tags": tags})
                         busy_until = t_exit
     return res
 
@@ -367,7 +408,16 @@ def grade(trades, t0, t1):
             "hold_h": round(sum(x["h"] for x in trades) / len(trades), 1) if trades else None,
             "tot_r": round(sum(x.get("net_r", x["net"]) for x in trades), 2),
             "h1_r": round(sum(x.get("net_r", x["net"]) for x in h1), 2), "h2_r": round(sum(x.get("net_r", x["net"]) for x in h2), 2),
-            "fit_tot": round(sum(x["net"] for x in trades if (x.get("tags") or {}).get("fits", "y") == "y"), 2)}
+            "fit_tot": round(sum(x["net"] for x in trades if (x.get("tags") or {}).get("fits", "y") == "y"), 2),
+            "h1_v": round(sum(x.get("net_v", x["net"]) for x in h1), 2), "h2_v": round(sum(x.get("net_v", x["net"]) for x in h2), 2),
+            "fit": _fit(trades, mid)}
+
+
+def _fit(trades, mid):
+    f = [x for x in trades if (x.get("tags") or {}).get("fits", "y") == "y"]
+    a = [x["net"] for x in f if x["t"] < mid]
+    b = [x["net"] for x in f if x["t"] >= mid]
+    return [len(f), round(sum(a) / len(a), 2) if a else None, round(sum(b) / len(b), 2) if b else None, round(sum(a) + sum(b), 2)]
 
 
 def fetch(get, pid, days=DAYS):
@@ -466,7 +516,7 @@ def run(desk, get=None, markets=None):
         r["null"] = null_best.get(r["v"])
     good = [r for r in rows if r["n1"] >= 15 and r["n2"] >= 15 and (r["h1"] or 0) > 0 and (r["h2"] or 0) > 0]
     good.sort(key=lambda r: -min(r["h1"], r["h2"]))
-    log.info("PERPFIT_TOP %s", json.dumps([{k: r.get(k) for k in ("v", "n", "h1", "h2", "q", "tot", "dd", "win", "null")} for r in good[:15]]))
+    log.info("PERPFIT_TOP %s", json.dumps([{k: r.get(k) for k in ("v", "n", "h1", "h2", "q", "tot", "dd", "win", "null", "fit", "h1_v", "h2_v")} for r in good[:20]]))
     # coin + side detail for the top 3, so a result carried by one coin is visible
     for r in good[:3]:
         by = {}
