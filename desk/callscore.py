@@ -26,7 +26,7 @@ def _f(v):
         return None
 
 
-def score(tok, holders=None, tape=None):
+def score(tok, holders=None, tape=None, brain=True):
     """(score 0-100, parts {name: points}) for one call. tape = the live stream view (aitrader.tape_view), optional."""
     t = tok or {}
     h = holders or {}
@@ -125,6 +125,16 @@ def score(tok, holders=None, tape=None):
         # first minutes after graduation (Tookie: dev-bought grads rugged 82% in 1 h; Dec 9 graduation calls n3 -41.5% at 10 min)
         if str(t.get("stage") or "") == "graduated":
             parts["fresh_grad"] = -10
+    if brain:
+        # CALL BRAIN (desk/callbrain.py): learned odds of +50% before -20%, refit every 6 h; votes only once it beat the
+        # hand score on both halves of the last 40 h (else shadow, see src.brain_shadow).
+        try:
+            from . import callbrain
+            pts, active = callbrain.lift_for(t, h)
+            if active and pts:
+                parts["brain"] = pts
+        except Exception:
+            pass
     return max(0, min(100, 30 + sum(parts.values()))), parts
 
 

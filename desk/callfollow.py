@@ -34,7 +34,7 @@ def _feat(tok, src):
     """Call-time facts kept with the follow record (call book): what the call bot knew when it made the call."""
     t, s = tok or {}, src or {}
     f = {k: t.get(k) for k in FEAT_KEYS if t.get(k) is not None}
-    for k in ("call_score", "score_parts", "found_by", "lane", "tape"):
+    for k in ("call_score", "score_parts", "found_by", "lane", "tape", "brain_shadow"):
         if s.get(k) is not None:
             f[k] = s.get(k)
     f["called_ts"] = time.time()

@@ -74,6 +74,8 @@ class Desk:
                 from . import prerun
                 prerun.start_once(self)   # one-time "what did coins look like BEFORE a 300% run" study (Jack, Dec 10)
                 prerun.start_x_once(self)   # + early X authors on young curve coins vs outcome (Jack 6:34 AM CT Dec 10)
+                from . import callbrain
+                callbrain.start(self, (self.cfg.get("call_bot") or {}).get("brain"))   # self-learning call brain (Jack Dec 11 6:35 PM CT)
                 from . import callfit
                 callfit.start_once(self)   # one-time call-score fit on real call moments (Jack Dec 11 2:31 PM CT)
             except Exception as e:
@@ -515,6 +517,14 @@ class Desk:
                 if rinfo.get("trusted"):
                     sc, parts = sc + 10, dict(parts, room_trusted=10)
             src["call_score"], src["score_parts"] = sc, parts
+            if "brain" not in parts:
+                try:
+                    from . import callbrain
+                    bp_, _ = callbrain.lift_for(tok, hold if isinstance(hold, dict) else {})
+                    if bp_:
+                        src["brain_shadow"] = bp_   # graded later vs CALL_FOLLOW before the brain gets a vote
+                except Exception:
+                    pass
             if isinstance(tv_, dict) and tv_.get("live"):   # call-time tape for the call book (desk/callfollow.py)
                 src["tape"] = {k: tv_.get(k) for k in ("30s", "5m", "new_buyers_10m", "new_buyers_prev_10m", "pool_sol", "dev",
                                                        "last_trade_s_ago") if tv_.get(k) is not None}
