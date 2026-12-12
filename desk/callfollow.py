@@ -103,7 +103,7 @@ class CallFollow:
     # ------------------------------------------------------------------ first-passage labels
     LABEL_UP, LABEL_DN, LABEL_S = 20.0, -35.0, 1800.0
 
-    def anchor(self, mint, px, kind=None, p_take=None, feats=None, now=None):
+    def anchor(self, mint, px, kind=None, p_take=None, feats=None, now=None, src=None):
         """FIRST-PASSAGE TARGET (ChatGPT review on PR #8, 02:00Z Dec 12): p_take asks for P(+20% before -35% within 30 min)
         from the moment of the AI's answer. The label is taken from the coin's own price path after that moment, never
         from our position (an early sell no longer turns a later +20% into a 'miss'). take = +20 first, floor = -35 first
@@ -119,16 +119,30 @@ class CallFollow:
             an = r.setdefault("anchors", [])
             if an and now - an[-1]["t"] < 60:
                 return   # one anchor per minute per coin
-            an.append({"t": now, "px": float(px), "kind": kind, "p_take": p_take, "feats": feats or {}, "hi": 0.0, "lo": 0.0, "n": 0})
-            del an[:-12]
+            an.append({"t": now, "px": float(px), "src": src, "kind": kind, "p_take": p_take, "feats": feats or {}, "hi": 0.0,
+                       "lo": 0.0, "n": 0, "last_px_t": now, "gap_max": 0.0})
+            for a in an[:-31]:   # never drop silently (Grok 02:04Z): an anchor pushed out is counted as unknown
+                if not a.get("label"):
+                    self._resolve(mint, r, a, "unknown", now)
+            del an[:-31]
 
     def _resolve(self, m, r, a, label, now):
         a["label"] = label
         row = {"mint": m, "symbol": r.get("symbol"), "t": a["t"], "kind": a.get("kind"), "p_take": a.get("p_take"),
                "feats": a.get("feats"), "label": label, "hi": a.get("hi"), "lo": a.get("lo"), "n": a.get("n"),
-               "res_min": round((now - a["t"]) / 60, 1)}
+               "res_min": round((now - a["t"]) / 60, 1), "px0": a.get("px"), "src": a.get("src"),
+               "gap_max_s": round(a.get("gap_max") or 0.0)}
         self.labels.append(row)
         log.info("CALL_LABEL %s", json.dumps(row, default=str))
+
+    def _end_label(self, a, now):
+        """No barrier yet. A full 30-min window with 3+ prices = neither; a cut-short window or too few prices = unknown;
+        a coin whose price vanished after falling 20%+ (pool pulled / dead, not just a missed lookup) = floor."""
+        if a.get("gone_since") and now - a["gone_since"] >= 300 and float(a.get("last_pct") or 0) <= -20:
+            return "floor"
+        if now - a["t"] >= self.LABEL_S and a.get("n", 0) >= 3:
+            return "neither"
+        return "unknown"
 
     def _label_tick(self, m, r, px, now, rug=False):
         for a in r.get("anchors") or []:
@@ -138,14 +152,20 @@ class CallFollow:
                 self._resolve(m, r, a, "floor", now)
                 continue
             if px is None:
-                if now - a["t"] > self.LABEL_S:
-                    self._resolve(m, r, a, "neither" if a.get("n", 0) >= 3 else "unknown", now)
+                a.setdefault("gone_since", now)
+                if now - a["t"] > self.LABEL_S or (a.get("gone_since") and now - a["gone_since"] >= 300
+                                                    and float(a.get("last_pct") or 0) <= -20):
+                    self._resolve(m, r, a, self._end_label(a, now), now)
                 continue
             if now - a["t"] > self.LABEL_S:
-                self._resolve(m, r, a, "neither" if a.get("n", 0) >= 3 else "unknown", now)
+                self._resolve(m, r, a, self._end_label(a, now), now)
                 continue
+            a.pop("gone_since", None)
+            a["gap_max"] = max(float(a.get("gap_max") or 0.0), now - float(a.get("last_px_t") or a["t"]))
+            a["last_px_t"] = now
             pct = (px / a["px"] - 1) * 100
             a["n"] = a.get("n", 0) + 1
+            a["last_pct"] = round(pct, 1)
             a["hi"], a["lo"] = round(max(a.get("hi", 0.0), pct), 1), round(min(a.get("lo", 0.0), pct), 1)
             if pct >= self.LABEL_UP:
                 self._resolve(m, r, a, "take", now)
@@ -201,7 +221,9 @@ class CallFollow:
             live = [m for m, r in self.recs.items() if now - r["t0"] < self.follow_s]
         miss = [m for m in live if m not in toks]
         if miss and lookup is not None:
-            miss.sort(key=lambda m: self._looked.get(m, 0))
+            with self.lock:   # coins with an open first-passage label get priced first (Grok 02:04Z)
+                hot = {m for m in miss if any(not a.get("label") for a in (self.recs.get(m) or {}).get("anchors") or [])}
+            miss.sort(key=lambda m: (m not in hot, self._looked.get(m, 0)))
             ask = [m for m in miss if now - self._looked.get(m, -1e12) >= 110][:max_lookup]
             if ask:
                 for m in ask:
@@ -272,7 +294,7 @@ class CallFollow:
                 self._looked.pop(m, None)
                 for a in r.get("anchors") or []:
                     if not a.get("label"):
-                        self._resolve(m, r, a, "neither" if a.get("n", 0) >= 3 else "unknown", now)
+                        self._resolve(m, r, a, self._end_label(a, now), now)   # a cut-short window -> unknown, never neither
                 c = by_mint.get(m)
                 if c and r.get("bought"):
                     if r.get("pnl_pct") is None:
