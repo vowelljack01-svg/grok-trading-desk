@@ -196,7 +196,7 @@ def board(desk, open_rows=None):
                                          sorted((C.get("score_hits") or {}).items())],
                           "hits": sorted(([k, v.get("n", 0), v.get("win", 0), v.get("loss", 0)] for k, v in (C.get("hits") or {}).items()),
                                          key=lambda x: -x[1])}
-    perps = perps_board(st)
+    perps = perps_board(st, desk)
     # ONE TOTAL ON TOP (Jack Dec 10 10:18 PM CT "Can we add the totals together at the top?"): today's AI meme wallet +
     # Coinbase perps (+ rules bot when it trades). Today only; all-time stays a small footer (Jack: all-time is a vibe killer).
     parts = [("AI", (ai or {}).get("today_pnl_usd"), (ai or {}).get("today_trades")),
@@ -217,7 +217,7 @@ def _setup_of(c):
     return "break1h" if "cb_breakout" in str(c.get("tag") or "") else None
 
 
-def perps_board(st):
+def perps_board(st, desk=None):
     """COINBASE PERPS (Jack Dec 10 10:14 PM CT: "I don't see this on the dashboard", the cb_breakout ETH short close
     +$27.95 and a BTC short open were on Telegram only). The trader engine's leveraged paper trades: open positions
     and today's closes, kept apart from the AI meme wallet."""
@@ -234,7 +234,14 @@ def perps_board(st):
     t0 = st.timestamp() if hasattr(st, "timestamp") else 0
     perp_closed = [c for c in closed if c.get("lev") or c.get("side") in ("long", "short")]
     tod = [c for c in perp_closed if float(c.get("closed_at") or 0) >= t0]
-    return {"name": "Coinbase perps (paper)",
+    wallet = None
+    try:
+        cbb = getattr(desk, "cbbreakout", None)
+        if cbb is not None:
+            wallet = cbb.wallet(eng)
+    except Exception:
+        wallet = None
+    return {"name": "Coinbase perps (paper)", "wallet": wallet,
             "open": [{"coin": p.get("coin"), "side": p.get("side"), "lev": p.get("lev"), "entry": p.get("entry"),
                       "mark": p.get("mark"), "liq": p.get("liq"), "upnl_usd": p.get("upnl_usd"), "roe_pct": p.get("roe_pct")}
                      for p in (snap.get("perps") or [])],

@@ -33,6 +33,9 @@ log = logging.getLogger("desk.cbbreakout")
 DEFAULTS = {"enabled": True, "coins": "auto", "majors": ["BTC", "ETH"], "min_vol_usd": 5e6, "max_coins": 12,
             "setups": ["trend20d"], "max_open": 6,
             # DAILY TREND (perpfit v4 Dec 12): at each UTC day close hold the side of the 20-day return for 3 days
+            # OWN $500 PAPER WALLET (Jack Dec 11 8:13 PM CT "Use 500 paper bucks in each wallet"): each trade's margin =
+            # margin_frac of the wallet's equity (12% = $60 at $500), never more margin in use than wallet_use of equity
+            "wallet_usd": 500.0, "margin_frac": 0.12, "wallet_use": 0.9,
             "td_days": 20, "td_hold_min": 4320, "td_sl_datr": 2.0, "td_late_s": 7200, "with_trend_only": True,
             # RIDE THE MOVE (perpfit Dec 12): stop 2 ATR, trail 3 ATR once +2 ATR, up to 72 h
             "exit_plan": "wide", "wide_sl_atr": 2.0, "wide_trail_atr": 3.0, "wide_arm_atr": 2.0, "wide_minutes": 4320,
@@ -267,6 +270,28 @@ class CbBreakout:
             return b, (pullback(b, self.cfg) if b else None)
         return None, None
 
+    def wallet(self, eng=None, st=None):
+        """The perps bot's own paper wallet: wallet_usd from its start (set on first use) + every cb_breakout close since
+        + open P&L. Also margin in use. The engine's cash is shared, so this is what sizes perps trades."""
+        eng = eng if eng is not None else (self._api().engine() if hasattr(self._api(), "engine") else None)
+        start = float(self.cfg["wallet_usd"])
+        if eng is None:
+            return {"start_usd": start, "equity_usd": start, "realized_usd": 0.0, "open_usd": 0.0, "margin_used_usd": 0.0}
+        with eng.lock:
+            t0 = eng.state.get("perps_wallet_t0")
+            if t0 is None:
+                t0 = eng.state["perps_wallet_t0"] = time.time()
+            closed = [c for c in eng.state.get("closed") or [] if "cb_breakout" in str(c.get("source") or "")
+                      and float(c.get("closed_at") or 0) >= t0]
+            book = dict(eng.state.get("perps_cb") or {})
+        realized = sum(float(c.get("net_usd") or 0) for c in closed)
+        st = st if st is not None else (self._api().status() or {})
+        opn = [p for p in st.get("perps") or [] if str(p.get("venue")) == "cb"]
+        upnl = sum(float(p.get("upnl_usd") or 0) for p in opn)
+        used = sum(float(p.get("margin") or 0) for p in book.values() if "cb_breakout" in str(p.get("source") or ""))
+        return {"start_usd": start, "equity_usd": round(start + realized + upnl, 2), "realized_usd": round(realized, 2),
+                "open_usd": round(upnl, 2), "margin_used_usd": round(used, 2), "since": t0, "trades": len(closed)}
+
     def tick(self):
         api = self._api()
         eng = api.engine() if hasattr(api, "engine") else None
@@ -286,6 +311,11 @@ class CbBreakout:
         # ~$4.7k notional at 9x instead of one $60-margin trade each), and max_open never counted them.
         held |= {(str(p.get("venue")), str(p.get("coin"))) for p in st.get("perps") or []}
         n_open = sum(1 for k in held if k[0] == "cb")
+        try:
+            w = self.wallet(eng, st)
+        except Exception as e:
+            log.warning("perps wallet read failed: %s", str(e)[:120])
+            w = None
         out = []
         for coin in self.universe(mk):
             m = mk.get(coin)
@@ -304,7 +334,12 @@ class CbBreakout:
                 # stop always well inside liquidation (~100/lev %): never risk a liquidation before the stop
                 sl = min(sig["sl_pct"], 0.6 * 100 / lev)
                 need = float(m.get("lot") or 0) * float(m.get("mark") or 0) / lev * 1.05   # one whole contract
-                margin = max(float(self.cfg["margin_usd"]), need)
+                base = float(self.cfg["margin_usd"]) if not w else float(self.cfg["margin_frac"]) * w["equity_usd"]
+                margin = max(base, need)
+                if w and w["margin_used_usd"] + margin > float(self.cfg["wallet_use"]) * w["equity_usd"]:
+                    log.info("CB_BREAKOUT_SKIP %s", json.dumps({"coin": coin, "setup": setup, "why": "perps wallet fully used",
+                                                               "wallet": w}))
+                    continue
                 if margin > float(self.cfg["max_margin_usd"]):
                     log.info("CB_BREAKOUT_SKIP %s", json.dumps({"coin": coin, "setup": setup, "why": f"one contract needs ${need:.0f} margin"}))
                     continue
@@ -328,6 +363,8 @@ class CbBreakout:
                      "source": "brain:cb_breakout",
                      "tag": f"cb_breakout;setup={setup};vol_x={sig.get('vol_x')};atr={sig['atr_pct']}"}
                 res = api.submit(o)
+                if w and (res or {}).get("ok"):
+                    w["margin_used_usd"] += margin
                 log.info("CB_BREAKOUT %s", json.dumps({"coin": coin, "setup": setup, "signal": sig, "order": o, "result": res}, default=str))
                 out.append(coin)
                 n_open += 1

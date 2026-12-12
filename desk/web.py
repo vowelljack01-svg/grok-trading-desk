@@ -239,7 +239,7 @@ return `<h2>📣 ${esc(S.name)}</h2><div class="big">${C.offered||0}</div><div c
 <h4>How the AI did on each call type today</h4>${rs.length?rs.map(r=>`<div class="it"><span>${esc(String(r[0]).replace("_"," "))}<span class="why">${r[1]} trades · ${r[2]} won</span></span><span class="${sg(r[3])}">${m(r[3])}</span></span></div>`).join(""):'<div class="mut">No closed AI trades yet today</div>'}
 <div class="mut" style="margin-top:8px">The call bot finds and checks coins and posts them to the AI. It doesn't trade.</div>`}
 function perps(P){if(!P)return "";const O=P.open||[],R=P.recent||[];
-return `<h2>📈 ${esc(P.name)}</h2><div class="mut">Today ${m(P.today_pnl_usd)} · ${P.today_trades} closed · all-time ${m(P.total_pnl_usd)}</div>
+return `<h2>📈 ${esc(P.name)}</h2><div class="mut">${P.wallet?`Wallet $${P.wallet.equity_usd} of $${P.wallet.start_usd} start · `:""}Today ${m(P.today_pnl_usd)} · ${P.today_trades} closed · all-time ${m(P.total_pnl_usd)}</div>
 ${O.map(o=>`<div class="it"><span><b>${esc(o.coin)}</b> ${esc(o.side)} ${o.lev}x<span class="why">entry ${o.entry} · now ${o.mark} · liq ${o.liq}</span></span><span class="${sg(o.upnl_usd)}">${m(o.upnl_usd)}</span></div>`).join("")}
 ${R.length?`<h4>Last closes</h4>`+R.map(r=>`<div class="it"><span><b>${esc(r.coin)}</b> ${esc(r.side||"")} ${r.lev?r.lev+"x":""}<span class="why">${esc(r.why||"")}</span></span><span class="${sg(r.net_usd)}">${m(r.net_usd)}</span></div>`).join(""):""}`}
 function book(P){if(!P)return "";const R=P.rules||[];

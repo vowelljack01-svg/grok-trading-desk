@@ -83,7 +83,7 @@ def test_board_shows_coinbase_perps(desk, monkeypatch):
 def test_board_total_adds_ai_and_perps(desk, monkeypatch):
     # Jack Dec 10 10:18 PM CT: "Can we add the totals together at the top?"
     from desk import simple
-    monkeypatch.setattr(simple, "perps_board", lambda st: {"today_pnl_usd": 27.95, "today_trades": 1})
+    monkeypatch.setattr(simple, "perps_board", lambda st, desk=None: {"today_pnl_usd": 27.95, "today_trades": 1})
     b = simple.board(desk)
     ai_today = (b["ai"] or {}).get("today_pnl_usd") or 0
     assert b["total"]["today_pnl_usd"] == round(ai_today + 27.95 + (0 if b["rules"].get("calls_only") else (b["rules"]["today_pnl_usd"] or 0)), 2)
