@@ -17,6 +17,7 @@ KNOWN_FAKES = {"AI-call-8H6a-1796930770", "AI-BITPE-4y9v-1796953299", "AI-AU79-C
 
 # bug class -> the test(s) that keep it dead (module, function)
 BUG_CLASSES = {
+    "loss memory killed a shape on every trade against a synthetic $0 baseline when no trades lacked it (ChatGPT 10:29Z)": [("tests.test_regressions", "test_loss_memory_needs_real_controls_in_both_halves")],
     "loss memory killed every common shape because the whole book was red (absolute -$1/tr bar), 0 buys 2 h (Dec 12 09:51Z)": [("tests.test_regressions", "test_loss_memory_only_kills_shapes_worse_than_the_rest")],
     "a stale watch40/watch35 tag from an earlier look made a fresh AI BUY skip the Sonnet final + few-reasons checks (ChatGPT 09:28Z)": [("tests.test_regressions", "test_stale_watch40_tag_never_makes_a_fresh_ai_buy_skip_the_final_check")],
     "fit_all graded H1/H2 EV with a 'neither' value computed from held-out rows (ChatGPT 06:31Z)": [("tests.test_tradebrain", "test_held_out_neither_returns_cannot_change_earlier_ev_or_rank")],
@@ -194,6 +195,24 @@ def test_loss_memory_only_kills_shapes_worse_than_the_rest(desk, monkeypatch):
     ai._lossmem = None
     killed = ai.loss_memory().get("killed") or []
     assert "watch40" in killed and "two_sided" not in killed
+
+
+def test_loss_memory_needs_real_controls_in_both_halves(desk, monkeypatch):
+    from datetime import timedelta
+    from desk import clock
+    ai = _ai(desk, monkeypatch, [])
+    base = clock.now() - timedelta(hours=3)
+    every = [{"mint": f"A{i}", "closed_at": (base + timedelta(minutes=i)).isoformat(), "pnl_usd": -1.5,
+              "src": {"two_sided": True}} for i in range(12)]
+    ai.state["closed"] = list(every)                       # no controls in either half
+    ai._lossmem = None
+    lm = ai.loss_memory()
+    assert "two_sided" not in lm["killed"] and lm["stats"]["two_sided"]["controls"] == [0, 0]
+    late = [{"mint": f"C{i}", "closed_at": (base + timedelta(minutes=30 + i)).isoformat(), "pnl_usd": 1.0, "src": {}}
+            for i in range(5)]
+    ai.state["closed"] = every + late                      # controls only in the second half
+    ai._lossmem = None
+    assert "two_sided" not in ai.loss_memory()["killed"]
 
 
 def test_x_read_budget_lasts_the_day(desk, monkeypatch):
