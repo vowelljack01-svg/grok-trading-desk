@@ -116,10 +116,16 @@ def _top(rows, key, frac):
             "usd": round(sum(o["usd"] for _, o in top) / n, 2)}
 
 
+def _y(o):
+    """Target: a CLEAN runner, +50% before -20% and no -80% rug inside the hour (Jack: never buy rugs). First fit on
+    plain +50%-first (Dec 12 00:42Z) lifted graduated top calls +7-9 pts but rugs 10-11% -> 18-23%."""
+    return bool(o["c50"]) and not o["rug"]
+
+
 def evaluate(train, test, cfg=None):
     """Fit on train; on test compare the top calls by live score vs live score + brain points."""
     c = {**DEFAULTS, **(cfg or {})}
-    m = fit([(f, o["c50"]) for f, o in train], c["shrink"])
+    m = fit([(f, _y(o)) for f, o in train], c["shrink"])
     live = _top(test, lambda r: (r[0].get("score") or 0), c["top_frac"])
     combo = _top(test, lambda r: (r[0].get("score") or 0) + points(read(m, r[0]), c), c["top_frac"])
     brain = _top(test, lambda r: read(m, r[0]), c["top_frac"])
@@ -146,7 +152,7 @@ def refit(desk, cfg=None, now=None):
         e12, e21 = evaluate(H1, H2, c), evaluate(H2, H1, c)
         ok = all(e["combo"]["c50"] - e["live"]["c50"] >= c["min_gain_pts"] and
                  e["combo"]["rug"] - e["live"]["rug"] <= c["max_rug_gain_pts"] for e in (e12, e21))
-        model["stages"][stage] = fit([(f, o["c50"]) for f, o, _ in P], c["shrink"])
+        model["stages"][stage] = fit([(f, _y(o)) for f, o, _ in P], c["shrink"])
         model["active"][stage] = bool(ok)
         model["eval"][stage] = {"n": len(P), "fit_H1_test_H2": e12, "fit_H2_test_H1": e21}
         log.info("CALLBRAIN_FIT %s", json.dumps({"stage": stage, "n": len(P), "active": ok, "H1->H2": e12, "H2->H1": e21}))
