@@ -1473,6 +1473,67 @@ class AITrader:
         elif pct <= float(self.cfg.get("call_miss_pct", -15.0)):
             c["hit"], c["hit_min"] = "loss", round((now - c["t"]) / 60, 1)
 
+    def _exit_book_drain(self):
+        """EXIT BOOK (Jack Dec 12 9:07 AM CT "Sold no swaps early please learn from bad exits"). Every sell's 30-min
+        after-exit path (callfollow) is booked here: ran on 30%+ past our exit = sold_early, fell another 20%+ = good_sell.
+        The exit judge sees the newest of both on every check-in (balanced, so it doesn't learn 'never sell'), and a
+        sold-early trade gets an exit lesson with the hindsight. Rug safety and the floor stay code exits."""
+        eb = self.cfg.get("exit_book") or {}
+        if not eb.get("on", True):
+            return
+        rv = getattr(self.follow, "exit_reviews", None)
+        if not rv:
+            return
+        voided = set(self.FAKE_CLOSES)
+        rows = []
+        while rv:
+            rows.append(rv.popleft())
+        early_pct, good_pct = float(eb.get("early_pct", 30.0)), float(eb.get("good_pct", -20.0))
+        with self.lock:
+            closed = {c.get("mint"): c for c in (self.state.get("closed") or [])[-300:]}
+            book = list(self.state.get("exit_book") or [])
+            for r in rows:
+                c = closed.get(r["mint"]) or {}
+                if c.get("id") in voided or c.get("voided"):
+                    continue
+                hi, lo = r.get("hi"), r.get("lo")
+                kind = ("sold_early" if hi is not None and hi >= early_pct else
+                        "good_sell" if lo is not None and lo <= good_pct and (hi is None or hi < 10) else None)
+                if not kind:
+                    continue
+                e = {"t": clock.iso(), "kind": kind, "symbol": r.get("symbol"), "mint": r["mint"],
+                     "pnl_pct": r.get("pnl_pct"), "exit_why": str(r.get("exit_why") or "")[:90],
+                     "after_hi": hi, "after_lo": lo, "after_30m": r.get("at30"), "held_min": c.get("held_min")}
+                book.append(e)
+                log.info("AI_EXIT_BOOK %s", json.dumps(e, default=str))
+                if kind == "sold_early" and self.ready():
+                    self.learn_todo.append(("lesson", {
+                        "symbol": e["symbol"], "result_pct": e["pnl_pct"], "held_min": e["held_min"],
+                        "why_sold": e["exit_why"], "plan": c.get("plan"), "why_bought": c.get("why"),
+                        "after_our_sell": {"best_pct_vs_exit_30m": hi, "worst_pct_vs_exit_30m": lo, "at_30m": r.get("at30")},
+                        "note": "EXIT REVIEW 30 min after this sell: the coin kept running. What in the tape/story at the "
+                                "sell said it was a shakeout, not the end? Lesson about=exit."}))
+            self.state["exit_book"] = book[-int(eb.get("keep", 60)):]
+            self._save()
+        if any(j and j[0] == "lesson" for j in self.learn_todo):
+            self._start()
+
+    def exit_book_note(self):
+        """Newest sold-early and good-sell lines for the exit judge (both kinds, so it weighs both mistakes)."""
+        eb = self.cfg.get("exit_book") or {}
+        n = int(eb.get("show", 4))
+        book = list(self.state.get("exit_book") or [])
+        def line(e):
+            return (f"{e.get('symbol')}: sold {float(e.get('pnl_pct') or 0):+.0f}% ({e.get('exit_why')}); 30 min later "
+                    f"best {float(e.get('after_hi') or 0):+.0f}% / worst {float(e.get('after_lo') or 0):+.0f}% vs our sell")
+        early = [line(e) for e in book if e.get("kind") == "sold_early"][-n:][::-1]
+        good = [line(e) for e in book if e.get("kind") == "good_sell"][-n:][::-1]
+        if not early and not good:
+            return None
+        return {"sold_too_early": early, "good_sells": good,
+                "how_to_use": "Your recent sells graded 30 min later. Compare this coin's tape and story with both lists "
+                              "before selling; rug signs and the floor still mean sell."}
+
     def watch_calls(self, toks, lookup=None, now=None):
         """Every scan: move each open call's best/worst from the scan's quotes; up to 30 calls the scan missed get a lookup."""
         now = now or time.time()
@@ -1481,6 +1542,10 @@ class AITrader:
             self.follow.finish(self.state.get("closed"), now=now)
         except Exception:
             log.exception("call follow tick failed")
+        try:
+            self._exit_book_drain()
+        except Exception:
+            log.exception("exit book failed")
         with self.lock:
             pend = [c for c in self.call_log if not c.get("hit")]
         if not pend:
@@ -3783,6 +3848,15 @@ class AITrader:
                            # A pump.fun curve swap is a real print and the only price a buy can get, so a fresh curve
                            # price below the quote is the fill whatever the gap or swap count (0.3x sanity floor).
                            or (tok.get("stage") == "bonding_curve"
+                               and lp >= q * float(c.get("fill_below_min_curve", 0.3)))
+                           # FRESH MIGRATION POOL FILLS AT THE POOL (NOSWAPS Dec 12 15:02Z: graduated 1.4 min earlier,
+                           # filled at a DexScreener quote 1.6x the new PumpSwap pool during the migration flush, floor
+                           # -40% in 2 s, then the coin ran +312%). The pool pump.fun migrates into is the coin's only
+                           # market for its first minutes, so its swaps are the price a buy gets (2+ swaps in 15 s).
+                           or (tok.get("stage") == "graduated"
+                               and float(tok.get("pair_age_min") if tok.get("pair_age_min") is not None else 1e9)
+                               <= float(c.get("fill_fresh_pool_min", 30))
+                               and n15 >= int(c.get("fill_real_swaps", 2))
                                and lp >= q * float(c.get("fill_below_min_curve", 0.3))))):
                     # QUOTE ABOVE THE CHAIN (Koji Dec 11 10:47Z: filled at a DexScreener quote 12% over the live pool,
                     # tape30 read -11.9% at second 2, AI trimmed -17%). A real buy fills at the pool price, and mark()
@@ -4685,6 +4759,12 @@ class AITrader:
                     p0["x_now"] = xn_
             snap["story"] = {"name": p0.get("name"), "symbol": p0.get("symbol"),
                              "x_now": p0.get("x_now") or "no fresh X read"}
+            try:
+                eb_ = self.exit_book_note()
+                if eb_:
+                    snap["exit_book"] = eb_
+            except Exception:
+                pass
             note = JUDGE_NOTE if self._judge_on() else HOLD_NOTE
             out = self._call("Open position (JSON). HOLD, SELL, or TRIM (take profit: all on a flip, half on a conviction hold)?\n" + note + json.dumps(snap, default=str), HOLD_SCHEMA)
         finally:
@@ -5025,8 +5105,10 @@ class AITrader:
                                                 #   (more SOL than the pool holds: a bad stream print, not a rug)
                    "AI-Jimothy-Ge87-1796975288",  # Dec 11 07:53Z: "-66.6%" rug floor on a 0.35x quote while the stream
                                                   #   sat flat at entry on a 1,888 SOL pool (quote outlier)
-                   "AI-QUANTA-Da2j-1797021810"}   # Dec 11 20:43Z: "-38.8%" in 2 s: filled at a stale quote 1.55x the live
+                   "AI-QUANTA-Da2j-1797021810",   # Dec 11 20:43Z: "-38.8%" in 2 s: filled at a stale quote 1.55x the live
                                                   #   curve price, floor fired on the live tape (filled at live since #390)
+                   "AI-NOSWAPS-Y7kH-1797087722"}  # Dec 12 15:02Z: "-40.3%" in 2 s: graduated 1.4 min earlier, filled at a
+                                                  #   quote ~1.6x the fresh PumpSwap pool, floor fired on the pool price
 
     def _quarantine(self, r, reasons):
         """Book an impossible close at $0 (voided), keep what it claimed in fake_pnl_usd, adjust cash. Caller holds the lock."""
