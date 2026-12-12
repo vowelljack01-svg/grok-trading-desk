@@ -57,7 +57,8 @@ PRE = ("mcap", "liq", "liq_mcap", "v5", "v1h", "v5_mcap", "v5_pace", "chg5", "ch
        "age", "curve", "top1", "top10", "holders", "dex_paid", "boosts", "call_score", "p_runner", "dev_launches", "pace_sol",
        "early10", "early20", "micro", "dup", "dev_sold_frac", "sm_n", "flow_buy", "flow_sell", "flow_buyers",
        "live", "t30_b", "t30_s", "t30_buyers", "t30_sellers", "t5_b", "t5_s", "t5_buyers", "t5_sellers", "t5_net", "new10",
-       "new_ratio", "last_trade_s", "pool_sol", "dev_bought", "dev_sold_tok", "surge30", "two_sided", "pnl_ring", "other_pad",
+       "new_ratio", "last_trade_s", "pool_sol", "dev_bought", "dev_sold_tok", "dev_sold", "dev_net", "dev_out", "dev_absorb",
+       "dev_since_sell", "surge30", "two_sided", "pnl_ring", "other_pad",
        "eflags", "reoffer", "watched", "x_heat", "x_authors", "x_posts", "x_first_min", "x_news")
 # hour of day is recorded (hr_sin/hr_cos) but not learned yet: with ~2 days of data it was the top split (first live fit
 # 03:40Z Dec 12), i.e. it learned "which session" rather than "which coin". Add it back once a week of looks exists.
@@ -107,8 +108,8 @@ def features(tok, snap=None, out=None, now=None):
     try:
         from zoneinfo import ZoneInfo
         import datetime as dt
-        d_ = dt.datetime.fromtimestamp(now, ZoneInfo("America/Chicago"))
-        hr = d_.hour + d_.minute / 60
+        dtm_ = dt.datetime.fromtimestamp(now, ZoneInfo("America/Chicago"))
+        hr = dtm_.hour + dtm_.minute / 60
     except Exception:
         hr = ((now / 3600) - 6) % 24
     nb, npv = _f(lt.get("new_buyers_10m")), _f(lt.get("new_buyers_prev_10m"))
@@ -131,6 +132,14 @@ def features(tok, snap=None, out=None, now=None):
          "t5_net": (_f(t5.get("sol_bought")) or 0) - (_f(t5.get("sol_sold")) or 0) if t5 else None,
          "new10": nb, "new_ratio": _ratio(nb, npv) if nb is not None else None, "last_trade_s": _f(lt.get("last_trade_s_ago")),
          "pool_sol": _f(lt.get("pool_sol")), "dev_bought": _f(dev.get("bought_sol")), "dev_sold_tok": _f(dev.get("sold_tok_frac")),
+         # DEV SELLING IS WEIGHED, NOT BLOCKED (Jack Dec 12 10:59 PM CT "Sometimes a dev sells"): how much, net, whether the
+         # dev is all the way out, and whether buyers absorbed it since the dev's last sell
+         "dev_sold": _f(dev.get("sold_sol")),
+         "dev_net": ((_f(dev.get("bought_sol")) or 0) - (_f(dev.get("sold_sol")) or 0)) if dev else None,
+         "dev_out": (1.0 if (_f(dev.get("sold_tok_frac")) or 0) >= 0.95 else 0.0) if dev.get("sold_tok_frac") is not None else None,
+         "dev_absorb": (_ratio(d_(dev.get("after")).get("sol_bought"), d_(dev.get("after")).get("sol_sold"))
+                        if d_(dev.get("after")) else None),
+         "dev_since_sell": _f(dev.get("since_last_sell_s")),
          "surge30": _f(s.get("surge30")), "two_sided": 1.0 if s.get("two_sided") else 0.0, "pnl_ring": _f(s.get("pnl_ring")),
          "other_pad": 1.0 if s.get("other_pad") else 0.0, "eflags": float(len(s.get("entry_flags") or [])) if isinstance(s.get("entry_flags"), (list, tuple)) else 0.0,
          "reoffer": 1.0 if str(sn.get("note") or "").startswith("re-offer") else 0.0,
@@ -400,7 +409,7 @@ def brain_buy(r, c=None):
 
 
 def rug_tells(tok, snap, c=None):
-    """NO RUGS on the brain's own buys (Jack Dec 9 top rule; SESAME 04:11Z Dec 12: dev sold 16.6 vs 9.8 SOL bought, 59% of
+    """Rug tells that skip a brain buy (dev selling removed Dec 12 10:59 PM CT). NO RUGS on the brain's own buys (Jack Dec 9 top rule; SESAME 04:11Z Dec 12: dev sold 16.6 vs 9.8 SOL bought, 59% of
     buyers flagged, 5.8 SOL pool, AI said SKIP). The model was booted on call-book rows that have no live tape or dev data,
     so it cannot know these yet. Until its own rows teach it, a brain buy (not an AI buy) skips coins showing them.
     Returns the tells found ([] = clean)."""
@@ -412,8 +421,9 @@ def rug_tells(tok, snap, c=None):
     dev = lt.get("dev") if isinstance(lt.get("dev"), dict) else {}
     tl = s.get("tells") if isinstance(s.get("tells"), dict) else {}
     out = []
-    if (_f(dev.get("sold_sol")) or 0) > (_f(dev.get("bought_sol")) or 0) or s.get("dev_sold"):
-        out.append("dev_net_seller")
+    # dev selling is NOT a tell here any more (Jack Dec 12 10:59 PM CT "Sometimes a dev sells"): the brain weighs it as
+    # features (dev_sold, dev_net, dev_out, dev_absorb, dev_since_sell); LP pulled / fake pool / bundle dumps stay hard in
+    # the rug screen before the ask.
     if (_f(tl.get("flagged_share")) or 0) >= float(c.get("bb_max_flagged", 0.5)):
         out.append("flagged_buyers")
     ps = _f(lt.get("pool_sol"))
