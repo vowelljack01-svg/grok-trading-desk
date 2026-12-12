@@ -805,11 +805,18 @@ def test_buy_needs_five_reasons_and_watch_conversions_too(desk, monkeypatch):
     w = {"action": "WATCH", "value": 37, "story_score": 30, "watch_for": "higher low", "rules_used": [], "reason": "maybe",
          "reasons": _reasons(4)}
     ai3 = _live_ai(desk, monkeypatch, [w])
+    ai3.cfg["reasons_watch_gate"] = True
     ai3._entry(dict(COIN, mint="Four4w35coinpump", pair_age_min=40.0, _src={"signal": "watch_entry"}), {"coin": {}})
-    assert not ai3.state["open"] and ai3.pipe.get("watch35") is None   # watch35 needs 5 reasons
+    assert not ai3.state["open"] and ai3.pipe.get("watch35") is None   # gate on: watch35 needs 5 reasons
     ai4 = _live_ai(desk, monkeypatch, [dict(w, value=44)])
+    ai4.cfg["reasons_watch_gate"] = True
     ai4._entry(dict(COIN, mint="Four4w40coinpump", pair_age_min=40.0, _src={"signal": "watch_entry"}), {"coin": {}})
     assert not ai4.state["open"] and ai4.pipe.get("watch40") is None   # watch40 too
+    # Jack Dec 11 10:02 PM CT "Wow it's dead": by default the reasons gate is off for watch conversions (tagged)
+    ai6 = _live_ai(desk, monkeypatch, [dict(w, value=44)])
+    ai6._entry(dict(COIN, mint="Four4loosecoinpump", pair_age_min=40.0, _src={"signal": "watch_entry"}), {"coin": {}})
+    p6 = ai6.state["open"].get("Four4loosecoinpump")
+    assert p6 is not None and p6["src"].get("reasons_loose") is True and p6["src"].get("watch40") == 44
     ai5 = _live_ai(desk, monkeypatch, [dict(w, value=44, reasons=_reasons(6))])
     ai5._entry(dict(COIN, mint="Six6w40coinpump", pair_age_min=40.0, _src={"signal": "watch_entry"}), {"coin": {}})
     assert ai5.pipe.get("watch40") == 1                                # 6 reasons: converts as before
