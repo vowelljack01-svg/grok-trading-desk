@@ -654,6 +654,14 @@ def launch_block(tok, rb=None):
         liq = tok.get("liq_usd")
         if tok.get("stage") == "graduated" and liq is not None and float(liq) < float(rb.get("min_pool_usd", 1000)):
             return f"pool has almost no liquidity (${float(liq):,.0f})"
+        # SPOOFED POOL PRICE (Grok #8 13:39Z Dec 12: NBR pumpswap pools at mcap 147-720x their liquidity, one with 534
+        # buys and 0 sells in 1 h, while the pump.fun pair sat at ~$23k). A graduated pool whose market cap is 100x+ its
+        # liquidity is a printed price nobody can sell into: a fake pool, not a coin to trade.
+        mc = tok.get("mcap")
+        x = float(rb.get("spoof_mc_liq", 100))
+        if (tok.get("stage") == "graduated" and liq and mc and x > 0 and float(liq) > 0
+                and float(mc) / float(liq) >= x):
+            return f"spoofed pool price (market cap {float(mc) / float(liq):,.0f}x its liquidity)"
     except (TypeError, ValueError):
         pass
     return None
