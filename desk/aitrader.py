@@ -4581,15 +4581,20 @@ class AITrader:
     # call. Rules whose trades lose money are flagged so the rewrite drops or fixes them.
     def system_text(self):
         pb = (self.state.get("playbook") or {}).get("rules") or []
+        try:   # PROVEN outside ideas (docs/IDEAS.md, desk/xlearn.py): only ideas graded on both halves reach the trader
+            from . import xlearn
+            base = SYSTEM + xlearn.proven_block()
+        except Exception:
+            base = SYSTEM
         if not pb:
-            return SYSTEM + LEARN_NOTE + " Your playbook is empty so far: you have not learned anything yet."
+            return base + LEARN_NOTE + " Your playbook is empty so far: you have not learned anything yet."
         st = self.rule_stats()
         lines = []
         for r in pb:
             k = st.get(r["id"]) or {}
             rec = f" [your record: {k['n']} trades, {k['wins']} won, net ${k['net']:+.2f}]" if k.get("n") else ""
             lines.append(f"{r['id']}: {r['rule']}{rec}")
-        return SYSTEM + LEARN_NOTE + "\nYOUR OWN PLAYBOOK (cite the ids you use in rules_used):\n" + "\n".join(lines)
+        return base + LEARN_NOTE + "\nYOUR OWN PLAYBOOK (cite the ids you use in rules_used):\n" + "\n".join(lines)
 
     def rule_stats(self):
         out = {}

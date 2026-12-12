@@ -84,6 +84,8 @@ class Desk:
                 callfit.start_once(self)   # one-time call-score fit on real call moments (Jack Dec 11 2:31 PM CT)
                 from . import callcut
                 callcut.start_once(self)   # one-time: which $5-20k 5 min-3 h calls go 2x before -40% (Jack Dec 11 8:53 PM CT)
+                from . import xlearn
+                xlearn.start(self)   # daily X learning loop: trader ideas -> idea database (Jack Dec 11 9:28 PM CT "grow the brain every day")
                 from . import xbackfill
                 xbackfill.start_once(self)   # one-time X source backfill on past calls (Jack Dec 11 8:13 PM CT "research X really hard")
             except Exception as e:
