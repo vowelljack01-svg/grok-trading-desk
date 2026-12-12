@@ -343,6 +343,11 @@ class CallFollow:
                 out.append(g)
                 log.info("CALL_FOLLOW %s", json.dumps(g, default=str))
                 self._book(dict(g, t0=r.get("t0"), hi_mcap=r.get("hi_mcap"), feat=r.get("feat")), now)
+        if out:
+            # SAVE AT ONCE (research loop 05:16Z Dec 12: doge64 logged 3x, ELON 2x around deploys): a finished record left
+            # in the saved state up to 60 s comes back on restart and is logged, booked and labelled again
+            self._saved = 0.0
+            self._persist(now)
         return out
 
     def _book(self, row, now):
