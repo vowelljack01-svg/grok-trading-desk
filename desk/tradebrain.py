@@ -261,8 +261,8 @@ def fit_all(rows, c):
     yt = [1 if r["label"] == "take" else 0 for r in rows]
     yf = [1 if r["label"] == "floor" else 0 for r in rows]
     evr = [label_ev(r, c) for r in rows]
-    end_n = [max(min(_f(r.get("end_pct")) or 0.0, c["up"]), c["dn"]) for r in rows if r["label"] == "neither"]
-    neither_mean = _mean(end_n) or 0.0
+    end_v = [max(min(_f(r.get("end_pct")) or 0.0, c["up"]), c["dn"]) if r["label"] == "neither" else None for r in rows]
+    neither_mean = _mean([v for v in end_v if v is not None]) or 0.0   # live reads only (all history is past for them)
     cuts = [int(n * 0.6), int(n * 0.8), n]
     out = {"n": n, "fit_at": time.time(), "neither_mean": neither_mean, "base_take": _mean(yt), "base_floor": _mean(yf),
            "t0": rows[0]["t"], "t1": rows[-1]["t"], "models": {}, "eval": {}}
@@ -285,7 +285,13 @@ def fit_all(rows, c):
         pt = oos["take"][:h0] + [_cal(p, c1t) for p in oos["take"][h0:]]
         pf = oos["floor"][:h0] + [_cal(p, c1f) for p in oos["floor"][h0:]]
         cal_t, cal_f = _platt(oos["take"], ys_t), _platt(oos["floor"], ys_f)
-        evp = [20 * a_ - 35 * b_ + (1 - a_ - b_) * neither_mean - c["cost_pct"] for a_, b_ in zip(pt, pf)]
+        # each half's 'neither' value comes from that fold's eligible (purged) history only, never from held-out rows
+        nm_h = []
+        for a in (0, 1):
+            v_ = [end_v[i] for i in _purged(rows, cuts[a]) if end_v[i] is not None]
+            nm_h.append(_mean(v_) or 0.0)
+        evp = [20 * a_ - 35 * b_ + (1 - a_ - b_) * nm_h[0 if k < h0 else 1] - c["cost_pct"]
+               for k, (a_, b_) in enumerate(zip(pt, pf))]
         evo = evr[cuts[0]:]
         h = cuts[1] - cuts[0]
         halves = {}
@@ -547,12 +553,13 @@ def boot_rows(db, days, c=None):
         tok = dict(fe, _src={"call_score": fe.get("call_score")})
         # call-time facts only (ChatGPT review #8 7645499217): the call book's 'ai' and 'bought' are overwritten by later
         # answers, so they never become inputs here; 'bought' stays only as a comparison group in the replay.
-        # FROZEN FIRST AI ANSWER (#467 ai_first): only when it came within boot_ai_max_s of the call, so the answer is
-        # (almost) a call-time fact; later answers and the overwritten 'ai' never become inputs
+        # FROZEN FIRST AI ANSWER (#467 ai_first): only when it came within boot_ai_max_s of the call. Default 0 = off
+        # (ChatGPT #8 7646404870): an answer given seconds after t0 is not a t0 fact, and the boot label runs from t0, so
+        # the row can't be re-anchored. The post model learns the AI's answer from our own looks (anchored at the answer).
         af = d.get("ai_first") if isinstance(d.get("ai_first"), dict) else {}
         out_ = None
         if af.get("action") and _f(af.get("since_call_s")) is not None and \
-                0 <= _f(af.get("since_call_s")) <= float(c.get("boot_ai_max_s", 60)):
+                0 <= _f(af.get("since_call_s")) <= float(c.get("boot_ai_max_s", 0)):
             out_ = {"action": str(af.get("action")).upper(), "value": af.get("value"), "meme_score": af.get("meme"),
                     "story_score": af.get("story")}
         bf = dict(features(tok, None, out_, now=t0), h2=1.0)
@@ -564,7 +571,7 @@ def boot_rows(db, days, c=None):
     return out
 
 
-REPLAY_FLAG = "tradebrain_replay_v5"
+REPLAY_FLAG = "tradebrain_replay_v6"
 
 
 def replay(rows, c=None):
