@@ -13,6 +13,7 @@ trade if we bought. At 2 h it logs one CALL_FOLLOW line with a verdict:
   pass_ok / buy_ok otherwise
 CALL_FOLLOW_DAY every 30 min tallies the CT day. The improvement loop reads these to pick the next fix.
 """
+import collections
 import json
 import logging
 import threading
@@ -63,10 +64,12 @@ class CallFollow:
         self._day_log = 0.0
         self._looked = {}         # mint -> last lookup time (rotate the lookups)
         self.called_t = {}        # mint -> first call time, kept 24 h (COVERAGE: did the call bot ever call a runner?)
+        self.labels = collections.deque(maxlen=4000)   # resolved first-passage labels (see anchor())
         if db is not None:
             try:
                 st = db.get_meta("call_follow") or {}
                 self.recs = dict(st.get("recs") or {})
+                self.labels.extend(st.get("labels") or [])
                 if (st.get("day") or {}).get("day") == _ct_day():
                     self.day = st["day"]
             except Exception:
@@ -96,6 +99,58 @@ class CallFollow:
                             "signal": (src or {}).get("signal"), "score": (src or {}).get("call_score"),
                             "feat": _feat(tok, src), "calls": 1, "hi": 0.0, "hi_min": 0.0, "lo": 0.0, "last": 0.0, "fates": {}, "fate": None,
                             "ai": None, "bought": False}
+
+    # ------------------------------------------------------------------ first-passage labels
+    LABEL_UP, LABEL_DN, LABEL_S = 20.0, -35.0, 1800.0
+
+    def anchor(self, mint, px, kind=None, p_take=None, feats=None, now=None):
+        """FIRST-PASSAGE TARGET (ChatGPT review on PR #8, 02:00Z Dec 12): p_take asks for P(+20% before -35% within 30 min)
+        from the moment of the AI's answer. The label is taken from the coin's own price path after that moment, never
+        from our position (an early sell no longer turns a later +20% into a 'miss'). take = +20 first, floor = -35 first
+        (or a confirmed rug), neither = neither in 30 min with the price seen, unknown = not enough prices (excluded).
+        Prices are sampled with the call follow (~every 1-2 min), so a spike between samples can be missed."""
+        if not mint or not px:
+            return
+        now = time.time() if now is None else now
+        with self.lock:
+            r = self.recs.get(mint)
+            if not r:
+                return
+            an = r.setdefault("anchors", [])
+            if an and now - an[-1]["t"] < 60:
+                return   # one anchor per minute per coin
+            an.append({"t": now, "px": float(px), "kind": kind, "p_take": p_take, "feats": feats or {}, "hi": 0.0, "lo": 0.0, "n": 0})
+            del an[:-12]
+
+    def _resolve(self, m, r, a, label, now):
+        a["label"] = label
+        row = {"mint": m, "symbol": r.get("symbol"), "t": a["t"], "kind": a.get("kind"), "p_take": a.get("p_take"),
+               "feats": a.get("feats"), "label": label, "hi": a.get("hi"), "lo": a.get("lo"), "n": a.get("n"),
+               "res_min": round((now - a["t"]) / 60, 1)}
+        self.labels.append(row)
+        log.info("CALL_LABEL %s", json.dumps(row, default=str))
+
+    def _label_tick(self, m, r, px, now, rug=False):
+        for a in r.get("anchors") or []:
+            if a.get("label"):
+                continue
+            if rug:
+                self._resolve(m, r, a, "floor", now)
+                continue
+            if px is None:
+                if now - a["t"] > self.LABEL_S:
+                    self._resolve(m, r, a, "neither" if a.get("n", 0) >= 3 else "unknown", now)
+                continue
+            if now - a["t"] > self.LABEL_S:
+                self._resolve(m, r, a, "neither" if a.get("n", 0) >= 3 else "unknown", now)
+                continue
+            pct = (px / a["px"] - 1) * 100
+            a["n"] = a.get("n", 0) + 1
+            a["hi"], a["lo"] = round(max(a.get("hi", 0.0), pct), 1), round(min(a.get("lo", 0.0), pct), 1)
+            if pct >= self.LABEL_UP:
+                self._resolve(m, r, a, "take", now)
+            elif pct <= self.LABEL_DN:
+                self._resolve(m, r, a, "floor", now)
 
     def fate(self, mint, why):
         """The gate that held a call back (AITrader._nope while handling that coin)."""
@@ -134,6 +189,8 @@ class CallFollow:
                 r["exit_t"], r["after_exit"], r["ax_hi"], r["ax_lo"] = time.time(), {}, None, None
                 if d.get("pnl_pct") is not None:
                     r["pnl_pct"] = -99.0 if d.get("rug") else d.get("pnl_pct")
+                if d.get("rug"):
+                    self._label_tick(m, r, None, time.time(), rug=True)
                 r["exit_why"] = str(d.get("exit_reason") or "")[:120]
 
     # ------------------------------------------------------------------ prices
@@ -158,6 +215,8 @@ class CallFollow:
             for m in live:
                 r = self.recs.get(m)
                 px = (toks.get(m) or {}).get("price_usd")
+                if r and r.get("anchors"):
+                    self._label_tick(m, r, px or None, now)
                 if not r or not px:
                     continue
                 pct = (px / r["px0"] - 1) * 100
@@ -211,6 +270,9 @@ class CallFollow:
             for m in due:
                 r = self.recs.pop(m)
                 self._looked.pop(m, None)
+                for a in r.get("anchors") or []:
+                    if not a.get("label"):
+                        self._resolve(m, r, a, "neither" if a.get("n", 0) >= 3 else "unknown", now)
                 c = by_mint.get(m)
                 if c and r.get("bought"):
                     if r.get("pnl_pct") is None:
@@ -262,7 +324,7 @@ class CallFollow:
         self._saved = now
         try:
             with self.lock:
-                st = {"recs": dict(self.recs), "day": dict(self.day)}
+                st = {"recs": dict(self.recs), "day": dict(self.day), "labels": list(self.labels)}
             self.db.set_meta("call_follow", st)
         except Exception:
             log.exception("call follow save failed")

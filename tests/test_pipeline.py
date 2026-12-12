@@ -878,26 +878,55 @@ def test_watch_climb_shadow_logs_once_and_never_buys(desk, monkeypatch, caplog):
     assert ai.pipe.get("watch_climb_shadow") == 1
 
 
-def test_past_lookalikes_note_gives_the_real_hit_rate(desk, monkeypatch):
-    # Jack Dec 11 6:34 PM CT "dial in these brains": AI value never went above 59 and didn't rank winners; the AI now
-    # sees how often our own past trades shaped like this coin reached +20%, and states p_take as a probability
+def test_past_lookalikes_note_uses_first_passage_labels(desk, monkeypatch):
+    # Jack Dec 11 6:34 PM CT "dial in these brains" + ChatGPT review 02:00Z Dec 12: the base rate shown next to p_take is
+    # the same target (+20 before -35 within 30 min of a past look), labelled on the coin's own path
     ai = _live_ai(desk, monkeypatch, [])
-    tape0 = {"30s": {"sol_bought": 4.0, "sol_sold": 1.0}}
-    rows = []
-    for i in range(8):
-        rows.append({"symbol": f"W{i}", "mint": f"m{i}", "pair_age_min": 90.0, "stage": "graduated", "mcap0": 60000,
-                     "chg5_0": 4.0, "tape0": tape0, "mfe_pct": 25.0 if i < 2 else 5.0, "pnl_usd": 1.0 if i < 2 else -2.0,
-                     "pnl_pct": 5.0 if i < 2 else -10.0, "closed_at": f"2026-12-11T0{i}:00:00Z"})
-    rows.append({"symbol": "OTHER", "mint": "x", "pair_age_min": 3.0, "stage": "bonding_curve", "mcap0": 5000,
-                 "chg5_0": 80.0, "tape0": {"30s": {"sol_bought": 0, "sol_sold": 3}}, "mfe_pct": 90.0, "pnl_usd": 5.0})
-    ai.state["closed"] = rows
+    f = ai._look_feats(90.0, "graduated", 60000, 4.0, 4.0, 1.0)
+    ai.follow.labels.clear()
+    for i in range(10):
+        ai.follow.labels.append({"mint": f"m{i}", "symbol": f"W{i}", "t": 1000.0 * i, "feats": f,
+                                 "label": "take" if i < 3 else "floor" if i < 5 else "neither"})
+    ai.follow.labels.append({"mint": "u", "symbol": "U", "t": 1.0, "feats": f, "label": "unknown"})
+    ai.follow.labels.append({"mint": "o", "symbol": "OTHER", "t": 2.0, "label": "take",
+                             "feats": ai._look_feats(3.0, "bonding_curve", 5000, 80.0, 0.0, 3.0)})
     tok = dict(COIN, _src={})
     note = ai._lookalikes_note(tok, TAPE)
-    assert note and "8 trades, 2 reached +20%" in note and "OTHER" not in note
-    assert tok["_src"]["look_n"] == 8 and tok["_src"]["look_hit"] == 25
+    assert note and "10 looks, 3 went +20% before -35% (30%)" in note and "2 hit -35% first" in note
+    assert "OTHER" not in note and "U," not in note
+    assert tok["_src"]["look_n"] == 10 and tok["_src"]["look_hit"] == 30
     assert "p_take" in A.ENTRY_SCHEMA["required"]
-    ai.state["closed"] = rows[:3]
-    assert ai._lookalikes_note(dict(COIN), TAPE) is None                      # too few lookalikes = no note
+    ai.follow.labels.clear()
+    assert ai._lookalikes_note(dict(COIN), TAPE) is None                      # too few labels = no note
+
+
+def test_first_passage_label_ignores_when_our_position_exited():
+    # ChatGPT review 02:00Z Dec 12 (regression): the same future price path gets the same label whether we sold after
+    # 12 seconds or held; it used to count 'mfe while held', so an early sell before a +25% run read as a miss
+    from desk import callfollow
+    labels = []
+    for sell_early in (True, False):
+        cf = callfollow.CallFollow(None)
+        cf.called({"mint": "P1", "symbol": "P", "price_usd": 1.0}, {}, now=0.0)
+        cf.anchor("P1", 1.0, kind="BUY", p_take=30, now=0.0)
+        if sell_early:
+            cf.event("AI_OPEN", {"mint": "P1"})
+            cf.event("AI_CLOSE", {"mint": "P1", "exit_px": 0.98, "pnl_pct": -7.0})
+        for t, px in ((60, 1.02), (180, 1.08), (300, 1.25), (600, 0.6)):
+            cf.tick({"P1": {"price_usd": px}}, now=float(t))
+        labels.append([r["label"] for r in cf.labels])
+    assert labels[0] == labels[1] == ["take"]
+    cf = callfollow.CallFollow(None)
+    cf.called({"mint": "R1", "symbol": "R", "price_usd": 1.0}, {}, now=0.0)
+    cf.anchor("R1", 1.0, now=0.0)
+    cf.event("AI_CLOSE", {"mint": "R1", "rug": True, "pnl_pct": -99})
+    assert [r["label"] for r in cf.labels] == ["floor"]                         # confirmed rug = failure
+    cf = callfollow.CallFollow(None)
+    cf.called({"mint": "Q1", "symbol": "Q", "price_usd": 1.0}, {}, now=0.0)
+    cf.anchor("Q1", 1.0, now=0.0)
+    cf.tick({"Q1": {"price_usd": 1.05}}, now=60.0)
+    cf.tick({}, now=1900.0)
+    assert [r["label"] for r in cf.labels] == ["unknown"]                       # too few prices = unknown, excluded
 
 
 def _final_on(ai):
