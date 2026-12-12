@@ -2243,6 +2243,14 @@ class AITrader:
         if notes_:
             snap["size_notes"] = notes_
         self._pipe("ai_asked")
+        try:   # SHADOW BRAIN FIELDS (Grok #8 00:44Z: log them so pace/bots/bags/dev history can be graded); never a gate
+            sm_ = getattr(self.desk, "smart", None)
+            led_ = getattr(sm_, "led", None)
+            bf_ = led_.brain_fields(tok.get("mint")) if led_ is not None and hasattr(led_, "brain_fields") else {}
+            if bf_ and isinstance(tok.get("_src"), dict):
+                tok["_src"]["brain"] = bf_
+        except Exception:
+            log.exception("brain fields failed")
         # MEME READ (Jack Dec 11 2:20 PM CT "the name, the picture, if Dex is paid, if people are talking, if it's funny"):
         # the token picture goes to the AI as an image + the creator's description. Input only, never a gate.
         img_ = None
@@ -2261,6 +2269,8 @@ class AITrader:
                     st_["description"] = mr_["description"]
             if img_ and isinstance(tok.get("_src"), dict):
                 tok["_src"]["meme_img"] = True
+            if mr_.get("img_seen") and isinstance(tok.get("_src"), dict):
+                tok["_src"]["img_seen"] = mr_["img_seen"]   # shadow: same picture on an earlier coin (copy)
         text_ = nudge + "Candidate coin (JSON). BUY or SKIP?\n" + json.dumps(snap, default=str)
         content_ = ([{"type": "image", "source": {"type": "base64", "media_type": img_["media_type"], "data": img_["data"]}},
                      {"type": "text", "text": "The coin's picture is above.\n" + text_}] if img_ else text_)
@@ -2433,6 +2443,7 @@ class AITrader:
                                                 "value": out.get("value"), "story_score": out.get("story_score"), "meme_score": out.get("meme_score"), "p_take": out.get("p_take"),
                                                 "reasons": (tok.get("_src") or {}).get("reasons"),
                                                 "reasons_miss": (tok.get("_src") or {}).get("reasons_miss"),
+                                                "brain": (tok.get("_src") or {}).get("brain"), "look_hit": (tok.get("_src") or {}).get("look_hit"),
                                                 "watch_for": out.get("watch_for", "")[:160], "reason": out.get("reason", "")[:200]}))
             self._mark("ai_watch")
             return

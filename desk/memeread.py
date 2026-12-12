@@ -10,7 +10,7 @@ the creator's description. Sources, first that works:
 The picture is fetched here (so a slow IPFS gateway never fails the AI call), capped in size and cached per mint.
 Input only: never a gate, never blocks a call. Any failure returns what it has (maybe nothing).
 """
-import base64, json, logging, threading, time, urllib.request
+import base64, hashlib, json, logging, threading, time, urllib.request
 
 log = logging.getLogger(__name__)
 
@@ -18,6 +18,7 @@ UA = "Mozilla/5.0 (gronkbot meme read)"
 MAX_IMG_BYTES = 3_500_000          # Anthropic takes up to 5 MB base64; 3.5 MB raw stays under it
 CACHE_TTL_S = 6 * 3600
 _CACHE = {}                        # mint -> (ts, read)
+_IMG_SEEN = {}                     # picture hash -> first mint seen with it (copy-image tell, shadow field)
 _LOCK = threading.Lock()
 STATS = {"reads": 0, "with_image": 0, "img_fail": 0, "meta_fail": 0}
 GATEWAYS = ("https://ipfs.io/ipfs/", "https://gateway.pinata.cloud/ipfs/")
@@ -124,6 +125,13 @@ def read(desk, tok, fetch_json=None, fetch_image=None):
         STATS["img_fail"] += 1
     out = {"image": image, "description": str(meta.get("description") or "")[:400],
            "twitter": str(meta.get("twitter") or "")[:120], "source": src if (image or meta) else None}
+    if image and image.get("data"):
+        h_ = hashlib.md5(image["data"].encode() if isinstance(image["data"], str) else image["data"]).hexdigest()[:16]
+        with _LOCK:
+            first_ = _IMG_SEEN.setdefault(h_, mint)
+            if len(_IMG_SEEN) > 50000:
+                _IMG_SEEN.clear()
+        out["img_hash"], out["img_seen"] = h_, (first_ if first_ != mint else None)
     with _LOCK:
         _CACHE[mint] = (now, out)
         if len(_CACHE) > 2000:
