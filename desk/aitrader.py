@@ -2662,6 +2662,9 @@ class AITrader:
         tb_post_ = None
         anchor_t_ = None
         conv_ = None   # set only when THIS call runs the watch40/watch35 conversion
+        g1_half_ = False   # G1 half size, decided on THIS call only (a stale src flag must never size a later look)
+        if isinstance(tok.get("_src"), dict):
+            tok["_src"].pop("grad_gate_half", None)
         ai_act0_ = (out or {}).get("action")   # the AI's own answer, before any code conversion (G1 grades by path)
         if out:
             try:   # brain read with the AI's own answer as inputs (conviction sizing reads this one)
@@ -2856,6 +2859,9 @@ class AITrader:
                         tok["_src"]["grad_gate_path"] = path_
                         if half_:
                             tok["_src"]["grad_gate_half"] = True
+                        else:
+                            tok["_src"].pop("grad_gate_half", None)
+                    g1_half_ = half_
                     log.info("AI_GRAD_BRAIN_GATE %s", json.dumps({
                         "symbol": tok.get("symbol"), "mint": m_, "stage": tok.get("stage"), "decision": dec_, "path": path_,
                         "ai_action": ai_act0_, "action_after": "WATCH" if gate_ else "BUY", "anchor_t": anchor_t_,
@@ -3285,7 +3291,7 @@ class AITrader:
             # size up, weak reads size down; never a block. Graded: net $ by src.tbrain.post.rank, both halves.
             from . import tradebrain
             tm_ = (1.0 if (tok.get("_src") or {}).get("brain_buy")   # brain buys are already sized by the brain's rank
-                   else 0.5 if (tok.get("_src") or {}).get("grad_gate_half")   # G1 half size replaces the brain tilt
+                   else 0.5 if g1_half_   # G1 half size (this call's own read) replaces the brain tilt
                    else tradebrain.size_mult(tb_post_ or tb_pre_, (self.desk.cfg or {}).get("trade_brain")))
             if (loose_ or (tok.get("_src") or {}).get("spoof_risk")) and tm_ > 1.0:   # smallest stays smallest (Grok 14:35Z)
                 tm_ = 1.0
