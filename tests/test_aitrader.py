@@ -1833,7 +1833,8 @@ def test_graduated_buy_with_top_half_read_goes_through(desk, monkeypatch):
     ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "plan": "scalp", "reason": "crowd"}])
     ai.cfg["final_check"] = {"on": False}
     ai._entry(dict(TOK, _src={"signal": "scan_x"}), {"coin": {}})
-    assert ai.state["open"]["AIm1nt"]["src"]["grad_gate"] == "top_grad"
+    src = ai.state["open"]["AIm1nt"]["src"]
+    assert src["grad_gate"] == "top_grad" and src["grad_gate_path"] == "ai_buy"
 
 
 def test_top_half_places_the_median_inside_lower():
@@ -1846,5 +1847,9 @@ def test_top_half_places_the_median_inside_lower():
         assert tb.top_half({"rank": "top20"}) is True and tb.top_half({"rank": "bottom30"}) is False
         assert tb.top_half({"rank": "lower", "ev_raw": -6.5, "var": "post"}) is True    # median ~ -7
         assert tb.top_half({"rank": "lower", "ev_raw": -8.0, "var": "post"}) is False
+        h = tb.half_info({"rank": "lower", "ev_raw": -8.0, "var": "post"})
+        assert h["thr"] == -7.0 and h["thr_src"] == "interp"
+        tb.STATE["m"] = {"models": {"post": {"ev_cuts": [-9.0, -6.0, -3.0, 0.0], "ev_p50": -8.5}}}
+        assert tb.half_info({"rank": "lower", "ev_raw": -8.0, "var": "post"}) ["top"] is True    # exact median wins
     finally:
         tb.STATE["m"] = old

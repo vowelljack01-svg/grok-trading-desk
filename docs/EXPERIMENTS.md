@@ -210,24 +210,27 @@ be scared ... build conviction ... educated decisions instead of decisions based
   the advise status came from the leaky boot inputs. force_live is still on (Jack 9:32 PM CT), so brain buys continue
   as a tagged paper experiment; read TRADEBRAIN_BOARD brain_buy $ before keeping them.
 
-### G1 (registered Dec 12 08:10Z, LIVE paper): graduated BUYs need a top-half trade-brain read
+### G1 (registered Dec 12 08:10Z, LIVE paper; corrected 08:40Z after ChatGPT #8 7648211505 + Grok 7648229833)
 
 Why: U4 read 1 (CALL_LABEL 02-06Z Dec 12, n371): graduated BUY answers hit +20% before -35% 22% of the time (n37) vs
-curve BUYs 77% (n13) and unbought looks the brain ranked top half 59% (+23 pts vs all BUYs, 90% CI +9..+37). Jack
-(Dec 12 1:57 AM CT): "So we're buying the wrong thing". Paper, so it ships live as a tagged experiment, not a shadow.
+curve BUYs 77% (n13). The trade brain's read (tb_post p_take split at its median) took 56% top half vs 26% bottom half.
+(Correction: the 59% "unbought high-p" figure in the U4 table is the AI's own p_take, not the brain; the deployed gate
+ranks on the brain's raw EV 20*p_take - 35*p_floor, which U4 did not test directly.) Jack (Dec 12 1:57 AM CT): "So
+we're buying the wrong thing". Paper, so it ships live as a tagged experiment, not a shadow.
 
-Change: an AI BUY on a graduated coin whose trade-brain read (post, else pre) is below the median of recent looks
-becomes a WATCH (log AI_GRAD_BRAIN_GATE, pipe grad_brain_gate). Curve BUYs with a low read are only logged
-(AI_CURVE_BRAIN_LOW). Every BUY with a read carries src.grad_gate = top_grad / low_grad / top_curve / low_curve.
-Median = 2/3 of the way from the 30th to the 60th percentile cut (tradebrain.top_half). Brain buys (top10/top20 reads
-the AI passed) already move buying toward the high-p coins the AI skipped; their ranks are the trade-brain thread's call.
+Change: a BUY on a graduated coin whose brain raw EV is below the fit's median (ev_p50 once refit, else interpolated)
+becomes a WATCH. Curve BUYs are never gated. Every BUY with a read logs AI_GRAD_BRAIN_GATE {decision gate/pass/
+curve_low/curve_pass, path ai_buy/watch40/watch35, ai_action, action_after, anchor_t (null = one-per-minute throttle,
+no label), fit_at, var, ev_raw, thr, thr_src}. Brain buys can't re-buy a gated look (they need top10/top20, always top
+half). Main 2a1238f (#473), logging fix in the follow-up PR.
 
-Pass (read on the Dec 12 CT day session, at real exits, closes deduped by id):
-- gated graduated looks (AI_GRAD_BRAIN_GATE) take +20-before-35 less often than graduated BUYs that went through
-  (top_grad), 90% bootstrap interval of the difference below zero, AND
-- graduated $/trade after the gate is not worse than the Dec 11 graduated $/trade, interval included.
-Fail / rollback: gated looks take as often or more than top_grad buys (interval above zero), or graduated $/trade gets
-worse with the interval below zero -> cfg ai_trader.grad_brain_gate false. Too few (<10 gated) = keep running, no verdict.
+Pass (Dec 12 CT session; label = CALL_LABEL joined on mint + anchor_t; $ = same-cohort first-passage at executable cost
+4.89%, Dec 11 graduated $/trade descriptive only); graded separately by path and stage:
+- gated graduated looks take less often than passed graduated looks, 90% bootstrap interval of the difference below 0.
+Fail / rollback: interval above 0 (gated take as often or more) -> cfg ai_trader.grad_brain_gate false.
+Too few (<10 gated with labels) = keep running, no verdict.
+Open question for Jack (Grok, under "don't trade less, trade better"): buy low-read graduated coins at half size instead
+of WATCH, which keeps trade count and gives realized $ on both arms.
 
 ### Backlog (ranked by expected profit upside, next first)
 - **U1 (hunt): size by forecast sharpness.** Dec 11 AI_LEARNING: top-half p_take coins took +20%-first 47% vs 29% bottom

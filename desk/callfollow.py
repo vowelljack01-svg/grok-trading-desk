@@ -119,13 +119,14 @@ class CallFollow:
                 return
             an = r.setdefault("anchors", [])
             if an and now - an[-1]["t"] < 60:
-                return   # one anchor per minute per coin
+                return None   # one anchor per minute per coin (the caller logs anchor_t null = no label for this look)
             an.append({"t": now, "px": float(px), "src": src, "kind": kind, "p_take": p_take, "feats": feats or {}, "hi": 0.0,
                        "lo": 0.0, "n": 0, "last_px_t": now, "gap_max": 0.0})
             for a in an[:-31]:   # never drop silently (Grok 02:04Z): an anchor pushed out is counted as unknown
                 if not a.get("label"):
                     self._resolve(mint, r, a, "unknown", now)
             del an[:-31]
+            return now
 
     def _resolve(self, m, r, a, label, now):
         a["label"] = label

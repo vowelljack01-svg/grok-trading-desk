@@ -2580,6 +2580,8 @@ class AITrader:
         if out and out.get("p_take") is not None and isinstance(tok.get("_src"), dict):
             tok["_src"]["p_take"] = out.get("p_take")   # graded: calibration (said % vs real +20-first rate) by bucket
         tb_post_ = None
+        anchor_t_ = None
+        ai_act0_ = (out or {}).get("action")   # the AI's own answer, before any code conversion (G1 grades by path)
         if out:
             try:   # brain read with the AI's own answer as inputs (conviction sizing reads this one)
                 from . import tradebrain
@@ -2596,7 +2598,7 @@ class AITrader:
                                        tok.get("chg_5m"), t30_.get("sol_bought"), t30_.get("sol_sold"))
                 if tb_f_ is not None:
                     lf_ = dict(lf_, bf=tb_f_, tb_pre=tb_pre_, tb_post=tb_post_)
-                self.follow.anchor(tok.get("mint"), tok.get("price_usd"), kind=out.get("action"), p_take=out.get("p_take"),
+                anchor_t_ = self.follow.anchor(tok.get("mint"), tok.get("price_usd"), kind=out.get("action"), p_take=out.get("p_take"),
                                    src=tok.get("px_src") or tok.get("source") or "quote", feats=lf_)
             except Exception:
                 log.exception("label anchor failed")
@@ -2733,29 +2735,37 @@ class AITrader:
             out = dict(out, action="WATCH",
                        watch_for=str(out.get("watch_for") or "") or ("the same setup still there on a re-look: " + str(out.get("setup") or "")[:140]))
         if out.get("action") == "BUY" and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call"):
-            # GRADUATED BRAIN GATE (docs/EXPERIMENTS.md U4, Jack Dec 12 1:57 AM CT "so we're buying the wrong thing"):
-            # CALL_LABEL 02-06Z Dec 12, n371: graduated BUY answers took +20-before-35 22% (n37) vs curve BUYs 77% (n13)
-            # and unbought looks the brain read top-half 59%. A graduated BUY now needs the trade brain to read the look in
-            # its top half; else it becomes a WATCH (AI_GRAD_BRAIN_GATE, pipe grad_brain_gate). Curve BUYs are only logged
-            # (AI_CURVE_BRAIN_LOW) since they took fine. Paper experiment, graded in $ on the Dec 12 session; rollback =
-            # cfg grad_brain_gate false. No brain read at all -> the AI's BUY stands (no src.grad_gate tag).
+            # GRADUATED BRAIN GATE (docs/EXPERIMENTS.md G1, Jack Dec 12 1:57 AM CT "so we're buying the wrong thing"):
+            # CALL_LABEL 02-06Z Dec 12, n371: graduated BUY answers took +20-before-35 22% (n37) vs curve BUYs 77% (n13);
+            # looks the trade brain read in its top half took 56% vs bottom half 26% (tb_post p_take split at its median;
+            # the 59% in the U4 table is the AI's own p_take, not the brain). A graduated BUY now needs the brain's raw EV
+            # (20*p_take - 35*p_floor) at or above the fit's median; else it becomes a WATCH. Every BUY with a read logs
+            # AI_GRAD_BRAIN_GATE with decision gate/pass/curve_low/curve_pass, the path (ai_buy or a code conversion
+            # watch40/watch35), the AI's own action, anchor_t (join to CALL_LABEL t; null = throttled, no label), fit_at,
+            # variant, raw EV and threshold, so passed and gated looks grade as same-cohort counterfactuals. Curve BUYs
+            # are never gated. Paper experiment; rollback = cfg grad_brain_gate false. No read -> the BUY stands, no log.
             try:
                 from . import tradebrain
-                g_ = tradebrain.top_half(tb_post_ or tb_pre_)
-                grad_ = tok.get("stage") != "bonding_curve"
-                if g_ is not None and isinstance(tok.get("_src"), dict):
-                    tok["_src"]["grad_gate"] = ("top" if g_ else "low") + ("_grad" if grad_ else "_curve")
-                if g_ is False:
-                    r_ = tb_post_ or tb_pre_
-                    info_ = {"symbol": tok.get("symbol"), "mint": m_, "stage": tok.get("stage"), "rank": r_.get("rank"),
-                             "p_take": r_.get("p_take"), "ai_p_take": out.get("p_take"), "value": wv_}
-                    if grad_ and self.cfg.get("grad_brain_gate", True):
-                        log.info("AI_GRAD_BRAIN_GATE %s", json.dumps(info_))
+                r_ = tb_post_ or tb_pre_
+                h_ = tradebrain.half_info(r_)
+                if h_ is not None:
+                    grad_ = tok.get("stage") != "bonding_curve"
+                    s_ = tok.get("_src") or {}
+                    path_ = "watch40" if s_.get("watch40") else "watch35" if s_.get("watch35") else "ai_buy"
+                    gate_ = grad_ and not h_["top"] and self.cfg.get("grad_brain_gate", True)
+                    dec_ = ("gate" if gate_ else "pass") if grad_ else ("curve_pass" if h_["top"] else "curve_low")
+                    if isinstance(tok.get("_src"), dict):
+                        tok["_src"]["grad_gate"] = ("top" if h_["top"] else "low") + ("_grad" if grad_ else "_curve")
+                        tok["_src"]["grad_gate_path"] = path_
+                    log.info("AI_GRAD_BRAIN_GATE %s", json.dumps({
+                        "symbol": tok.get("symbol"), "mint": m_, "stage": tok.get("stage"), "decision": dec_, "path": path_,
+                        "ai_action": ai_act0_, "action_after": "WATCH" if gate_ else "BUY", "anchor_t": anchor_t_,
+                        "p_take": r_.get("p_take"), "p_floor": r_.get("p_floor"), "ai_p_take": out.get("p_take"), "value": wv_,
+                        **h_}))
+                    if gate_:
                         self._pipe("grad_brain_gate")
                         out = dict(out, action="WATCH",
                                    watch_for=str(out.get("watch_for") or "") or "the trade brain to read this look in its top half")
-                    elif not grad_:
-                        log.info("AI_CURVE_BRAIN_LOW %s", json.dumps(info_))
             except Exception:
                 log.exception("grad brain gate failed")
         try:   # BRAIN BUY (Jack Dec 12 9:32 PM CT "Let it go right now ... Let it work ... It's paper"): the AI passed but our
