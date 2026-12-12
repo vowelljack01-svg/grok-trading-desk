@@ -32,7 +32,7 @@ DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "final_check": {"on": 
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 6.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
             "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "rebuy_win_block_min": 360.0, "old_coin": {"on": True, "age_min": 120, "hold_min": 20}, "loss_memory": {"on": True, "hours": 24, "n": 10, "kill_usd": -1.0, "always_kill": ["copy", "playbook_low"]}, "watch_min": 120.0, "watch_looks": 16, "watch_gap_s": 60, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "watch_x_daily": 250, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 500, "reread_s": 1800, "only": True, "best_min": 0, "min_value": 40, "small_value": 50, "small_size_pct": 4, "confident_value": 60, "confident_size_pct": 10, "strong_value": 70, "strong_size_pct": 12, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "old_mcap_min": 50000, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 1.0, "first_take_frac_hold": 0.5, "runner_trail_pct": 15.0, "runner_trail_pct_flip": 40.0, "moon_bag": True, "moon_bag_cover": 1.06, "moon_steady": {"min_s": 30, "max_s": 120, "max_pct": 25.0}, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
-            "min_size_usd": 20.0, "max_size_pct": 15, "jack_profile": {"on": True, "mcap_min": 5000, "mcap_max": 20000, "age_min": 5, "age_max": 180, "supply_frac": 0.0075, "usd_min": 25, "usd_max": 200}, "pool_cap_pct": 1.0, "x_daily_reads": 3000, "live_hold_s": 300.0, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
+            "min_size_usd": 20.0, "max_size_pct": 15, "fill_premium": {"on": True, "over_pct": 10.0, "size_mult": 0.5}, "jack_profile": {"on": True, "mcap_min": 5000, "mcap_max": 20000, "age_min": 5, "age_max": 180, "supply_frac": 0.0075, "usd_min": 25, "usd_max": 200}, "pool_cap_pct": 1.0, "x_daily_reads": 3000, "live_hold_s": 300.0, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
 MOON_NOTE = ("MOON BAG (stake already sold back, this rest is free profit; Jack: 'idk how high you ride it'): no fixed "
@@ -670,6 +670,22 @@ def px_bars(desk, mint):
             return [list(b) for b in ((led.mints.get(mint) or {}).get("bars") or ())]
     except Exception:
         return []
+
+
+def fill_premium_pct(bars, px_usd, sol_usd, now):
+    """% the buy price sits over the close of the last FULLY closed 1-min stream bar (bar minute + 1 <= now), or None.
+    Bars are in SOL; a ratio outside 0.2-4x is a unit/feed mismatch, not a premium (None)."""
+    try:
+        done = [b for b in (bars or []) if (int(b[0]) + 1) * 60 <= now]
+        if not done or not px_usd or not sol_usd:
+            return None
+        ref = float(done[-1][4]) * float(sol_usd)
+        if ref <= 0:
+            return None
+        r = float(px_usd) / ref
+        return round((r - 1) * 100, 1) if 0.2 <= r <= 4.0 else None
+    except (TypeError, ValueError, IndexError):
+        return None
 
 
 def spike_recent(bars, now, pct=15.0, within_min=2):
@@ -3655,6 +3671,24 @@ class AITrader:
                     tok = dict(tok, price_usd=lp, quote_px=q)
         except Exception:
             pass
+        # FILL PREMIUM (Grok #8 04:59Z Dec 12, 184 fill-anchored buys): paying > +10% over the close of the last FULLY
+        # closed 1-min bar = buying into the move: -$1.97 / -$1.70 per trade and 47% / 62% never green on Dec 10 / Dec 11
+        # vs -$0.58 for the rest at the same $20 size. Jack's rule: a weight, never a skip -> half size, logged on every
+        # buy as src.fill_premium_pct so Dec 12 grades it by both halves. Paper experiment (cfg fill_premium).
+        fp_ = self.cfg.get("fill_premium") or {}
+        try:
+            prem_ = fill_premium_pct(px_bars(self.desk, tok.get("mint")), tok.get("price_usd"),
+                                     getattr(getattr(self.desk, "smart", None), "sol_usd", None), time.time())
+        except Exception:
+            prem_ = None
+        if prem_ is not None:
+            src_ = dict(tok.get("_src") or {}, fill_premium_pct=prem_)
+            if (fp_.get("on", True) and prem_ > float(fp_.get("over_pct", 10.0))
+                    and src_.get("signal") not in ("manual", "desk_call")):
+                src_["fill_premium_half"] = True
+                size_mult = float(size_mult or 1.0) * float(fp_.get("size_mult", 0.5))
+                self._pipe("fill_premium_half")
+            tok = dict(tok, _src=src_)
         with self.lock:
             m = tok["mint"]
             if m in self.state["open"] or len(self.state["open"]) >= c["max_open"]:
