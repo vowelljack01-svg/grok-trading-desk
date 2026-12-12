@@ -145,6 +145,10 @@ def test_boot_rows_from_call_book(tmp_path):
     assert rows[0]["boot"] and rows[0]["bf"]["call_score"] == 55 and rows[0]["ai_buy"]
     # call-time facts only: the call book's later AI answer / bought flag never become inputs (ChatGPT #8 7645499217)
     assert "ai_watch" not in rows[0]["bf"] and "ai_value" not in rows[0]["bf"]
+    db.insert("call_book", {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 3500)), "mint": "m0", "symbol": "S",
+                            "verdict": "x", "data": json.dumps({"t0": now - 3600, "peak_pct": 30, "low_pct": -10,
+                                                                "feat": {"mcap": 9000}})})
+    assert len(tb.boot_rows(db, 2)) == 3   # a deploy re-write of the same call counts once
     assert rows[0]["bf"]["h2"] == 1.0 and rows[0]["horizon"] == "2h" and rows[0]["t_label"] == rows[0]["t"] + 7200
 
 
