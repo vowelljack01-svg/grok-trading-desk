@@ -200,6 +200,13 @@ be scared ... build conviction ... educated decisions instead of decisions based
   (WATCH/SKIP) vs its BUY answers, diff_ci by half and condition, plus what those unbought high-p coins would have made at
   the same size. If unbought high-p coins clearly beat BUYs, the buy decision is ignoring a sharper signal it already has:
   shadow a "p_take leads" buy read (log only). Read when there are ~3 days of labels and 40+ BUYs.
+- **L1 (learner to grade): the trade brain's own buys** (#446-#460, trading thread: "BRAIN BUY" when the AI said
+  WATCH/SKIP). Look 05:16Z Dec 12: 6 closes 04:18-05:05Z net about +$4.4; brain-buy overrides SESAME -$6.17 (AI said SKIP)
+  and frog64 -$7.96 (AI WATCH) vs Sunwind +$5.41, PUMPCAT +$0.75. Effect to read: brain-buy $/trade and real take rate vs
+  its stated p_take (post 0.65-0.76 on these) and vs AI-only buys, diff_ci by half and condition. Its stated odds run far
+  above what Dec 11 coins did (36% real), so calibration is the first thing to check.
+- Data note (05:16Z): the same CALL_FOLLOW record is logged more than once around deploys (doge64 3x 05:04-05:06Z, ELON
+  2x). Dedupe CALL_FOLLOW by mint + call time before any count.
 - **U2 (hunt): what the runners we held had in common.** 22 buys ran +50% after entry (+$64) and 137 ran +15-50%: compare
   them to dead entries on everything logged at the buy (diff_ci per feature, by condition). Upside: finds the buy we want
   more of, instead of only the one to avoid.
