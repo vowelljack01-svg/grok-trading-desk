@@ -2610,8 +2610,13 @@ class AITrader:
             self._pipe("watch40_wait")
             log.info("AI_WATCH40_WAIT %s", json.dumps({"symbol": tok.get("symbol"), "mint": tok.get("mint"), "value": wv_,
                                                        "t30": t30w_}, default=str))
+        # REASONS GATE OFF FOR WATCH CONVERSIONS (Jack Dec 11 10:02 PM CT "Wow it's dead", it's paper, experiment): 84 AI
+        # WATCHes at 40-45 in 4 h and ~2 buys since 2:43 PM - the 5-reasons rule silently kept them out. Watch conversions
+        # now buy at the smallest stake whatever the reason count; src.reasons_loose marks the ones that were short so
+        # they are graded apart (net $ by CT day). Back on: ai_trader.reasons_watch_gate = true.
+        rs_w_ok_ = rs_ok_ or not self.cfg.get("reasons_watch_gate", False)
         if (out.get("action") == "WATCH" and self.cfg.get("watch40_buy", True) and wv_ >= int(self.cfg.get("watch40_min", 40))
-                and not w40_wait_ and rs_ok_
+                and not w40_wait_ and rs_w_ok_
                 and len(efl_) < int(self.cfg.get("entry_flags_watch", 2))
                 and not (self.cfg.get("watch40_no_thin_burst", True) and (tok.get("_src") or {}).get("thin_burst"))
                 and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
@@ -2626,6 +2631,8 @@ class AITrader:
                        setup=str(out.get("setup") or "").strip() or ("AI watch at value %d: %s" % (wv_, str(out.get("watch_for") or out.get("reason") or "")[:150])))
             if isinstance(tok.get("_src"), dict):
                 tok["_src"]["watch40"] = wv_
+                if not rs_ok_:
+                    tok["_src"]["reasons_loose"] = True
             self._pipe("watch40")
         try:
             age_w_ = float(tok["pair_age_min"]) if tok.get("pair_age_min") is not None else 1e9   # unknown age is not young (Grok #8 15:03Z)
@@ -2635,7 +2642,7 @@ class AITrader:
             age_w_, buy_led_ = 0.0, False
         if (out.get("action") == "WATCH" and self.cfg.get("watch35_buy", True)
                 and int(self.cfg.get("watch35_min", 35)) <= wv_ < int(self.cfg.get("watch40_min", 40))
-                and age_w_ < float((self.cfg.get("old_coin") or {}).get("age_min", 120)) and buy_led_ and rs_ok_
+                and age_w_ < float((self.cfg.get("old_coin") or {}).get("age_min", 120)) and buy_led_ and rs_w_ok_
                 and len(efl_) < int(self.cfg.get("entry_flags_watch", 2))
                 and not (tok.get("_src") or {}).get("thin_burst")
                 and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")):
@@ -2650,6 +2657,8 @@ class AITrader:
                        setup=str(out.get("setup") or "").strip() or ("AI maybe at value %d with buyers leading: %s" % (wv_, str(out.get("watch_for") or out.get("reason") or "")[:140])))
             if isinstance(tok.get("_src"), dict):
                 tok["_src"]["watch35"] = wv_
+                if not rs_ok_:
+                    tok["_src"]["reasons_loose"] = True
                 # graded per stage (Grok #8 15:03Z: the buyers-lead tell held on curve coins, flat on graduated ones)
                 tok["_src"]["watch35_curve" if tok.get("stage") == "bonding_curve" else "watch35_grad"] = True
             self._pipe("watch35")
@@ -3015,8 +3024,14 @@ class AITrader:
         tok["_reoffer"] = int(reoffer)
         fc_ = self.cfg.get("final_check") or {}
         content_ = locals().get("content_")
+        sm_w_ = (bool((tok.get("_src") or {}).get("watch40") or (tok.get("_src") or {}).get("watch35"))
+                 and not (tok.get("_src") or {}).get("jack_profile") and fc_.get("skip_small_watch", True))
+        if sm_w_:
+            # Sonnet guards real size (its own preface: "the last look before real size goes in"). Smallest-stake watch
+            # conversions go straight through so the bot keeps trading and learning (Jack 10:02 PM CT "Wow it's dead").
+            self._pipe("final_skip_small")
         if (fc_.get("on", True) and not manual_ and content_ is not None and os.environ.get("ANTHROPIC_API_KEY")
-                and not (tok.get("_src") or {}).get("brain_buy")):
+                and not (tok.get("_src") or {}).get("brain_buy") and not sm_w_):
             # FINAL CHECK (Jack Dec 11 6:37 PM CT): every buy Haiku clears is re-asked once on Sonnet 5.5 with the same
             # picture + snapshot. Sonnet BUY = buy (its value/p_take logged); anything else = WATCH (the coin stays watched
             # and re-looks). Graded: Sonnet-vetoed coins vs Sonnet-confirmed buys in $ (CALL_FOLLOW fates), both halves.
