@@ -340,6 +340,11 @@ def make_handler(desk):
                     except ValueError:
                         after = 0.0
                     return self._send(200, json.dumps(wakes.api(after)))
+                if path == "/api/ideas":   # X idea database (desk/xlearn.py; Jack Dec 11 9:28 PM CT "grow the brain every day")
+                    from . import xlearn
+                    q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                    return self._send(200, json.dumps(xlearn.api(desk, since=q.get("since", [""])[0] or None,
+                                                                 status=q.get("status", [""])[0] or None), default=str))
                 if path == "/api/xsources":   # X source board (desk/xsources.py; Jack Dec 11 8:13 PM CT "research X really hard")
                     from . import xsources
                     q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
