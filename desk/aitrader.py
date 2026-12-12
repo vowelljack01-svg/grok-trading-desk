@@ -2737,6 +2737,9 @@ class AITrader:
                                      str(out.get("reason") or "")[:100])))
                 if isinstance(tok.get("_src"), dict):
                     tok["_src"]["brain_buy"] = r_["rank"]
+                    dv_ = ((snap.get("live_tape") or {}).get("dev") if isinstance(snap.get("live_tape"), dict) else None)
+                    if isinstance(dv_, dict) and float(dv_.get("sold_sol") or 0) > 0:
+                        tok["_src"]["brain_buy_dev_sold"] = round(float(dv_.get("sold_sol") or 0), 2)   # graded apart
                 log.info("AI_BRAIN_BUY %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "read": r_, "size_pct": bb_}))
                 self._pipe("brain_buy")
         except Exception:
