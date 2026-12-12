@@ -852,49 +852,68 @@ class AITrader:
         except Exception:
             log.exception("label backfill seed failed")
 
-    def _seed_label_backfill(self, path=None):
-        """Grok #8 02:10Z Dec 12: first-passage labels (+20 before -35 in 30 min, Gecko 1-min, rugs = floor) for our 438
-        buys Dec 9-11, seeded once as kind=BUY_BACKFILL. Features come from our own closed rows (joined on id). Kept apart
-        from decision-time labels: lookalikes shows them as a separate 'our past buys' line."""
+    BACKFILL_REV = 6
+
+    def _seed_label_backfill(self, path=None, fill_path=None):
+        """Grok #8 02:10Z Dec 12: first-passage labels (+20 before -35 in 30 min, Gecko 1-min) for our 438 buys Dec 9-11,
+        seeded as kind=BUY_BACKFILL. Features come from our own closed rows (joined on id). Kept apart from decision-time
+        labels: lookalikes shows them as a separate 'our past buys' line."""
         import csv
-        # IMPORT CONTRACT v3 (ChatGPT #8 03:27Z, Grok 03:30Z per-row check): the CSV labels are authoritative and `rug` is
-        # an informational column (our exit heuristic, never a label input). Grok's corrections are applied in the CSV:
-        # 6 floors forced only by our rug exit, FOOL (take and exit in one bar) and 32 'neither' rows with < 30 min of bars
-        # are unknown; rev 4 (Grok 03:37Z) adds px0/pool/take_t/floor_t/exit_t/cover_min/gap_max_s per row and makes 2
-        # same-bar take+floor rows unknown -> take 146 / floor 106 / neither 124 / unknown 62. Older seeds are re-seeded once.
-        if any(r.get("kind") == "BUY_BACKFILL" and r.get("rev") == 4 for r in self.follow.labels):
+        # IMPORT CONTRACT (ChatGPT #8 03:27Z/04:31Z, Grok 03:30-04:53Z): CSV labels are authoritative; our exit and rug flag
+        # are never label inputs. rev 6 = causal anchors only: rev5_closedbar (px0 = last FULLY closed 1-min bar, events only
+        # from full bars inside the window, partial head/tail bars -> unknown, neither needs no gap > 5 min; 176/71/123/68),
+        # overlaid by the fill-anchored labels (px0 = our entry_px) where the close row has one (196 rows, Dec 10+). A fill
+        # more than 50% off the closed bar is a bad quote (att +10664%) -> unknown. Older seeds are replaced once.
+        if any(r.get("kind") == "BUY_BACKFILL" and r.get("rev") == self.BACKFILL_REV for r in self.follow.labels):
+            return 0
+        dd = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "data")
+        if path is None:
+            path = os.path.join(dd, "label_backfill_438_rev5_closedbar.csv")
+            fill_path = fill_path or os.path.join(dd, "label_backfill_rev6_fill.csv")
+        if not os.path.exists(path):
             return 0
         old_ = [r for r in self.follow.labels if r.get("kind") == "BUY_BACKFILL"]
         for r in old_:
             self.follow.labels.remove(r)
-        path = path or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "data",
-                                    "label_backfill_438.csv")
-        if not os.path.exists(path):
-            return 0
+        fill = {}
+        if fill_path and os.path.exists(fill_path):
+            with open(fill_path, newline="") as fh:
+                for row in csv.DictReader(fh):
+                    try:
+                        off = abs(float(row.get("off_vs_closedbar_pct") or 0))
+                    except ValueError:
+                        off = 999.0
+                    fill[row.get("id")] = "unknown" if off > 50 else row.get("label")
         by_id = {r.get("id"): r for r in (self.state.get("closed") or [])}
         n = 0
         skipped = {"no_row": 0, "unknown": 0}
+        used_fill = 0
         with open(path, newline="") as fh:
             for row in csv.DictReader(fh):
-                c = by_id.get(row.get("id"))
-                if row.get("label") not in ("take", "floor", "neither"):
+                rid = row.get("id")
+                lab = row.get("label")
+                if rid in fill:
+                    lab, used_fill = fill[rid], used_fill + 1
+                if lab not in ("take", "floor", "neither"):
                     skipped["unknown"] += 1
                     continue
+                c = by_id.get(rid)
                 if not c:
                     skipped["no_row"] += 1
                     continue
                 t30 = ((c.get("tape0") or {}).get("30s") or {})
                 try:
-                    t = clock.parse(row["entry_utc"]).timestamp()
+                    t = clock.parse(row["entry_utc"]).timestamp() if row.get("entry_utc") else float(str(rid).rsplit("-", 1)[1])
                 except Exception:
                     t = 0.0
                 self.follow.labels.appendleft({"mint": c.get("mint"), "symbol": c.get("symbol"), "t": t, "kind": "BUY_BACKFILL",
-                                               "rev": 4,
-                                               "label": row["label"], "feats": self._look_feats(c.get("pair_age_min"), c.get("stage"),
-                                                                                                c.get("mcap0"), c.get("chg5_0"),
-                                                                                                t30.get("sol_bought"), t30.get("sol_sold"))})
+                                               "rev": self.BACKFILL_REV, "anchor": "fill" if rid in fill else "closed_bar",
+                                               "label": lab, "feats": self._look_feats(c.get("pair_age_min"), c.get("stage"),
+                                                                                       c.get("mcap0"), c.get("chg5_0"),
+                                                                                       t30.get("sol_bought"), t30.get("sol_sold"))})
                 n += 1
-        log.info("LABEL_BACKFILL %s", json.dumps({"seeded": n, "rev": 4, "removed_old": len(old_), "skipped": skipped}))
+        log.info("LABEL_BACKFILL %s", json.dumps({"seeded": n, "rev": self.BACKFILL_REV, "fill_rows": used_fill,
+                                                  "removed_old": len(old_), "skipped": skipped}))
         return n
 
     # ---------------------------------------------------------------- persistence / spend
