@@ -153,3 +153,12 @@ def test_features_survive_string_notes_in_live_data():
     f = tb.features(tok, snap)
     assert f["t5_buyers"] == 3 and f["t30_buyers"] is None and f["x_authors"] is None and f["reoffer"] == 1.0
     assert tb.features("junk", "junk")["mcap"] is None
+
+
+def test_brain_buy_rug_tells():
+    """SESAME 04:11Z Dec 12: dev net seller, 59% flagged buyers, 5.8 SOL curve pool -> no brain buy."""
+    tok = {"stage": "bonding_curve", "_src": {"tells": {"flagged_share": 0.59}}}
+    snap = {"live_tape": {"pool_sol": 5.8, "dev": {"bought_sol": 9.84, "sold_sol": 16.61}}}
+    assert tb.rug_tells(tok, snap) == ["dev_net_seller", "flagged_buyers", "tiny_pool"]
+    assert tb.rug_tells({"stage": "graduated"}, {"live_tape": {"pool_sol": 3, "dev": "no dev buy seen"}}) == []
+    assert tb.rug_tells("x", None) == []

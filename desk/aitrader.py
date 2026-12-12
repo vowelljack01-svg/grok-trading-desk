@@ -2688,6 +2688,12 @@ class AITrader:
             bb_ = (tradebrain.brain_buy(tb_post_ or tb_pre_, (self.desk.cfg or {}).get("trade_brain"))
                    if out.get("action") in ("WATCH", "SKIP") and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")
                    else None)
+            rt_ = tradebrain.rug_tells(tok, snap, (self.desk.cfg or {}).get("trade_brain")) if bb_ else []
+            if rt_:
+                log.info("AI_BRAIN_BUY_RUG_SKIP %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "tells": rt_,
+                                                                 "read": tb_post_ or tb_pre_}))
+                self._pipe("brain_buy_rug_skip")
+                bb_ = None
             if bb_:
                 r_ = tb_post_ or tb_pre_
                 out = dict(out, action="BUY", mode="flip", size_pct=bb_,

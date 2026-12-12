@@ -378,6 +378,29 @@ def brain_buy(r, c=None):
     return int((c.get("brain_buy_size_pct") or {}).get(r["rank"], 4))
 
 
+def rug_tells(tok, snap, c=None):
+    """NO RUGS on the brain's own buys (Jack Dec 9 top rule; SESAME 04:11Z Dec 12: dev sold 16.6 vs 9.8 SOL bought, 59% of
+    buyers flagged, 5.8 SOL pool, AI said SKIP). The model was booted on call-book rows that have no live tape or dev data,
+    so it cannot know these yet. Until its own rows teach it, a brain buy (not an AI buy) skips coins showing them.
+    Returns the tells found ([] = clean)."""
+    c = {**CFG, **(c or {})}
+    t = tok if isinstance(tok, dict) else {}
+    s = t.get("_src") if isinstance(t.get("_src"), dict) else {}
+    sn = snap if isinstance(snap, dict) else {}
+    lt = sn.get("live_tape") if isinstance(sn.get("live_tape"), dict) else {}
+    dev = lt.get("dev") if isinstance(lt.get("dev"), dict) else {}
+    tl = s.get("tells") if isinstance(s.get("tells"), dict) else {}
+    out = []
+    if (_f(dev.get("sold_sol")) or 0) > (_f(dev.get("bought_sol")) or 0) or s.get("dev_sold"):
+        out.append("dev_net_seller")
+    if (_f(tl.get("flagged_share")) or 0) >= float(c.get("bb_max_flagged", 0.5)):
+        out.append("flagged_buyers")
+    ps = _f(lt.get("pool_sol"))
+    if t.get("stage") == "bonding_curve" and ps is not None and ps < float(c.get("bb_min_pool_sol", 10.0)):
+        out.append("tiny_pool")
+    return out
+
+
 def status():
     with _LOCK:
         m = STATE.get("m")
