@@ -129,8 +129,30 @@ and bought coins were calmer (more "neither"). So the AI's coin choice does carr
 **What it taught:** the leak is probably between the call and our fill (entry delay / chasing), not the coin choice.
 That makes B5 the next test.
 
+### B5 result (research loop run 1, Dec 12 03:15Z): FAIL. Chasing the call price is not the leak
+Join: each AI close (deduped, latest per id, 5 voids out) to its CALL_FOLLOW record (bought=true, Dec 10 17:09Z on; call
+time = log time - 2 h; price gap = market cap at our buy / market cap at the call). 169 of 450 closes matched (CALL_FOLLOW
+only exists from Dec 10 17:09Z). Median lag call -> buy 33 min, median gap +10%. Halves split at Dec 11 06:49Z.
+| | H1 n | H1 $/tr | H1 dead | H2 n | H2 $/tr | H2 dead |
+|---|---|---|---|---|---|---|
+| filled 10%+ above the call | 48 | -0.83 | 35% | 36 | -0.66 | 39% |
+| filled under +10% | 36 | -0.44 | 25% | 49 | -0.94 | 37% |
+| filled at or below the call | 23 | -0.63 | 26% | 32 | -1.12 | 34% |
+| bought under 15 min after the call | 27 | -1.31 | 44% | 26 | -1.05 | 38% |
+| bought 15+ min after the call | 57 | -0.35 | 25% | 59 | -0.72 | 37% |
+Rule was "10%+ above the call loses 2x+ per trade in both halves": it doesn't (H2 is the other way). **Taught:** buying
+higher than the call is not what kills trades; buying at or below the call loses just as much. Unplanned side finding
+(NOT a result, it was not pre-registered): fast buys (< 15 min after the call) lost more in both halves -> B6, to be tested
+on fresh data only. Caveat: market caps at call and buy may come from different sources.
+
 ### Backlog (ranked, next first)
-- **B5 (next): call-to-fill delay.** For each AI buy, the time and price of the first call vs our fill (AI_OPEN src + the
+- **B7 (next): are BUY answers right on the coin's own path?** From CALL_LABEL (#413, +20% before -35% within 30 min of
+  the AI's answer, exit-independent), once 100+ BUY labels exist. Pass (exits are the lever): BUY answers take 45%+ while
+  our trades on the same coins lose. Fail (entries are the lever): BUY take rate under 35%, i.e. not better than WATCH/SKIP.
+- **B6: fast buys after the call.** Pre-registered on data from Dec 12 03:15Z on: buys < 15 min after the first call
+  lose 1.5x+ per trade vs 15+ min buys in both halves of the fresh data (n >= 40 each). PASS -> shadow a 'wait 15 min'
+  flag (log only) before any trading change.
+- **B5 (done, FAIL, see above): call-to-fill delay.** For each AI buy, the time and price of the first call vs our fill (AI_OPEN src + the
   CALL_FOLLOW/ call_book row). Hypothesis: we fill later and higher than the call, and the gap explains the dead entries.
   Pass: buys filled 10%+ above the first call price lose 2x+ per trade vs the rest, in both halves. Then the fix is
   entry timing (buy at the call or on the first pullback toward it), tested in shadow first.
