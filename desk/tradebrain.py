@@ -277,9 +277,11 @@ def fit_all(rows, c):
                 oos[tgt].extend(gbt.predict(m, x) for x in X[cuts[a]:cuts[b]])
         ys_t, ys_f = yt[cuts[0]:], yf[cuts[0]:]
         h0 = cuts[1] - cuts[0]
-        # CALIBRATION WITHOUT PEEKING: H2 is calibrated by a Platt fit on H1's unseen reads only; H1 (nothing earlier) is
-        # graded raw. The live calibration below uses all unseen reads, but it never grades itself.
-        c1t, c1f = _platt(oos["take"][:h0], ys_t[:h0]), _platt(oos["floor"][:h0], ys_f[:h0])
+        # H2 calibration follows the same availability cutoff as its base model. An earlier H1 decision can still have
+        # an unfinished outcome at H2's start; its label cannot calibrate that prediction. With none mature, grade raw.
+        cal_i = [i - cuts[0] for i in _purged(rows, cuts[1]) if i >= cuts[0]]
+        c1t = _platt([oos["take"][i] for i in cal_i], [ys_t[i] for i in cal_i]) if cal_i else None
+        c1f = _platt([oos["floor"][i] for i in cal_i], [ys_f[i] for i in cal_i]) if cal_i else None
         pt = oos["take"][:h0] + [_cal(p, c1t) for p in oos["take"][h0:]]
         pf = oos["floor"][:h0] + [_cal(p, c1f) for p in oos["floor"][h0:]]
         cal_t, cal_f = _platt(oos["take"], ys_t), _platt(oos["floor"], ys_f)
