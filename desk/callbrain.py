@@ -27,7 +27,7 @@ FEATS = ("age", "mcap", "liq", "v5", "chg5", "chg1h", "liq_mcap", "v5_mcap", "pa
          # research tells (Dec 12): learned only where recorded; missing = 'na' bucket
          "dev_launches", "pace_sol", "early10_hold", "early20_hold", "micro_share", "dup_share", "dev_sold_frac")
 PAIRS = (("net_sol", "mcap"), ("sol_share", "flow_buyers"), ("chg5", "net_sol"), ("age", "mcap"), ("v5_mcap", "bs5"))
-DEFAULTS = {"on": True, "refit_h": 6.0, "hours": 40.0, "shrink": 60.0, "points_per_logit": 8.0, "max_points": 20,
+DEFAULTS = {"on": True, "refit_h": 3.0, "hours": 40.0, "shrink": 60.0, "points_per_logit": 8.0, "max_points": 20,
             "top_frac": 0.2, "min_gain_pts": 2.0, "max_rug_gain_pts": 2.0, "min_moments": 600}
 STATE = {"model": None}   # {"stages": {stage: {...}}, "active": {stage: bool}, "fit_at": ts, "eval": {...}}
 _LOCK = threading.Lock()
@@ -59,7 +59,7 @@ def _logit(p):
     return math.log(p / (1 - p))
 
 
-def fit(rows, shrink=60.0):
+def fit(rows, shrink=60.0, pairs=True):
     """rows = [(features dict, y bool)] -> model {base, feats: {f: [cuts, {bucket: lift}]}, pairs: {...}}."""
     n = len(rows)
     p0 = sum(y for _, y in rows) / max(n, 1)
@@ -83,7 +83,7 @@ def fit(rows, shrink=60.0):
         cuts = _cuts([f.get(ft) for f, _ in rows], 5)
         if cuts:
             m["feats"][ft] = [cuts, table(lambda f, ft=ft, cuts=cuts: _b(f.get(ft), cuts))]
-    for a, b in PAIRS:
+    for a, b in (PAIRS if pairs else ()):
         ca, cb = _cuts([f.get(a) for f, _ in rows], 3), _cuts([f.get(b) for f, _ in rows], 3)
         if ca and cb:
             m["pairs"][f"{a}|{b}"] = [ca, cb, table(lambda f, a=a, b=b, ca=ca, cb=cb: _b(f.get(a), ca) + ":" + _b(f.get(b), cb))]
@@ -124,6 +124,46 @@ def _y(o):
     return bool(o["c50"]) and not o["rug"]
 
 
+TARGETS = {"c50": lambda o: bool(o["c50"]) and not o["rug"], "c20": lambda o: bool(o["c20"]) and not o["rug"]}
+
+
+def fit2(rows, sc):
+    """Two-headed brain for one scenario: runner head minus rug_k x rug head (rows = [(features, outcome)])."""
+    yf = TARGETS[sc["target"]]
+    m = {"run": fit([(f, yf(o)) for f, o in rows], sc["shrink"], sc["pairs"]), "k": sc["rug_k"], "sc": sc}
+    if sc["rug_k"]:
+        m["rug"] = fit([(f, bool(o["rug"])) for f, o in rows], sc["shrink"], sc["pairs"])
+    return m
+
+
+def read2(m, f):
+    if not m:
+        return 0.0
+    if "run" not in m:           # single-head model (first fits)
+        return read(m, f)
+    return read(m["run"], f) - (m.get("k") or 0) * read(m.get("rug"), f)
+
+
+def scenarios():
+    """Overnight scenario grid (Jack Dec 11 7:03 PM CT: "run whatever kind of scenarios you need to keep increasing the
+    brains"): target (+50% or +20% first, no rug) x rug head weight x shrink x combos."""
+    return [{"target": t, "rug_k": k, "shrink": sh, "pairs": pr}
+            for t in ("c50", "c20") for k in (0.0, 1.0, 2.0) for sh in (30.0, 60.0, 120.0) for pr in (True, False)]
+
+
+def evaluate2(train, test, sc, cfg=None):
+    c = {**DEFAULTS, **(cfg or {})}
+    m = fit2(train, sc)
+    live = _top(test, lambda r: (r[0].get("score") or 0), c["top_frac"])
+    combo = _top(test, lambda r: (r[0].get("score") or 0) + points(read2(m, r[0]), c), c["top_frac"])
+    return {"live": live, "combo": combo}
+
+
+def _passes(e12, e21, c):
+    return all(e["combo"]["c50"] - e["live"]["c50"] >= c["min_gain_pts"] and
+               e["combo"]["rug"] - e["live"]["rug"] <= c["max_rug_gain_pts"] for e in (e12, e21))
+
+
 def evaluate(train, test, cfg=None):
     """Fit on train; on test compare the top calls by live score vs live score + brain points."""
     c = {**DEFAULTS, **(cfg or {})}
@@ -151,13 +191,29 @@ def refit(desk, cfg=None, now=None):
         split = ts[len(ts) // 2]
         H1 = [(f, o) for f, o, t in P if t < split]
         H2 = [(f, o) for f, o, t in P if t >= split]
-        e12, e21 = evaluate(H1, H2, c), evaluate(H2, H1, c)
-        ok = all(e["combo"]["c50"] - e["live"]["c50"] >= c["min_gain_pts"] and
-                 e["combo"]["rug"] - e["live"]["rug"] <= c["max_rug_gain_pts"] for e in (e12, e21))
-        model["stages"][stage] = fit([(f, _y(o)) for f, o, _ in P], c["shrink"])
+        # SCENARIOS: every grid point fit on one half, graded on the other (both ways); the best one that passes in both
+        # halves (gain in +50%-first calls at the top, no extra rugs) gets the vote; else the best one stays in shadow.
+        best, rows_ = None, []
+        for sc in scenarios():
+            e12, e21 = evaluate2(H1, H2, sc, c), evaluate2(H2, H1, sc, c)
+            gain = min(e12["combo"]["c50"] - e12["live"]["c50"], e21["combo"]["c50"] - e21["live"]["c50"])
+            rug = max(e12["combo"]["rug"] - e12["live"]["rug"], e21["combo"]["rug"] - e21["live"]["rug"])
+            usd = min(e12["combo"]["usd"] - e12["live"]["usd"], e21["combo"]["usd"] - e21["live"]["usd"])
+            ok = _passes(e12, e21, c)
+            rows_.append([sc["target"], sc["rug_k"], sc["shrink"], int(sc["pairs"]), round(gain, 1), round(rug, 1),
+                          round(usd, 2), int(ok)])
+            key = (ok, gain - max(0.0, rug))
+            if best is None or key > best[0]:
+                best = (key, sc, e12, e21, ok)
+        _, sc, e12, e21, ok = best
+        model["stages"][stage] = fit2([(f, o) for f, o, _ in P], sc)
         model["active"][stage] = bool(ok)
-        model["eval"][stage] = {"n": len(P), "fit_H1_test_H2": e12, "fit_H2_test_H1": e21}
-        log.info("CALLBRAIN_FIT %s", json.dumps({"stage": stage, "n": len(P), "active": ok, "H1->H2": e12, "H2->H1": e21}))
+        model["eval"][stage] = {"n": len(P), "scenario": sc, "fit_H1_test_H2": e12, "fit_H2_test_H1": e21}
+        log.info("CALLBRAIN_SCENARIOS %s", json.dumps({"stage": stage, "n": len(P),
+                                                        "cols": "target,rug_k,shrink,pairs,min_gain_c50,max_rug_gain,min_usd_gain,pass",
+                                                        "rows": rows_}))
+        log.info("CALLBRAIN_FIT %s", json.dumps({"stage": stage, "n": len(P), "active": ok, "scenario": sc,
+                                                 "H1->H2": e12, "H2->H1": e21}))
     with _LOCK:
         STATE["model"] = model
     try:
@@ -188,7 +244,7 @@ def lift_for(tok, holders=None):
            **{k: tok.get(k) for k in ("dev_launches", "pace_sol", "early10_hold", "early20_hold", "micro_share", "dup_share",
                                       "dev_sold_frac")}}
     f = features(row, with_score=False)
-    return points(read(m, f)), bool((model.get("active") or {}).get(stage))
+    return points(read2(m, f)), bool((model.get("active") or {}).get(stage))
 
 
 def load(desk):
