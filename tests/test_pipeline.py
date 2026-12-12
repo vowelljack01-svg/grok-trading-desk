@@ -968,3 +968,29 @@ def test_curve_buys_open_at_the_minimum_stake(desk, monkeypatch):
                    _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
     p = ai.state["open"].get("Curve1coin1pump")
     assert p is not None and p["size_pct"] <= 4 and p["src"].get("curve_min_stake") == 10
+
+
+def test_first_passage_label_edge_cases_from_grok_review():
+    # Grok #8 02:04Z: no silent anchor drops, a cut-short window is unknown (not neither), a coin whose price vanishes
+    # after a 20%+ fall is a floor, and every label row carries its anchor price + max sample gap
+    from desk import callfollow
+    cf = callfollow.CallFollow(None)
+    cf.called({"mint": "A1", "symbol": "A", "price_usd": 1.0}, {}, now=0.0)
+    for i in range(33):
+        cf.anchor("A1", 1.0, now=60.0 * i)
+    assert [r["label"] for r in cf.labels] == ["unknown", "unknown"]            # 2 pushed out, counted
+    cf = callfollow.CallFollow(None, follow_s=7200)
+    cf.called({"mint": "C1", "symbol": "C", "price_usd": 1.0}, {}, now=0.0)
+    cf.anchor("C1", 1.0, now=6600.0)
+    for t in (6700, 6800, 6900, 7000):
+        cf.tick({"C1": {"price_usd": 1.01}}, now=float(t))
+    cf.finish([], now=7300.0)
+    assert cf.labels[-1]["label"] == "unknown"                                  # 12 min seen of 30 = censored
+    cf = callfollow.CallFollow(None)
+    cf.called({"mint": "G1", "symbol": "G", "price_usd": 1.0}, {}, now=0.0)
+    cf.anchor("G1", 1.0, now=0.0, src="quote")
+    cf.tick({"G1": {"price_usd": 0.75}}, now=60.0)
+    cf.tick({}, now=120.0)
+    cf.tick({}, now=500.0)
+    row = cf.labels[-1]
+    assert row["label"] == "floor" and row["px0"] == 1.0 and row["src"] == "quote" and row["gap_max_s"] == 60

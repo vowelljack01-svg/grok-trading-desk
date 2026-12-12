@@ -2378,6 +2378,7 @@ class AITrader:
             try:   # the target p_take predicts, labelled from this moment on the coin's own path (callfollow.anchor)
                 t30_ = (snap.get("live_tape") or {}).get("30s") or {} if isinstance(snap.get("live_tape"), dict) else {}
                 self.follow.anchor(tok.get("mint"), tok.get("price_usd"), kind=out.get("action"), p_take=out.get("p_take"),
+                                   src=tok.get("px_src") or tok.get("source") or "quote",
                                    feats=self._look_feats(tok.get("pair_age_min"), tok.get("stage"), self._mcap_of(tok)[0],
                                                           tok.get("chg_5m"), t30_.get("sol_bought"), t30_.get("sol_sold")))
             except Exception:
