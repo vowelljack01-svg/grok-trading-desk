@@ -127,12 +127,20 @@ BAND_FILTERS = {
     "combo(lead+vol+not_pumped)": lambda f: _f(f.get("bs5"), 0) >= 1.3 and _f(f.get("v5_mcap"), 0) >= 0.05
     and _f(f.get("chg1h"), 0) < 100,
 }
+# Jack 8:35 PM CT: "usually less than a few hours old but at least 5-30 mins old"
+for _lo in (5, 15, 30):
+    BAND_FILTERS[f"age{_lo}m-3h"] = (lambda lo: lambda f: lo <= _f(f.get("age_min"), -1) <= 180)(_lo)
+    BAND_FILTERS[f"age{_lo}m-3h+combo"] = (lambda lo, c=BAND_FILTERS["combo(lead+vol+not_pumped)"]:
+                                          lambda f: lo <= _f(f.get("age_min"), -1) <= 180 and c(f))(_lo)
 AI_FILTERS = {
     "all": lambda c: True,
     "value>=45": lambda c: _f(c.get("value"), 0) >= 45,
     "reasons>=5": lambda c: _f((c.get("src") or {}).get("reasons"), 0) >= 5,
     "call_score>=80": lambda c: _f((c.get("src") or {}).get("call_score"), 0) >= 80,
     "meme_score>=60": lambda c: _f((c.get("src") or {}).get("meme_score"), 0) >= 60,
+    "age5m-3h": lambda c: 5 <= _f(c.get("pair_age_min"), -1) <= 180,
+    "age15m-3h": lambda c: 15 <= _f(c.get("pair_age_min"), -1) <= 180,
+    "age30m-3h": lambda c: 30 <= _f(c.get("pair_age_min"), -1) <= 180,
 }
 
 
@@ -184,13 +192,15 @@ def _green(res, min_n=30):
 
 def build_entries(coins, closed):
     """(band, ai) entry lists of {t, L, i, size, f|c}."""
-    band, ai = [], []
+    band, ai = [], []   # band: per coin, every in-band read (each filter takes the coin's first read that passes)
     for m, L in coins.items():
+        ok = []
         for i, r in enumerate(L):
             mc = _f(r.get("mcap"), 0)
             if BAND[0] <= mc <= BAND[1] and i < len(L) - 1:
-                band.append({"t": r["t"], "L": L, "i": i, "size": mc * SUPPLY_FRAC, "f": prerun.feats(L, i), "m": m})
-                break
+                ok.append({"t": r["t"], "L": L, "i": i, "size": mc * SUPPLY_FRAC, "f": prerun.feats(L, i), "m": m})
+        if ok:
+            band.append(ok)
     for c in closed or []:
         mc = _f(c.get("mcap0"), 0)
         if not (BAND[0] <= mc <= BAND[1]) or c.get("void") or c.get("quarantined"):
@@ -226,10 +236,10 @@ def run(desk, since="2026-12-08T00:00:00+00:00", closed=None, rows_iter=None):
     band, ai = build_entries(coins, closed)
     sets = {}
     for k, fn in BAND_FILTERS.items():
-        sets["band:" + k] = [e for e in band if fn(e["f"])]
+        sets["band:" + k] = [e for e in (next((x for x in ok if fn(x["f"])), None) for ok in band) if e]
     for k, fn in AI_FILTERS.items():
         sets["ai:" + k] = [e for e in ai if fn(e["c"])]
-    t_all = [e["t"] for e in band + ai]
+    t_all = [ok[0]["t"] for ok in band] + [e["t"] for e in ai]
     days = max((max(t_all) - min(t_all)) / 86400, 0.5) if t_all else 1.0
     log.info("PROFILE_START %s", json.dumps({"flag": FLAG, "coins": len(coins), "band": len(band), "ai": len(ai),
                                              "days": round(days, 2), "build_s": round(time.time() - t_start, 1)}))

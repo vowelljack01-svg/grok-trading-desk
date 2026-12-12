@@ -43,3 +43,21 @@ def test_run_logs_cells_and_splits_halves():
     top = profilefit.run(D(), rows_iter=iter(rows), closed=[])
     assert top and all("H1" in r["res"] and "HO" in r["res"] for r in top)
     assert sum(r["res"]["H1"]["n"] for r in top if r["set"] == "band:all")
+
+
+def test_age_band_takes_the_first_in_band_read_at_that_age():
+    rows = []
+    for k in range(40):
+        pxs = [1.0, 1.1, 1.2, 1.3, 1.5, 1.6]
+        for j, r in enumerate(_rows(f"M{k}", pxs, t0=1_800_000_000 + k * 3600)):
+            r["pair_age_min"] = 2 + j * 5      # 2, 7, 12, 17, 22, 27 min
+            rows.append(r)
+
+    class D:
+        class db:
+            @staticmethod
+            def set_meta(*a):
+                pass
+    top = profilefit.run(D(), rows_iter=iter(rows), closed=[])
+    sets = {r["set"] for r in top}
+    assert "band:age15m-3h" in sets and "band:age30m-3h" not in sets   # nobody reached 30 min in band
