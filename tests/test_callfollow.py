@@ -88,3 +88,36 @@ def test_after_exit_snapshots_at_5_15_30_min():
     ax = f.finish([], now=3601)[0]["after_exit"]
     assert ax["5"] == {"at": -10.0, "hi": 30.0, "lo": -10.0}
     assert ax["15"] == {"at": -50.0, "hi": 30.0, "lo": -50.0} and ax["30"]["at"] == -40.0
+
+
+def _sold(follow_s=7200, t_exit=1000):
+    f = cf.CallFollow(follow_s=follow_s)
+    f.called(_tok(1.0), now=0)
+    f.event("AI_OPEN", {"mint": "M1pump"})
+    f.event("AI_CLOSE", {"id": "AI-M1-1", "mint": "M1pump", "exit_px": 1.0, "pnl_pct": -10.0, "exit_reason": "cut"})
+    f.recs["M1pump"]["exit_t"] = t_exit
+    return f
+
+
+def test_exit_review_only_counts_prices_inside_the_30_min_window():
+    """ChatGPT P1 7654452560: the only price 45 min after the sell was booked as the 30-min review (+50%)."""
+    f = _sold()
+    f.tick({"M1pump": _tok(1.5)}, now=3700)                 # missed the first 30 min, rally later
+    assert not f.exit_reviews
+    f = _sold()
+    for t, px in ((1060, 1.0), (1200, 1.1)):                 # sparse early points, then a long gap past the window
+        f.tick({"M1pump": _tok(px)}, now=t)
+    f.tick({"M1pump": _tok(3.0)}, now=2900)
+    assert not f.exit_reviews                                 # no coverage after minute 20 -> unknown, no lesson
+    f = _sold()                                               # fully observed window
+    for t, px in ((1060, 1.0), (1300, 1.4), (1700, 1.6), (2300, 1.3), (2700, 1.2)):
+        f.tick({"M1pump": _tok(px)}, now=t)
+    f.tick({"M1pump": _tok(5.0)}, now=2900)                  # after the window: never folded in
+    assert len(f.exit_reviews) == 1
+    rv = f.exit_reviews[0]
+    assert rv["id"] == "AI-M1-1" and rv["hi"] == 60.0 and rv["at30"] == 20.0 and rv["n"] == 5
+    f = _sold(follow_s=1500, t_exit=1000)                    # sell near the follow lifetime: window never completes
+    for t, px in ((1060, 1.0), (1300, 1.4)):
+        f.tick({"M1pump": _tok(px)}, now=t)
+    f.finish([], now=1600)
+    assert not f.exit_reviews

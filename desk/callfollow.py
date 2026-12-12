@@ -231,6 +231,9 @@ class CallFollow:
                 # HOLD LONGER? (Jack Dec 10 6:20 PM CT "Are we not holding long enough?"): after every sell, the coin's
                 # price vs our exit at 5/15/30 min and the best/worst by then -> CALL_FOLLOW after_exit
                 r["exit_t"], r["after_exit"], r["ax_hi"], r["ax_lo"] = time.time(), {}, None, None
+                r["exit_id"] = d.get("id")
+                for k_ in ("xb_hi", "xb_lo", "xb_n", "xb_first_s", "xb_last_s", "xb_at", "xb_done"):
+                    r.pop(k_, None)   # a re-buy's sell gets its own window
                 if d.get("pnl_pct") is not None:
                     r["pnl_pct"] = -99.0 if d.get("rug") else d.get("pnl_pct")
                 # no label from our own close: a heuristic rug exit is not the coin's path (ChatGPT P1 04:31Z Dec 12)
@@ -281,14 +284,35 @@ class CallFollow:
                         for w in (5, 15, 30):
                             if str(w) not in ax and now - float(r["exit_t"]) >= w * 60:
                                 ax[str(w)] = {"at": round(xp, 1), "hi": r["ax_hi"], "lo": r["ax_lo"]}
-                                if w == 30 and r.get("bought"):
-                                    # EXIT BOOK (Jack Dec 12 9:07 AM CT "please learn from bad exits"): the sell's
-                                    # hindsight goes back to the trader (aitrader.exit_book), not only to a day-end log
-                                    self.exit_reviews.append({"mint": m, "symbol": r.get("symbol"), "t": now,
-                                                              "pnl_pct": r.get("pnl_pct"), "exit_why": r.get("exit_why"),
-                                                              "hi": r["ax_hi"], "lo": r["ax_lo"], "at30": round(xp, 1)})
+                    if r.get("exit_t") is not None and r.get("bought"):
+                        self._exit_window(m, r, xp, now)
         self._log_day(now)
         self._persist(now)
+
+    XB_WIN_S, XB_MIN_N, XB_FIRST_S, XB_LAST_S = 1800, 4, 300, 1200
+
+    def _exit_window(self, m, r, xp, now):
+        """EXIT BOOK window (Jack Dec 12 9:07 AM CT "please learn from bad exits"; ChatGPT P1 7654452560): only prices seen
+        within exit_t..exit_t+30 min count; the review is emitted once the window has passed and only with coverage (4+
+        prices, one in the first 5 min, one after minute 20). Otherwise nothing is booked and no lesson is written."""
+        dt = now - float(r["exit_t"])
+        if dt <= self.XB_WIN_S:
+            r["xb_hi"] = round(xp if r.get("xb_hi") is None else max(r["xb_hi"], xp), 1)
+            r["xb_lo"] = round(xp if r.get("xb_lo") is None else min(r["xb_lo"], xp), 1)
+            r["xb_n"] = int(r.get("xb_n") or 0) + 1
+            r["xb_first_s"] = round(dt if r.get("xb_first_s") is None else min(r["xb_first_s"], dt), 1)
+            r["xb_last_s"], r["xb_at"] = round(dt, 1), round(xp, 1)
+            return
+        if r.get("xb_done"):
+            return
+        r["xb_done"] = True
+        ok = (int(r.get("xb_n") or 0) >= self.XB_MIN_N and r.get("xb_first_s") is not None
+              and r["xb_first_s"] <= self.XB_FIRST_S and float(r.get("xb_last_s") or 0) >= self.XB_LAST_S)
+        if ok:
+            self.exit_reviews.append({"mint": m, "id": r.get("exit_id"), "symbol": r.get("symbol"), "t": now,
+                                      "exit_t": r["exit_t"], "pnl_pct": r.get("pnl_pct"), "exit_why": r.get("exit_why"),
+                                      "hi": r["xb_hi"], "lo": r["xb_lo"], "at30": r["xb_at"], "n": r["xb_n"],
+                                      "first_s": r["xb_first_s"], "last_s": r["xb_last_s"]})
 
     # ------------------------------------------------------------------ verdicts
     @staticmethod

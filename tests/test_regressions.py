@@ -34,6 +34,7 @@ BUG_CLASSES = {
     "pump.fun curves quoted in WBTC/USDC read as empty trades, so no live tape and rug-blocked (ECASH +172%)": [("tests.test_regressions", "test_pump_curve_quoted_in_wbtc_gets_a_live_tape")],
     "fresh migration pool buy filled at a stale quote 1.6x the new pool, floor -40% in 2 s (NOSWAPS)": [("tests.test_regressions", "test_fresh_migration_pool_buy_fills_at_the_pool_price")],
     "sells never learned from what the coin did after (Jack 'learn from bad exits', NOSWAPS)": [("tests.test_regressions", "test_exit_book_grades_sells_and_feeds_the_judge")],
+    "exit review booked a price seen after its 30-min window as the 30-min path (ChatGPT P1 7654452560)": [("tests.test_callfollow", "test_exit_review_only_counts_prices_inside_the_30_min_window")],
     "curve buy filled at a stale quote far above the live curve price, instant fake floor loss (QUANTA)": [("tests.test_regressions", "test_curve_buy_fills_at_the_live_curve_price_below_a_stale_quote")],
     "held spike buys silently dropped on every deploy (in-memory only) and at the 30-min expiry": [("tests.test_spike_wait", "test_spike_wait_survives_a_restart_and_buys_at_expiry")],
     "raw scan straight to a buy (worst entry path: +50% 16%/9% vs watch_entry 36%/27%)": [("tests.test_pipeline", "test_raw_scan_buy_becomes_a_watch_and_buys_on_the_relook")],
