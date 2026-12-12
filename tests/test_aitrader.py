@@ -1812,9 +1812,24 @@ def test_graduated_buy_needs_a_top_half_brain_read(desk, monkeypatch):
     monkeypatch.setattr(tb, "read", _low_read("bottom30"))
     ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "plan": "scalp", "reason": "crowd"}])
     ai.cfg["final_check"] = {"on": False}
+    ai.cfg["grad_brain_gate_mode"] = "watch"
     ai._entry(dict(TOK, _src={"signal": "scan_x"}), {"coin": {}})
     assert "AIm1nt" not in ai.state["open"] and "AIm1nt" in ai.state["watch"]
     assert ai.pipe.get("grad_brain_gate") == 1
+
+
+def test_low_read_graduated_buy_opens_at_half_size_by_default(desk, monkeypatch, caplog):
+    """Jack Dec 12 8:44 AM CT card: 'Buy at half size' instead of skipping (default mode)."""
+    import logging
+    from desk import tradebrain as tb
+    monkeypatch.setattr(tb, "read", _low_read("bottom30"))
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "plan": "scalp", "reason": "crowd"}])
+    ai.cfg["final_check"] = {"on": False}
+    caplog.set_level(logging.INFO, logger="desk.aitrader")
+    ai._entry(dict(TOK, _src={"signal": "scan_x"}), {"coin": {}})
+    p = ai.state["open"]["AIm1nt"]
+    assert p["src"]["grad_gate_half"] is True and p["src"]["tbrain_size"] == [4, 2] and p["size_pct"] == 2
+    assert _gate_events(caplog)[-1]["decision"] == "half"
 
 
 def test_graduated_gate_off_and_curve_buys_untouched(desk, monkeypatch):
