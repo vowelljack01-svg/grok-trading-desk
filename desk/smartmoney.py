@@ -115,6 +115,7 @@ class Ledger:
         self.wallets = {}                          # wallet -> decayed stats
         self.tracked = {}                          # wallet -> score
         self.devs = set()
+        self.dev_launches = {}   # dev wallet -> pump.fun creates seen since start (shadow field, research thread #397)
         self.events = 0
 
     def mint(self, m, ts):
@@ -128,12 +129,50 @@ class Ledger:
             self.mints.move_to_end(m)
         return st
 
+    def brain_fields(self, m, now=None, supply=1e9):
+        """SHADOW FIELDS (research thread docs/BRAIN_RESEARCH.md, Grok #8 00:44Z: can't grade without them):
+        bot_share_30s = share of the last 30 s trades from bot-looking wallets (bought and sold inside 30 s, repeated the
+        same size 3+ times, or dust < 0.01 SOL); first20_hold_pct = % of supply the first 20 buyers still hold (from the
+        trades we saw); dev_launches = creates by this dev since the process started. Logged only, graded at day end."""
+        st = self.mints.get(m)
+        if not st:
+            return {}
+        now = now or time.time()
+        fl = [x for x in st["flow"] if now - x[0] <= 30]
+        out = {}
+        if fl:
+            by_w = {}
+            for ts, buy, sol, w in st["flow"]:
+                by_w.setdefault(w, []).append((ts, buy, round(float(sol or 0), 3)))
+            bots = set()
+            for w, ev in by_w.items():
+                buys = [e for e in ev if e[1]]
+                sells = [e for e in ev if not e[1]]
+                if any(abs(s_[0] - b_[0]) <= 30 for b_ in buys for s_ in sells):
+                    bots.add(w)
+                sizes = [e[2] for e in buys]
+                if sizes and max(sizes.count(x) for x in sizes) >= 3:
+                    bots.add(w)
+                if ev and all(e[2] < 0.01 for e in ev):
+                    bots.add(w)
+            out["bot_share_30s"] = round(sum(1 for x in fl if x[3] in bots) / len(fl) * 100)
+        bag = st.get("f20_bag") or {}
+        if st.get("first20"):
+            out["first20_hold_pct"] = round(max(sum(max(v, 0.0) for v in bag.values()), 0.0) / supply * 100, 1)
+            out["first20_n"] = len(st["first20"])
+        if st.get("dev"):
+            out["dev_launches"] = self.dev_launches.get(st["dev"])
+        return out
+
     def on_create(self, ev, ts):
         st = self.mint(ev["mint"], ts)
         st["create"], st["dev"] = ts, ev["user"]
         if ev.get("uri"):
             st["uri"] = ev["uri"]
         self.devs.add(ev["user"])
+        self.dev_launches[ev["user"]] = self.dev_launches.get(ev["user"], 0) + 1
+        if len(self.dev_launches) > 200000:
+            self.dev_launches.clear()
         if len(self.devs) > 200000:
             self.devs.clear()
 
@@ -168,6 +207,14 @@ class Ledger:
             st["liq_sol"] = ev["liq_sol"]
         st["last"] = ts
         st["flow"].append((ts, ev["buy"], ev["sol"], w))
+        if ev["buy"]:   # first 20 distinct buyers (early-buyer bag, shadow field)
+            f20 = st.setdefault("first20", [])
+            if len(f20) < 20 and w not in f20 and w != st.get("dev"):
+                f20.append(w)
+        if ev.get("tok"):
+            hb = st.setdefault("f20_bag", {})
+            if w in (st.get("first20") or ()):
+                hb[w] = hb.get(w, 0.0) + (float(ev["tok"]) if ev["buy"] else -float(ev["tok"]))
         wt = st.get("watch")
         if wt is not None and ev["buy"]:   # crowd arriving (Grok, Dec 8 X study: runners keep drawing NEW buyers, rugs stop)
             cr = st.setdefault("crowd", {"seen": set(), "new": collections.deque(maxlen=5000)})
