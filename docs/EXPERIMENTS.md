@@ -187,6 +187,15 @@ be scared ... build conviction ... educated decisions instead of decisions based
     gave (tb_pre/tb_post on each anchor) vs the AI's p_take, per CT day, today vs yesterday.
 - **Where to read it:** TRADEBRAIN_FIT / TRADEBRAIN_DAY logs, /api/tradebrain, src.tbrain on AI_OPEN/AI_WATCH/AI_SKIP.
 - **First fit:** once ~300 labelled looks with brain facts exist (about 6 h at the Dec 12 label pace).
+- **Leak fixes (ChatGPT review #8 7645499217 + Grok 7645509065, Dec 12):** every row carries t_label (when its label was
+  known), horizon and target version (own looks 30m/fp20_35_v1, label at t + res_min; call-book boot rows 2h/
+  boot_callbook_v1, label at t0 + 2 h). Boot rows use call-time facts only (the call book's later AI answer and bought flag
+  are no longer inputs) and carry h2=1 so the trees keep the 2 h boot label apart from the 30-min target (live reads h2=0).
+  Each fold trains only on rows whose label was known before the fold's first test decision (purge). H2 is graded with a
+  Platt calibration fit on H1's unseen reads only (H1 graded raw). The replay uses PRE facts and the same purge and was
+  re-run as tradebrain_replay_v3; v2's +10 pts (CI 6-14) is superseded by v3. BUY_BACKFILL seed rows are not in brain
+  training; if they are ever added, they take label_available_at = t0 + 1800 s, and realized-exit $ stays out of Brier
+  and promotion evidence.
 
 ### Backlog (ranked by expected profit upside, next first)
 - **U1 (hunt): size by forecast sharpness.** Dec 11 AI_LEARNING: top-half p_take coins took +20%-first 47% vs 29% bottom

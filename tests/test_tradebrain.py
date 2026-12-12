@@ -142,7 +142,40 @@ def test_boot_rows_from_call_book(tmp_path):
                                     "feat": {"mcap": 9000, "liq_usd": 5000, "vol_5m": 900, "stage": "bonding_curve", "call_score": 55}})})
     rows = tb.boot_rows(db, 2)
     assert [r["label"] for r in rows] == ["take", "floor", "neither"]   # both-hit left out
-    assert rows[0]["boot"] and rows[0]["bf"]["call_score"] == 55 and rows[0]["bf"]["ai_watch"] == 1.0 and rows[0]["ai_buy"]
+    assert rows[0]["boot"] and rows[0]["bf"]["call_score"] == 55 and rows[0]["ai_buy"]
+    # call-time facts only: the call book's later AI answer / bought flag never become inputs (ChatGPT #8 7645499217)
+    assert "ai_watch" not in rows[0]["bf"] and "ai_value" not in rows[0]["bf"]
+    assert rows[0]["bf"]["h2"] == 1.0 and rows[0]["horizon"] == "2h" and rows[0]["t_label"] == rows[0]["t"] + 7200
+
+
+def test_later_ai_answer_cannot_change_boot_inputs(tmp_path):
+    import json, time
+    now = time.time()
+    outs = []
+    for ai in ({"action": "skip", "value": 10}, {"action": "buy", "value": 90}):
+        db = DB(sqlite_path=str(tmp_path / f"b{ai['value']}.sqlite3"))
+        db.insert("call_book", {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 3600)), "mint": "m",
+                                "symbol": "S", "verdict": "x", "data": json.dumps({
+                                    "t0": now - 3600, "peak_pct": 30, "low_pct": -5, "end_pct": 2.0, "bought": ai["value"] > 50,
+                                    "ai": ai, "feat": {"mcap": 9000, "liq_usd": 5000, "call_score": 55}})})
+        outs.append(tb.boot_rows(db, 2)[0]["bf"])
+    assert tb.vec(outs[0], tb.PRE) == tb.vec(outs[1], tb.PRE)
+
+
+def test_fold_purge_drops_rows_labelled_after_the_test_start():
+    rows = [{"t": 0, "t_label": 7200}, {"t": 100, "t_label": 1900}, {"t": 200, "t_label": 2000}, {"t": 3000, "t_label": 4800}]
+    assert tb._purged(rows, 3) == [1, 2]          # row 0's 2 h outcome was still running at t=3000
+    assert tb._purged(rows, 4) == [0, 1, 2, 3]
+
+
+def test_own_rows_carry_the_30_min_horizon(tmp_path):
+    import json, time
+    db = DB(sqlite_path=str(tmp_path / "r.sqlite3"))
+    now = time.time()
+    db.insert("brain_rows", {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 100)), "mint": "m", "label": "neither",
+                             "data": json.dumps({"t": now - 4000, "label": "neither", "feats": {"bf": {"mcap": 1.0}}})})
+    r = tb.load_rows(db, 2, 100)[0]
+    assert r["horizon"] == "30m" and r["t_label"] == r["t"] + 1800 and r["bf"]["h2"] == 0.0
 
 
 def test_features_survive_string_notes_in_live_data():
@@ -205,3 +238,28 @@ def test_replay_falls_back_to_time_blocks_inside_one_day():
     out = tb.replay(rows, {"n_trees": 10})
     assert len(out["days"]) == 4 and all(k.startswith("block") for k in out["days"])
     assert [v["train_n"] for v in out["days"].values()] == [100, 200, 300, 400]
+
+
+def test_a_rise_after_minute_30_never_turns_neither_into_take():
+    f = cf.CallFollow(db=None)
+    f.called(_tok(), {"signal": "scan"}, now=0)
+    f.anchor("M1pump", 1.0, kind="WATCH", now=0)
+    for t in range(120, 1800, 120):
+        f._label_tick("M1pump", f.recs["M1pump"], 1.02, t)
+    f._label_tick("M1pump", f.recs["M1pump"], 1.50, 1900)   # +50% only after the 30-min window
+    lab = list(f.labels)[-1]
+    assert lab["label"] == "neither"
+
+
+def test_h2_calibration_uses_only_h1_reads(monkeypatch):
+    """No peeking: the calibration that grades H2 is fit on H1's unseen reads only (ChatGPT #8 7645499217)."""
+    rows = _synth(600)
+    seen = []
+    real = tb._platt
+    monkeypatch.setattr(tb, "_platt", lambda p, y: (seen.append(len(p)), real(p, y))[1])
+    tb.fit_all(rows, {**tb.DEFAULTS, "n_trees": 10})
+    n = len(rows)
+    cuts = [int(n * 0.6), int(n * 0.8)]
+    h1 = cuts[1] - cuts[0]
+    assert seen[:2] == [h1, h1]            # per model: H1-only fits grade H2 ...
+    assert max(seen) <= n - cuts[0]       # ... and the live fit uses unseen reads only
