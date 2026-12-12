@@ -20,7 +20,7 @@ def _snap():
 
 def test_features_are_decision_time_and_missing_stays_none():
     f = tb.features(_tok(), _snap(), now=1797000000)
-    assert set(tb.PRE) <= set(f) and not (set(tb.AI) & set(f))
+    assert set(tb.PRE) <= set(f) and not (set(tb.AI) & set(f)) and "hr_cos" in f
     assert f["curve"] == 1.0 and f["eflags"] == 1.0 and f["two_sided"] == 1.0 and f["t30_buyers"] == 6
     assert f["x_authors"] == 3 and f["x_news"] == 1.0 and f["top10"] is None
     g = tb.features(_tok(), _snap(), {"action": "BUY", "value": 60, "p_take": 35, "reasons": {"a": True, "b": False}})
@@ -141,3 +141,13 @@ def test_boot_rows_from_call_book(tmp_path):
     rows = tb.boot_rows(db, 2)
     assert [r["label"] for r in rows] == ["take", "floor", "neither"]   # both-hit left out
     assert rows[0]["boot"] and rows[0]["bf"]["call_score"] == 55 and rows[0]["bf"]["ai_watch"] == 1.0 and rows[0]["ai_buy"]
+
+
+def test_features_survive_string_notes_in_live_data():
+    """Live 03:41Z Dec 12: 'str' object has no attribute 'get' (a note string where a dict was expected)."""
+    snap = {"live_tape": {"live": True, "30s": "no trades", "5m": {"buyers": 3}, "dev": "dev unknown"},
+            "story": {"x": "no X read"}, "note": "re-offer"}
+    tok = _tok(_src={"brain": "n/a", "entry_flags": "x"})
+    f = tb.features(tok, snap)
+    assert f["t5_buyers"] == 3 and f["t30_buyers"] is None and f["x_authors"] is None and f["reoffer"] == 1.0
+    assert tb.features("junk", "junk")["mcap"] is None
