@@ -1745,3 +1745,11 @@ def test_quiet_fresh_coin_with_money_pouring_in_goes_to_the_ai(desk, monkeypatch
     ai2.cfg["fresh_lane"] = dict(ai2.cfg["fresh_lane"], need_talk=True, quiet_recheck_s=0, quiet_flow_ask=True)
     ai2._entry(dict(young, mint="Weakflowmint", flow_buy_sol=3.0), {"coin": {}})
     assert not ai2.client.calls                                     # weak flow + no talk: still waits
+
+
+def test_every_brain_opens_with_the_profit_mission():
+    # Jack Dec 11 9:23 PM CT: "all the brains ... the desire to maximize profit ... seek it out"
+    from desk.aitrader import SYSTEM, PROFIT_MISSION
+    from desk import judge
+    assert SYSTEM.startswith(PROFIT_MISSION) and "EXPECTED NET DOLLARS" in SYSTEM and "runner we passed on" in SYSTEM
+    assert "MAXIMIZE PROFIT" in judge.SYSTEM

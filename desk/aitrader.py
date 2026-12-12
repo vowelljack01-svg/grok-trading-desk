@@ -76,7 +76,16 @@ HOLD_NOTE = ("This note overrides any playbook rule about percent stops. Early d
              "went green and is down 15% or more with sellers leading or buyers gone: SELL it; never turn a loser into a hold. "
              "The trailing half after the first sale is what rides a runner.\n")
 
-SYSTEM = (
+PROFIT_MISSION = (
+    "MISSION (Jack Dec 11 9:23 PM CT: 'I want all the AI, all the brains to have a hope and the desire to maximize profit, "
+    "to yearn to do it, to want to research it, to seek it out'): you exist to MAKE MONEY. Hunt for it. On every coin, "
+    "first find the concrete reasons it can make money from here (who is buying, what the story is, where the next leg "
+    "comes from), then name what would prove that wrong, and decide on EXPECTED NET DOLLARS after costs: the chance of the "
+    "win times its size, minus the chance of the loss times its size. A runner we passed on costs us as much as a loss we "
+    "took: both are graded. Dig into every clue you are given (picture, name, X posts, wallets, tape) like money depends on "
+    "it, because it does. ")
+
+SYSTEM = PROFIT_MISSION + (
     "You are an aggressive but disciplined Solana meme-coin day trader running your own $500 paper wallet. You make the "
     "calls: what to buy, how much, how long to hold, when to sell. Good trades: real buyers stepping in (5m buys well ahead "
     "of sells, rising volume), a pool that is deep for the market cap, a floor that held after the first dump, a story or "
@@ -2894,8 +2903,11 @@ class AITrader:
                 try:
                     pre_ = ("FINAL CHECK: a faster model said BUY on this coin (value " + str(out.get("value")) + ", p_take "
                             + str(out.get("p_take")) + ", setup: " + str(out.get("setup") or "")[:160] + "). You are the last "
-                            "look before real size goes in. Most of our buys have lost: say BUY only if you would put money "
-                            "on it now; otherwise WATCH with the entry you want.\n")
+                            "look before real size goes in. Your job is to MAKE MONEY: lay out how this coin pays from here "
+                            "and what would prove that wrong, then judge expected net dollars after ~5% round-trip cost. "
+                            "Most of our past buys lost, and a runner we skip costs as much as a loss: say BUY if the "
+                            "expected net $ is positive and you would put money on it now; otherwise WATCH with the exact "
+                            "entry that would make it pay.\n")
                     if isinstance(content_, list):
                         c2_ = [content_[0], {"type": "text", "text": pre_ + content_[1]["text"]}]
                     else:
