@@ -176,3 +176,19 @@ def test_walk_forward_replay_uses_only_earlier_days():
     assert d[0]["train_n"] == 300 and d[1]["train_n"] == 600
     assert out["total"]["brain"]["avg_pct"] > out["total"]["all"]["avg_pct"]   # a real signal is found out of sample
     assert out["total"]["ai_real"]["avg_pct"] == 5.0 and out["brain_vs_all_calls"]["diff"] > 0
+
+
+def test_low_support_coin_types_never_get_a_brain_buy():
+    m = tb.fit_all(_synth(600), {"n_trees": 10})
+    tb.STATE["m"] = m
+    try:
+        r = tb.read(_synth(1)[0]["bf"], "pre")
+        assert r["support"] and r["support"] >= 30   # synthetic coins are all the same size
+        tiny = dict(_synth(1)[0]["bf"], mcap=7.5)   # ~$1.8k: never seen
+        r2 = tb.read(tiny, "pre")
+        assert r2["support"] == 0
+        assert tb.brain_buy(dict(r2, rank="top10", ev_pct=3.0)) is None
+        assert tb.brain_buy(dict(r, rank="top10", ev_pct=3.0)) == 6
+        assert "LOW CONFIDENCE" in tb.note(r2)
+    finally:
+        tb.STATE["m"] = None

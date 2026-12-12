@@ -4544,7 +4544,11 @@ class AITrader:
                 tx_ = he_.get("takeover_x")
                 takeover_ = (tx_ is not None and sold_ >= float(tx_) * bought_
                              and sold_ >= float(he_.get("takeover_sol", 1.0)))
-                if not takeover_:
+                t5_ = ((tape_view(self.desk, m) or {}).get("5m") or {})
+                dead_ = (int(t5_.get("buyers") or 0) + int(t5_.get("sellers") or 0)) == 0 and bool(t5_)
+                if dead_:   # a dead coin (no trades in 5 min) has no 'back to even' to wait for (SESAME 04:29Z Dec 12)
+                    log.info("AI_HOLD_EXP_DEAD %s", json.dumps({"symbol": p_.get("symbol"), "mint": m, "pnl_pct": pnl_now_}))
+                if not takeover_ and not dead_:
                     # HOLD-TO-EVEN EXPERIMENT (Jack Dec 11 9:30 AM CT "every trade ... $20, holding for a minute to 5 minutes
                     # ... then a loss. Experiment with trying to get your money back, hold a little bit longer"): an AI sell
                     # on a red trade in its first 20 min is kept as a hold, unless sellers clearly took over (30s SOL sold
