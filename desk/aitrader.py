@@ -2784,6 +2784,14 @@ class AITrader:
             return
         if mode_ == "conviction_hold":
             size_pct = min(size_pct, int(st_cfg.get("max_size_pct", 10)))
+        if (tok.get("stage") == "bonding_curve" and not manual_ and self.cfg.get("curve_min_stake", True)):
+            # CURVE BUYS AT THE MINIMUM STAKE (Grok #8 01:20-01:23Z Dec 12): 161 deduped curve buys sat at a 30-min median of
+            # -20% (graduated -2%), and no feature or pair separated the ones that worked in both halves. Keep buying them
+            # (trade count + labels for p_take / look_hit / brain.* to be graded) at the smallest size only.
+            sp0_ = size_pct
+            size_pct = min(size_pct, int((self.cfg.get("fresh_lane") or {}).get("small_size_pct", 4)))
+            if size_pct < sp0_:
+                tok.setdefault("_src", {})["curve_min_stake"] = sp0_
         tok["_story"] = {"score": ss_, "mode": mode_, "asked": out.get("mode"), "why": str(out.get("story_why") or "")[:200],
                          "late": bool(tok.get("_story_late")), "news": (xs_ or {}).get("news_domains"),
                          "first_post_min_ago": (xs_ or {}).get("first_post_min_ago"), "mcap0": tok.get("mcap")}
