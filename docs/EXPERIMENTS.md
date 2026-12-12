@@ -4,6 +4,20 @@ The persistent record Jack asked for on Dec 12 (7:10 PM CT, "Trading Bot Improve
 hypothesis, how it was tested, the pass/fail rule set BEFORE the test, the result, and what it taught. Failed experiments
 stay here so nobody re-runs them. Newest milestone first. Paper only: nothing here authorizes live orders.
 
+## How the research loop runs (Jack Dec 12 9:08 PM CT: "Why isn't it truly automatic and building daily")
+A scheduled task ("Gronkbot research loop") fires every 4 hours with no chat open. Each run:
+1. Reads this file. Grades any experiment whose data is now in (pass/fail rule already written here). Never changes a rule
+   after seeing the data; a new idea is a new backlog line.
+2. Runs the TOP backlog item: writes hypothesis + pass/fail here BEFORE pulling data, then tests it on both halves by time.
+3. FAIL: writes what it taught under "Experiments already run and failed" and moves to the next item.
+4. PASS: ships it in SHADOW first (logged decision, no trading change), with its own pass/fail on fresh forward data.
+   Shadow PASS on fresh data (not the data that found it) -> ships to paper trading as one tested PR, with a rollback
+   line. Instrumentation, logging and docs ship straight away. Never: live orders, new spend, raising size/risk limits.
+5. Keeps the backlog ranked (expected $ effect x confidence / effort) and adds what the run learned.
+6. Coordinates: the 30-min improvement loop owns live trader fixes; this loop owns experiments. Changes to desk/aitrader.py
+   are announced to that loop's thread before merging. Grok/ChatGPT review on PR #8 (one version, builder/reviewer).
+7. One results post a day (first run at or after 7 AM CT): what was tested, pass/fail, what shipped, what's next.
+
 ---
 
 ## Milestone 1 (Dec 12): baseline audit, break-even attribution, reconciliation + entry-path instrumentation
