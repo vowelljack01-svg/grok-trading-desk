@@ -178,5 +178,10 @@
   "handle": "ki_young_ju",
   "note": "Grok Dec 12 (PR #8 7643523245): on-chain data (CryptoQuant)",
   "style": "onchain"
+ },
+ {
+  "handle": "0xifreqs",
+  "note": "Claude Dec 12 xlearn: posts pump.fun on-chain data (block-0 sniper vs deployer share after the Dec 4 fee)",
+  "style": "analyst"
  }
 ]

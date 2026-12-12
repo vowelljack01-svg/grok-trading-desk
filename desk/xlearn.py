@@ -16,6 +16,7 @@ docs/IDEAS.md reach the AI trader's context (proven_block()).
 The first run happens ~5 min after the first deploy, then daily. Spend: X reads go through the xread monthly cap
 (~$0.15 per 1k posts, ~1-2k posts/day = ~$0.15-0.30/day); one Haiku call per day (a few cents).
 """
+import calendar
 import json
 import logging
 import os
@@ -263,6 +264,18 @@ def proven_block(path=None, cap=15):
             "\n".join(f"- {x}" for x in lines)) if lines else ""
 
 
+def is_due(last_run, now, hour_utc=11):
+    """Due once per day at hour_utc. Keyed on the latest hour_utc mark, not the UTC date: a boot run at 03:46Z used to
+    use up that day's 11Z read (Dec 12, so the 36 followed accounts were never read that day)."""
+    if not last_run:
+        return True
+    g = time.gmtime(now)
+    mark = calendar.timegm((g.tm_year, g.tm_mon, g.tm_mday, int(hour_utc), 0, 0))
+    if now < mark:
+        mark -= 86400
+    return float(last_run) < mark
+
+
 def start(desk):
     c = cfg_of(desk)
     if not c.get("on"):
@@ -274,8 +287,7 @@ def start(desk):
             try:
                 st = desk.db.get_meta("xlearn") or {}
                 now = time.time()
-                due = not st.get("last_run") or time.gmtime(now).tm_hour >= int(c["hour_utc"]) and \
-                    time.strftime("%Y-%m-%d", time.gmtime(float(st.get("last_run") or 0))) != time.strftime("%Y-%m-%d", time.gmtime(now))
+                due = is_due(st.get("last_run"), now, int(c["hour_utc"]))
                 from . import xread
                 if due and xread.enabled() and os.environ.get("ANTHROPIC_API_KEY"):
                     run(desk)

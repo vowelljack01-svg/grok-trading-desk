@@ -233,6 +233,11 @@ Open question for Jack (Grok, under "don't trade less, trade better"): buy low-r
 of WATCH, which keeps trade count and gives realized $ on both arms.
 
 ### Backlog (ranked by expected profit upside, next first)
+- **X1 (from X, docs/IDEAS.md X20261212-2): deployer first-block bag.** Since pump.fun's Dec 4 1% block-0 fee, block-0
+  snipers fell (24.3% -> 17.3% of launches) and deployers' block-0 share rose (8.41% -> 10.69%). Effect: calls whose dev
+  launch bag (dev_bag_sol / dev_pct, bundle_s) is in the top third vs the rest, 2x-before-rug rate and $ at B exits (-35
+  floor, +20 take, 5% cost, rug -99, $20), diff_ci by half. Pass = big dev bag clearly worse on both halves (n>=30/half) ->
+  becomes a weighed feature for the call score / trade brain, never a block. Sent to Grok PR #8 Dec 12.
 - **U1 (hunt): size by forecast sharpness.** Dec 11 AI_LEARNING: top-half p_take coins took +20%-first 47% vs 29% bottom
   half (n71). If that spread holds with a tight interval over more days and in both conditions, more size on the top half
   and less on the bottom adds $ without adding trades. Upside: biggest lever we can see now. Read when AI_LEARNING has
