@@ -31,7 +31,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ACCOUNTS_PATH = os.path.join(HERE, "x_learn_accounts.json")
 IDEAS_DOC = os.path.join(os.path.dirname(HERE), "docs", "IDEAS.md")
 
-DEFAULTS = {"on": True, "hour_utc": 11, "lookback_h": 26, "accounts_max": 60, "discover_keep": 80, "min_faves": 150,
+DEFAULTS = {"on": True, "hour_utc": 11, "lookback_h": 26, "accounts_max": 80, "discover_keep": 80, "min_faves": 50,
             "model": "claude-haiku-5-5", "max_tokens": 6000, "in_usd_per_m": 1.0, "out_usd_per_m": 5.0,
             "posts_per_call": 120, "store_max": 2000,
             "queries": [
@@ -106,11 +106,15 @@ def _post(tw):
 
 
 CA_ONLY = re.compile(r"^\W*(ca\s*[:=]?\s*)?[1-9A-HJ-NP-Za-km-z]{32,44}\W*$", re.I)
+# PROMO (Grok #8 03:34Z: top search authors were mostly promo): multiplier boasts, "bot turned $75 into", TG/referral links
+PROMO = re.compile(r"\b\d{1,4}(\.\d)?\s?x\b.{0,25}\b(call|calls|up|from)\b|\bfrom my call|turned \$?\d+ into|t\.me/|"
+                   r"\bref(erral)?\b.{0,20}(link|code)|use my (link|code)|join (my|our) (tg|telegram|discord)|\bairdrop\b|giveaway",
+                   re.I)
 
 
 def keep_post(p):
     t = p.get("text") or ""
-    return len(t) >= 80 and not CA_ONLY.match(t) and t.count("$") <= 6
+    return len(t) >= 80 and not CA_ONLY.match(t) and t.count("$") <= 6 and not PROMO.search(t)
 
 
 def gather(desk, now=None, search=None, pages=2):
@@ -253,7 +257,9 @@ def proven_block(path=None, cap=15):
     if not m:
         return ""
     lines = [ln.strip()[2:].strip() for ln in m.group(1).splitlines() if ln.strip().startswith("- ")][:cap]
-    return ("\nOUTSIDE IDEAS THAT HELD ON OUR DATA (from traders on X, graded on both halves; weights, not blocks):\n" +
+    return ("\nOUTSIDE IDEAS THAT HELD ON OUR DATA (from traders on X, graded on both halves). They can only add score, size or "
+            "hold time; a warning one can only shrink size or shorten the hold. None is ever a reason to skip, and no X talk is "
+            "never a minus:\n" +
             "\n".join(f"- {x}" for x in lines)) if lines else ""
 
 

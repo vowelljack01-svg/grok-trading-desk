@@ -44,7 +44,7 @@ def test_run_stores_new_ideas_dedupes_and_discovers_accounts(monkeypatch):
                            "data": "have", "topic": "entry", "handles": ["trader1"], "post_ids": ["1"], "strength": 4}],
                 "meta_today": "xmas coins", "learned": "higher lows", "accounts_worth_following": ["trader1"]}
     day = xlearn.run(d, now=1_765_500_000, search=search, call=call)
-    assert day["new_ideas"] == 1 and any("min_faves:150" in q for q in qs)
+    assert day["new_ideas"] == 1 and any("min_faves:50" in q for q in qs)
     st = d.db.meta["xlearn"]
     assert st["ideas"][0]["status"] == "new" and st["ideas"][0]["id"].startswith("X2025")
     assert "trader1" in st["discovered"]
@@ -60,3 +60,10 @@ def test_proven_block_reads_only_the_proven_section(tmp_path):
     assert "first higher low" in out and "not yet" not in out
     p.write_text("# x\n## PROVEN\n(none yet)\n## NEW\n- x\n")
     assert xlearn.proven_block(str(p)) == ""
+
+
+def test_promo_posts_are_dropped():
+    keep = xlearn.keep_post
+    assert not keep({"text": "Bot turned $75 into $4,200 overnight on pump.fun, here is how the entry looked on the chart, wild"})
+    assert not keep({"text": "$PEPE 12x from my call, told you all early, join my TG for the next one t.me/abc stay tuned frens"})
+    assert keep({"text": "I wait for the first higher low after the launch pop and only buy if new wallets keep arriving, then sell into strength"})

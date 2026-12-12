@@ -1,3 +1,182 @@
 [
-  {"handle": "Cupseyy", "note": "Grok Dec 12: top human pump.fun PnL wallet (PANews via Trenchwiki); fast scalper"}
+ {
+  "handle": "Cupseyy",
+  "note": "Grok Dec 12 (PR #8 7643523245): Solana trench scalper; posts live meme trades, entries and exits",
+  "style": "trader"
+ },
+ {
+  "handle": "orangie",
+  "note": "Grok Dec 12 (PR #8 7643523245): Solana meme trader; trade recaps and how-I-trade videos",
+  "style": "trader"
+ },
+ {
+  "handle": "Cented7",
+  "note": "Grok Dec 12 (PR #8 7643523245): high-volume Solana meme trader, public wallet",
+  "style": "trader"
+ },
+ {
+  "handle": "traderpow",
+  "note": "Grok Dec 12 (PR #8 7643523245): meme trader; posts losses as well as wins, sizing",
+  "style": "trader"
+ },
+ {
+  "handle": "gainzy222",
+  "note": "Grok Dec 12 (PR #8 7643523245): meme + perps trader, open about bad entries",
+  "style": "trader"
+ },
+ {
+  "handle": "rasmr_eth",
+  "note": "Grok Dec 12 (PR #8 7643523245): streams live meme trading",
+  "style": "trader"
+ },
+ {
+  "handle": "daumenxyz",
+  "note": "Grok Dec 12 (PR #8 7643523245): Solana meme trader",
+  "style": "trader"
+ },
+ {
+  "handle": "Ga__ke",
+  "note": "Grok Dec 12 (PR #8 7643523245): trench trader; pumpswap/launchpad mechanics",
+  "style": "trader"
+ },
+ {
+  "handle": "Bluntz_Capital",
+  "note": "Grok Dec 12 (PR #8 7643523245): rotates meme bubble to meme bubble",
+  "style": "trader"
+ },
+ {
+  "handle": "KookCapitalLLC",
+  "note": "Grok Dec 12 (PR #8 7643523245): rotations and metas",
+  "style": "trader"
+ },
+ {
+  "handle": "theunipcs",
+  "note": "Grok Dec 12 (PR #8 7643523245): concentrated meme holder; holding through drawdowns",
+  "style": "narrative"
+ },
+ {
+  "handle": "notthreadguy",
+  "note": "Grok Dec 12 (PR #8 7643523245): daily stream on meme and launchpad metas",
+  "style": "narrative"
+ },
+ {
+  "handle": "frankdegods",
+  "note": "Grok Dec 12 (PR #8 7643523245): attention and meme metas",
+  "style": "narrative"
+ },
+ {
+  "handle": "blknoiz06",
+  "note": "Grok Dec 12 (PR #8 7643523245): Ansem: narrative calls with reasons (also shills, low weight)",
+  "style": "narrative"
+ },
+ {
+  "handle": "MustStopMurad",
+  "note": "Grok Dec 12 (PR #8 7643523245): memecoin thesis on community strength",
+  "style": "narrative"
+ },
+ {
+  "handle": "HsakaTrades",
+  "note": "Grok Dec 12 (PR #8 7643523245): short-term flow and positioning",
+  "style": "trader"
+ },
+ {
+  "handle": "CryptoCred",
+  "note": "Grok Dec 12 (PR #8 7643523245): risk, invalidation, TA",
+  "style": "trader"
+ },
+ {
+  "handle": "TheFlowHorse",
+  "note": "Grok Dec 12 (PR #8 7643523245): ex-prop, short-term flow and trend",
+  "style": "trader"
+ },
+ {
+  "handle": "GCRClassic",
+  "note": "Grok Dec 12 (PR #8 7643523245): contrarian sizing and timing",
+  "style": "trader"
+ },
+ {
+  "handle": "Pentosh1",
+  "note": "Grok Dec 12 (PR #8 7643523245): swing setups with levels",
+  "style": "trader"
+ },
+ {
+  "handle": "DaanCrypto",
+  "note": "Grok Dec 12 (PR #8 7643523245): level-based trading",
+  "style": "trader"
+ },
+ {
+  "handle": "ColdBloodShill",
+  "note": "Grok Dec 12 (PR #8 7643523245): trading psychology, not chasing",
+  "style": "trader"
+ },
+ {
+  "handle": "Flowslikeosmo",
+  "note": "Grok Dec 12 (PR #8 7643523245): data research, meme connoisseur",
+  "style": "analyst"
+ },
+ {
+  "handle": "0xNairolf",
+  "note": "Grok Dec 12 (PR #8 7643523245): mechanism threads",
+  "style": "analyst"
+ },
+ {
+  "handle": "0xSisyphus",
+  "note": "Grok Dec 12 (PR #8 7643523245): market structure",
+  "style": "analyst"
+ },
+ {
+  "handle": "CryptoHayes",
+  "note": "Grok Dec 12 (PR #8 7643523245): macro liquidity regime",
+  "style": "analyst"
+ },
+ {
+  "handle": "izebel_eth",
+  "note": "Grok Dec 12 (PR #8 7643523245): trench meta commentary",
+  "style": "analyst"
+ },
+ {
+  "handle": "jijo_exe",
+  "note": "Grok Dec 12 (PR #8 7643523245): token scanner builder",
+  "style": "analyst"
+ },
+ {
+  "handle": "Tree_of_Alpha",
+  "note": "Grok Dec 12 (PR #8 7643523245): news speed, headline trading",
+  "style": "analyst"
+ },
+ {
+  "handle": "bubblemaps",
+  "note": "Grok Dec 12 (PR #8 7643523245): holder clusters, insiders, bundles",
+  "style": "onchain"
+ },
+ {
+  "handle": "zachxbt",
+  "note": "Grok Dec 12 (PR #8 7643523245): rug and scam investigations",
+  "style": "onchain"
+ },
+ {
+  "handle": "lookonchain",
+  "note": "Grok Dec 12 (PR #8 7643523245): smart-money wallet moves",
+  "style": "onchain"
+ },
+ {
+  "handle": "nansen_ai",
+  "note": "Grok Dec 12 (PR #8 7643523245): wallet labels, smart-money flows",
+  "style": "onchain"
+ },
+ {
+  "handle": "EmberCN",
+  "note": "Grok Dec 12 (PR #8 7643523245): on-chain wallet tracking (Chinese)",
+  "style": "onchain"
+ },
+ {
+  "handle": "ai_9684xtpa",
+  "note": "Grok Dec 12 (PR #8 7643523245): on-chain wallet tracking (Chinese)",
+  "style": "onchain"
+ },
+ {
+  "handle": "ki_young_ju",
+  "note": "Grok Dec 12 (PR #8 7643523245): on-chain data (CryptoQuant)",
+  "style": "onchain"
+ }
 ]
