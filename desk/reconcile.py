@@ -155,3 +155,20 @@ def learning_day(labels, day_of, day):
     if b:
         out["buy_n"], out["buy_real"] = len(b), round(sum(b) / len(b) * 100, 1)
     return out
+
+
+def diff_ci(xs, ys, n_boot=2000, seed=7, level=0.90):
+    """EFFECT SIZE WITH ITS UNCERTAINTY (Jack Dec 12 9:13 PM CT: "don't make it that arbitrary, make it nuanced").
+    Mean(xs) - mean(ys) with a bootstrap confidence interval, so an idea is judged by how big its effect is and how sure we
+    are, not by one fixed cutoff. Returns {diff, lo, hi, n_x, n_y, p_better} (p_better = share of resamples where xs
+    beat ys). Small samples give wide intervals on their own; nothing here needs a hand-set minimum n."""
+    import random
+    xs, ys = [float(x) for x in xs], [float(y) for y in ys]
+    if not xs or not ys:
+        return {"diff": None, "lo": None, "hi": None, "n_x": len(xs), "n_y": len(ys), "p_better": None}
+    rnd = random.Random(seed)
+    m = lambda v: sum(v) / len(v)
+    ds = sorted(m([rnd.choice(xs) for _ in xs]) - m([rnd.choice(ys) for _ in ys]) for _ in range(n_boot))
+    a = (1 - level) / 2
+    return {"diff": round(m(xs) - m(ys), 4), "lo": round(ds[int(a * n_boot)], 4), "hi": round(ds[int((1 - a) * n_boot) - 1], 4),
+            "n_x": len(xs), "n_y": len(ys), "p_better": round(sum(1 for d in ds if d > 0) / n_boot, 3)}
