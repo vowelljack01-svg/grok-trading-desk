@@ -200,6 +200,15 @@ be scared ... build conviction ... educated decisions instead of decisions based
   picks n46 -13.8%/call vs all calls n257 -18.1%: +4.3 pts, 90% CI -0.4..+8.8, p_better 0.94. v2's +10 pts (CI 6-14)
   was partly leakage. The picks also counted deploy re-writes of the same call twice, so v4 dedupes call-book rows by
   mint + call time and re-runs.
+- **Replay v4 (05:50Z, deduped):** brain picks n44 -11.1%/call vs all calls n217 -18.6%: +7.4 pts, 90% CI +2.0..+12.6,
+  p_better 0.99 (2 blocks, Dec 11 7-9:49 PM CT). Still negative on the 2 h yardstick. The edge survives the leak fixes.
+- **First leak-free fit (05:48Z, n825, 633 boot):** shadow. Pre H1 top-vs-all +4.3 (CI -1.6..+10.2); H2 -8.7 (CI
+  -14.9..-2.8): on the most recent looks the brain's top 20% did WORSE than average. Pre vs the AI's p_take on paired
+  Brier: -0.034 (CI -0.046..-0.022, AI better; AUC 0.50 vs 0.71). Post = pre exactly: purged folds train almost only on
+  boot rows, which no longer carry AI fields, so there is nothing to learn from the AI's answer yet (call book needs a
+  frozen call-time answer, ai_first). Top split now eflags (entry flags), then age. Earlier "post beats AI" (n24) and
+  the advise status came from the leaky boot inputs. force_live is still on (Jack 9:32 PM CT), so brain buys continue
+  as a tagged paper experiment; read TRADEBRAIN_BOARD brain_buy $ before keeping them.
 
 ### Backlog (ranked by expected profit upside, next first)
 - **U1 (hunt): size by forecast sharpness.** Dec 11 AI_LEARNING: top-half p_take coins took +20%-first 47% vs 29% bottom
