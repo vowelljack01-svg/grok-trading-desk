@@ -26,7 +26,8 @@ from . import callfit, profilefit
 
 log = logging.getLogger("desk.callcut")
 
-FLAG = "callcut_dec12_v1"
+FLAG = "callcut_dec12_v2"   # v2: since Dec 12 00Z so rug tells, meme read and X board have first-half coverage
+SINCE = "2026-12-12T00:00:00Z"
 BAND = (5000.0, 20000.0)
 AGE = (5.0, 180.0)
 HORIZON_S = 3 * 3600.0
@@ -39,7 +40,7 @@ NUM = ("age", "mcap", "liq", "v5", "chg5", "chg1h", "liq_mcap", "v5_mcap", "pace
        "score", "dev_launches", "pace_sol", "early10_hold", "early20_hold", "micro_share", "dup_share", "dev_sold_frac",
        "meme", "x_n", "x_good", "called", "curve")
 QS = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9)
-MIN_N = 40
+MIN_N = 25
 
 
 def _call_info(db, since):
@@ -241,6 +242,8 @@ def search(g):
 
 def run(desk, since=None, rows_iter=None, calls=None):
     t_start = time.time()
+    if since is None and SINCE:
+        since = SINCE
     if since is None:
         since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 4 * 86400))
     if calls is None:
