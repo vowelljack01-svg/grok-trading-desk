@@ -784,6 +784,41 @@ class AITrader:
         for h in [h for h in lg.handlers if isinstance(h, callfollow.EventTap)]:
             lg.removeHandler(h)
         lg.addHandler(callfollow.EventTap(self.follow))
+        try:
+            self._seed_label_backfill()
+        except Exception:
+            log.exception("label backfill seed failed")
+
+    def _seed_label_backfill(self, path=None):
+        """Grok #8 02:10Z Dec 12: first-passage labels (+20 before -35 in 30 min, Gecko 1-min, rugs = floor) for our 438
+        buys Dec 9-11, seeded once as kind=BUY_BACKFILL. Features come from our own closed rows (joined on id). Kept apart
+        from decision-time labels: lookalikes shows them as a separate 'our past buys' line."""
+        import csv
+        if any(r.get("kind") == "BUY_BACKFILL" for r in self.follow.labels):
+            return 0
+        path = path or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "data",
+                                    "label_backfill_438.csv")
+        if not os.path.exists(path):
+            return 0
+        by_id = {r.get("id"): r for r in (self.state.get("closed") or [])}
+        n = 0
+        with open(path, newline="") as fh:
+            for row in csv.DictReader(fh):
+                c = by_id.get(row.get("id"))
+                if not c or row.get("label") not in ("take", "floor", "neither"):
+                    continue
+                t30 = ((c.get("tape0") or {}).get("30s") or {})
+                try:
+                    t = clock.parse(row["entry_utc"]).timestamp()
+                except Exception:
+                    t = 0.0
+                self.follow.labels.appendleft({"mint": c.get("mint"), "symbol": c.get("symbol"), "t": t, "kind": "BUY_BACKFILL",
+                                               "label": row["label"], "feats": self._look_feats(c.get("pair_age_min"), c.get("stage"),
+                                                                                                c.get("mcap0"), c.get("chg5_0"),
+                                                                                                t30.get("sol_bought"), t30.get("sol_sold"))})
+                n += 1
+        log.info("LABEL_BACKFILL %s", json.dumps({"seeded": n}))
+        return n
 
     # ---------------------------------------------------------------- persistence / spend
     def _load(self, k):
@@ -3206,7 +3241,7 @@ class AITrader:
         return {"age": bk(age, (15, 60, 180, 720)), "curve": int(stage == "bonding_curve") if stage else None,
                 "mcap": bk(mcap, (10000, 30000, 100000, 500000)), "chg5": bk(chg5, (0, 15, 40)), "lead": lead}
 
-    def _lookalikes(self, tok, k=30, tape=None):
+    def _lookalikes(self, tok, k=30, tape=None, buys=False):
         """PAST LOOKALIKES (Jack Dec 11 6:34 PM CT "dial in these brains"; ChatGPT review 02:00Z Dec 12): earlier AI looks
         whose coin shape best matches this one, with the exit-independent first-passage label from callfollow.anchor
         (+20% before -35% within 30 min of that look). Unknown labels are left out."""
@@ -3217,6 +3252,8 @@ class AITrader:
         rows, seen = [], set()
         for r in reversed(list(getattr(self.follow, "labels", []) or [])):
             if r.get("label") not in ("take", "floor", "neither") or r.get("mint") == tok.get("mint"):
+                continue
+            if (r.get("kind") == "BUY_BACKFILL") != bool(buys):   # decision-time looks and past fills stay apart
                 continue
             key = (r.get("mint"), int(float(r.get("t") or 0) // 900))   # one label per coin per 15 min
             if key in seen:
@@ -3234,21 +3271,31 @@ class AITrader:
         c = self.cfg.get("lookalikes") or {}
         if not c.get("on", True):
             return None
-        rows = self._lookalikes(tok, int(c.get("k", 30)), tape)
-        if len(rows) < int(c.get("min_n", 8)):
-            return None
-        hit = [r for r in rows if r.get("label") == "take"]
-        flo = [r for r in rows if r.get("label") == "floor"]
-        if isinstance(tok.get("_src"), dict):
-            tok["_src"]["look_n"], tok["_src"]["look_hit"] = len(rows), round(len(hit) / len(rows) * 100)
+        k, mn = int(c.get("k", 30)), int(c.get("min_n", 8))
+        parts = []
         ex = lambda rs: ", ".join(str(r.get("symbol")) for r in rs[:3])
-        return (f"PAST LOOKALIKES (coins with the same age / curve-or-graduated / market cap / 5m move / 30s tape shape "
-                f"when the AI looked at them before, labelled on their own price path for the 30 min after that look, "
-                f"whatever we did): {len(rows)} looks, {len(hit)} went +20% before -35% ({len(hit) / len(rows) * 100:.0f}%), "
-                f"{len(flo)} hit -35% first, the rest neither. "
-                + (f"Went +20: {ex(hit)}. " if hit else "") + (f"Hit -35: {ex(flo)}. " if flo else "")
-                + "This is the same target as p_take: use it as the base rate, then move only for what is clearly "
-                "different about this coin.")
+        rows = self._lookalikes(tok, k, tape)
+        if len(rows) >= mn:
+            hit = [r for r in rows if r.get("label") == "take"]
+            flo = [r for r in rows if r.get("label") == "floor"]
+            if isinstance(tok.get("_src"), dict):
+                tok["_src"]["look_n"], tok["_src"]["look_hit"] = len(rows), round(len(hit) / len(rows) * 100)
+            parts.append(f"{len(rows)} earlier AI looks at coins shaped like this: {len(hit)} went +20% before -35% within "
+                         f"30 min ({len(hit) / len(rows) * 100:.0f}%), {len(flo)} hit -35% first, the rest neither"
+                         + (f" (went +20: {ex(hit)}; hit -35: {ex(flo)})" if hit or flo else ""))
+        brow = self._lookalikes(tok, k, tape, buys=True)
+        if len(brow) >= mn:
+            bh = [r for r in brow if r.get("label") == "take"]
+            bf = [r for r in brow if r.get("label") == "floor"]
+            if isinstance(tok.get("_src"), dict):
+                tok["_src"]["look_buy_n"], tok["_src"]["look_buy_hit"] = len(brow), round(len(bh) / len(brow) * 100)
+            parts.append(f"{len(brow)} of our past BUYS shaped like this (Dec 9-11): {len(bh)} went +20% before -35% "
+                         f"({len(bh) / len(brow) * 100:.0f}%), {len(bf)} hit -35% first")
+        if not parts:
+            return None
+        return ("PAST LOOKALIKES (same age / curve-or-graduated / market cap / 5m move / 30s tape shape; each labelled on "
+                "the coin's own price path for 30 min, whatever we did): " + "; ".join(parts) + ". This is the same "
+                "target as p_take: use it as the base rate, then move only for what is clearly different about this coin.")
 
     def _loss_memory_note(self):
         lm = self.loss_memory()

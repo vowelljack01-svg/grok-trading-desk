@@ -892,7 +892,8 @@ def test_past_lookalikes_note_uses_first_passage_labels(desk, monkeypatch):
                              "feats": ai._look_feats(3.0, "bonding_curve", 5000, 80.0, 0.0, 3.0)})
     tok = dict(COIN, _src={})
     note = ai._lookalikes_note(tok, TAPE)
-    assert note and "10 looks, 3 went +20% before -35% (30%)" in note and "2 hit -35% first" in note
+    assert note and "10 earlier AI looks at coins shaped like this: 3 went +20% before -35% within 30 min (30%)" in note
+    assert "2 hit -35% first" in note
     assert "OTHER" not in note and "U," not in note
     assert tok["_src"]["look_n"] == 10 and tok["_src"]["look_hit"] == 30
     assert "p_take" in A.ENTRY_SCHEMA["required"]
@@ -994,3 +995,29 @@ def test_first_passage_label_edge_cases_from_grok_review():
     cf.tick({}, now=500.0)
     row = cf.labels[-1]
     assert row["label"] == "floor" and row["px0"] == 1.0 and row["src"] == "quote" and row["gap_max_s"] == 60
+
+
+
+def test_label_backfill_seeds_once_and_stays_apart(desk, monkeypatch, tmp_path):
+    # Grok #8 02:10Z Dec 12: 438 historical buy labels seeded as BUY_BACKFILL, joined to our closed rows for features
+    ai = _live_ai(desk, monkeypatch, [])
+    ai.follow.labels.clear()
+    f = tmp_path / "b.csv"
+    lines = ["id,entry_utc,ct_day,held_min,hit20_while_held,label,rug"]
+    ai.state["closed"] = []
+    for i in range(9):
+        ai.state["closed"].append({"id": f"AI-X{i}", "mint": f"bm{i}", "symbol": f"B{i}", "pair_age_min": 90.0,
+                                   "stage": "graduated", "mcap0": 60000, "chg5_0": 4.0,
+                                   "tape0": {"30s": {"sol_bought": 4.0, "sol_sold": 1.0}}})
+        lines.append(f"AI-X{i},2026-12-10T0{i}:00:00Z,2026-12-10,5,0,{'take' if i < 3 else 'floor'},0")
+    lines.append("AI-missing,2026-12-10T00:00:00Z,2026-12-10,5,0,take,0")
+    f.write_text("\n".join(lines) + "\n")
+    assert ai._seed_label_backfill(str(f)) == 9
+    assert ai._seed_label_backfill(str(f)) == 0                                  # once
+    tok = dict(COIN, _src={})
+    note = ai._lookalikes_note(tok, TAPE)
+    assert "9 of our past BUYS shaped like this (Dec 9-11): 3 went +20% before -35% (33%), 6 hit -35% first" in note
+    assert "earlier AI looks" not in note and tok["_src"]["look_buy_hit"] == 33
+    import os
+    real = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(A.__file__))), "docs", "data", "label_backfill_438.csv")
+    assert sum(1 for _ in open(real)) == 439
