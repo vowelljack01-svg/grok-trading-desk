@@ -35,13 +35,14 @@ import urllib.parse
 
 log = logging.getLogger("desk.perpfit")
 
-FLAG = "perpfit_dec12_v3b"   # v3: 240 days, every liquid perp, regime/time/size breakdown of the live set
+FLAG = "perpfit_dec12_v4"   # v4: fades + daily momentum on 240 days (v3b: breakouts red in H1 everywhere)
+# v3b   # v3: 240 days, every liquid perp, regime/time/size breakdown of the live set
 # v2   # v2: neighbours of the wide exit, real Coinbase leverage caps, break4+donch24 combined
 BASE = "https://api.coinbase.com/api/v3/brokerage"
 DAYS = 240
 FEE = 0.0005
 SLIP_MAJOR, SLIP_ALT = 0.0002, 0.0004
-MARGIN, LEV_MAJOR, LEV_ALT, MAX_MARGIN = 60.0, 10.0, 5.0, 1000.0   # study every liquid coin; tag fits = one contract <= $120
+MARGIN, LEV_MAJOR, LEV_ALT, MAX_MARGIN = 60.0, 10.0, 5.0, 120.0   # study every liquid coin; tag fits = one contract <= $120
 RISK_USD = 6.0
 MAJORS = ("BTC", "ETH")
 
@@ -60,11 +61,16 @@ EXITS = {
     "w_s15": {"sl_atr": 1.5, "trail_atr": 3.0, "arm_atr": 2.0, "tp_atr": None, "be_atr": None, "hours": 72},
     "w_s25": {"sl_atr": 2.5, "trail_atr": 3.0, "arm_atr": 2.0, "tp_atr": None, "be_atr": None, "hours": 72},
     "w_48h": {"sl_atr": 2.0, "trail_atr": 3.0, "arm_atr": 2.0, "tp_atr": None, "be_atr": None, "hours": 48},
+    "mr":    {"sl_atr": 1.5, "trail_atr": None, "arm_atr": None, "tp_atr": 1.5, "be_atr": None, "hours": 12},
+    "mr2":   {"sl_atr": 2.0, "trail_atr": None, "arm_atr": None, "tp_atr": 1.0, "be_atr": None, "hours": 8},
+    "mr3":   {"sl_atr": 1.5, "trail_atr": None, "arm_atr": None, "tp_atr": 2.5, "be_atr": None, "hours": 24},
+    "day":   {"sl_atr": 10.0, "trail_atr": None, "arm_atr": None, "tp_atr": None, "be_atr": None, "hours": 24},
+    "day3":  {"sl_atr": 10.0, "trail_atr": None, "arm_atr": None, "tp_atr": None, "be_atr": None, "hours": 72},
     "w_120": {"sl_atr": 2.0, "trail_atr": 3.0, "arm_atr": 2.0, "tp_atr": None, "be_atr": None, "hours": 120},
 }
-ENTRIES = ("break4", "break4v12", "break4v2", "break4v0", "donch12", "donch24", "donch48", "combo")
-FILTERS = ("t1h",)
-RUN_EXITS = ("cur", "wide", "w_a1")
+ENTRIES = ("combo", "fade4", "stretch", "stretch_rng", "stretch3", "tsmom20", "tsmom5")
+FILTERS = ("any",)
+RUN_EXITS = ("wide", "mr", "mr2", "mr3", "day", "day3")
 
 
 # ---------------------------------------------------------------- bars + indicators
@@ -148,6 +154,30 @@ def signals(h1, entry, ctx):
             elif c < lo and h1[i - 1][4] >= lo:
                 side = -1
             stop = abs(c - (hi + lo) / 2)
+        elif entry == "fade4":
+            # breakout FADE: a 4-bar range break on 1.5x volume, traded the other way (breaks failed in v3)
+            rng = h1[i - 4:i]
+            hi, lo = max(x[2] for x in rng), min(x[3] for x in rng)
+            vols = [x[5] for x in h1[i - 20:i]]
+            avg = sum(vols) / len(vols)
+            if avg and b[5] >= 1.5 * avg:
+                side = -1 if c > hi else (1 if c < lo else 0)
+            stop = ctx["atr"][i]
+        elif entry in ("stretch", "stretch_rng", "stretch3"):
+            # STRETCH FADE: close k ATR away from the 1h EMA20 -> bet on the snap back
+            a = ctx["atr"][i]
+            k = 3.0 if entry == "stretch3" else 2.5
+            if a and abs(c - e20[i]) >= k * a:
+                side = -1 if c > e20[i] else 1
+                if entry == "stretch_rng" and abs(e20[i] - e50[i]) >= 0.5 * a:
+                    side = 0
+            stop = a
+        elif entry in ("tsmom20", "tsmom5"):
+            # DAILY MOMENTUM: at each UTC day close, hold the direction of the last N days' return for a day
+            n = 480 if entry == "tsmom20" else 120
+            if (b[0] + 3600) % 86400 == 0 and i >= n:
+                side = 1 if c > h1[i - n][4] else -1
+            stop = None
         elif entry == "pullback":
             a = ctx["atr"][i]
             touch = 0.3 * a
@@ -395,9 +425,35 @@ def run(desk, get=None, markets=None):
         g["v"] = key
         rows.append(g)
         log.info("PERPFIT_ROW %s", json.dumps(g))
+    # NULL BAR (v4): the same grid on each coin's own 15m bars in shuffled order (same volatility, no trends or
+    # snap-backs). With ~40 variants some look green by luck; a real edge has to beat the best of the shuffled runs.
+    import random
+    null_best = {}
+    for seed in (1, 2):
+        rnd = random.Random(seed)
+        sh = {}
+        for c, bars in data.items():
+            if len(bars) < 200:
+                continue
+            rel = [(b[1] / b[4], b[2] / b[4], b[3] / b[4], b[4] / p[4], b[5]) for p, b in zip(bars, bars[1:])]
+            rnd.shuffle(rel)
+            px, out = bars[0][4], []
+            for b, r in zip(bars[1:], rel):
+                px *= r[3]
+                out.append([b[0], px * r[0], px * r[1], px * r[2], px, r[4]])
+            sh[c] = out
+        nres = backtest(sh, {c: markets[c].get("funding") for c in uni}, {c: markets[c].get("lot") for c in uni},
+                        max_lev={c: markets[c].get("max_lev") for c in uni}, exits=RUN_EXITS)
+        for key, trades in nres.items():
+            g = grade([x for x in trades if x["t"] >= t0], t0, t1)
+            if g["n1"] >= 15 and g["n2"] >= 15:
+                null_best[key] = max(null_best.get(key, -99), min(g["h1"], g["h2"]))
+    log.info("PERPFIT_NULL %s", json.dumps(dict(sorted(null_best.items(), key=lambda kv: -kv[1])[:15])))
+    for r in rows:
+        r["null"] = null_best.get(r["v"])
     good = [r for r in rows if r["n1"] >= 15 and r["n2"] >= 15 and (r["h1"] or 0) > 0 and (r["h2"] or 0) > 0]
     good.sort(key=lambda r: -min(r["h1"], r["h2"]))
-    log.info("PERPFIT_TOP %s", json.dumps([{k: r[k] for k in ("v", "n", "h1", "h2", "q", "tot", "dd", "win")} for r in good[:15]]))
+    log.info("PERPFIT_TOP %s", json.dumps([{k: r.get(k) for k in ("v", "n", "h1", "h2", "q", "tot", "dd", "win", "null")} for r in good[:15]]))
     # coin + side detail for the top 3, so a result carried by one coin is visible
     for r in good[:3]:
         by = {}
@@ -406,7 +462,7 @@ def run(desk, get=None, markets=None):
                 k = f"{x['coin']}{'L' if x['side'] > 0 else 'S'}"
                 by[k] = round(by.get(k, 0) + x["net"], 2)
         log.info("PERPFIT_DETAIL %s", json.dumps({"v": r["v"], "by": by}))
-    for live in ("combo|t1h|wide", "combo|t1h|w_a1"):
+    for live in [r["v"] for r in sorted(rows, key=lambda r: -(r["tot"] or 0))[:3]]:
         tr = [x for x in res.get(live, []) if x["t"] >= t0]
         for tag in ("vol", "utc", "wkend", "volx", "trend", "side", "fits", "maj", "coin"):
             vals = sorted({(x["coin"] if tag == "coin" else x["tags"][tag]) for x in tr})
