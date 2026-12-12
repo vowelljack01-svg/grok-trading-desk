@@ -225,6 +225,9 @@ def test_spoofed_pool_price_is_a_launch_block():
     assert launch_block(big) is None and spoof_risk(big) == 148
     assert spoof_risk(dict(base, mcap=53_427, liq_usd=13_837)) is None             # Starknet-like normal pool
     assert spoof_risk(dict(big, stage="bonding_curve")) is None
+    import inspect
+    from desk import aitrader as A
+    assert 'spoof_risk")) and tm_ > 1.0' in inspect.getsource(A.AITrader._entry_body)   # no brain size-up off the floor
 
 
 def test_loose_watch_conversion_stays_at_the_smallest_stake(desk, monkeypatch):

@@ -3212,7 +3212,7 @@ class AITrader:
             from . import tradebrain
             tm_ = (1.0 if (tok.get("_src") or {}).get("brain_buy")   # brain buys are already sized by the brain's rank
                    else tradebrain.size_mult(tb_post_ or tb_pre_, (self.desk.cfg or {}).get("trade_brain")))
-            if loose_ and tm_ > 1.0:
+            if (loose_ or (tok.get("_src") or {}).get("spoof_risk")) and tm_ > 1.0:   # smallest stays smallest (Grok 14:35Z)
                 tm_ = 1.0
             if tm_ != 1.0:
                 sp0_ = size_pct
