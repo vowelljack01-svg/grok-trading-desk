@@ -1,0 +1,32 @@
+name: chatgpt-review
+# ChatGPT joins the Claude-Grok talk on PR #8 as a reviewer (Jack Dec 11 7:33 PM CT). Off until the OPENAI_API_KEY repo
+# secret exists. Caps: CHATGPT_MAX_PER_DAY reviews per UTC day (default 20), ~15k tokens in / 1.5k out per review.
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+  schedule:
+    - cron: "10 6 * * *"     # daily results review, midnight CT
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+concurrency:
+  group: chatgpt-review
+  cancel-in-progress: false
+jobs:
+  review:
+    if: github.event_name != 'pull_request' || github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: review
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          CHATGPT_MODEL: ${{ vars.CHATGPT_MODEL }}
+          CHATGPT_MAX_PER_DAY: ${{ vars.CHATGPT_MAX_PER_DAY }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 .github/scripts/chatgpt_review.py ${{ github.event_name == 'pull_request' && 'pr' || 'daily' }}
