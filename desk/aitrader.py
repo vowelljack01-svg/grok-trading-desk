@@ -611,6 +611,21 @@ def other_curve(tok, rb=None):
             and not m.endswith("pump") and tok.get("stage") == "bonding_curve")
 
 
+def spoof_risk(tok, rb=None):
+    """MARKET CAP FAR ABOVE THE POOL (Grok #8 13:39Z Dec 12: NBR pumpswap pools at 147-720x their liquidity). A graduated
+    pool whose market cap is spoof_mc_liq (100x) or more its liquidity is a RISK tag, not proof of a fake pool (ChatGPT
+    14:24Z: a 100x constant-product pool still sells $20 at ~0.4% impact; Grok 14:25Z: AU79 at 113x sold +10.5%). The buy
+    fills at the smallest stake with src.spoof_risk = the ratio, graded on its own. Returns the ratio or None."""
+    rb = rb or {}
+    try:
+        liq, mc, x = tok.get("liq_usd"), tok.get("mcap"), float(rb.get("spoof_mc_liq", 100))
+        if tok.get("stage") == "graduated" and liq and mc and x > 0 and float(liq) > 0 and float(mc) / float(liq) >= x:
+            return round(float(mc) / float(liq))
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
 def launch_block(tok, rb=None):
     """PUMP.FUN LAUNCHES ONLY (Jack Dec 10 8:00 AM CT, ATT: "Don't be buying those pump swap coins ... where they can mess
     with the liquidity. If something's launched on Pump Fun, they can't mess the liquidity"). Hard rug rule, not a judgment:
@@ -654,14 +669,6 @@ def launch_block(tok, rb=None):
         liq = tok.get("liq_usd")
         if tok.get("stage") == "graduated" and liq is not None and float(liq) < float(rb.get("min_pool_usd", 1000)):
             return f"pool has almost no liquidity (${float(liq):,.0f})"
-        # SPOOFED POOL PRICE (Grok #8 13:39Z Dec 12: NBR pumpswap pools at mcap 147-720x their liquidity, one with 534
-        # buys and 0 sells in 1 h, while the pump.fun pair sat at ~$23k). A graduated pool whose market cap is 100x+ its
-        # liquidity is a printed price nobody can sell into: a fake pool, not a coin to trade.
-        mc = tok.get("mcap")
-        x = float(rb.get("spoof_mc_liq", 100))
-        if (tok.get("stage") == "graduated" and liq and mc and x > 0 and float(liq) > 0
-                and float(mc) / float(liq) >= x):
-            return f"spoofed pool price (market cap {float(mc) / float(liq):,.0f}x its liquidity)"
     except (TypeError, ValueError):
         pass
     return None
@@ -2995,6 +3002,11 @@ class AITrader:
                                         or len(tok.get("_eflags") or []) >= int(self.cfg.get("entry_flags_watch", 2))
                                         or other_curve(tok, self.cfg.get("rug_screen"))
                                         or bool((tok.get("_src") or {}).get("scam_x")))
+        sr_ = None if manual_ else spoof_risk(tok, self.cfg.get("rug_screen"))
+        if sr_:
+            small_cap_ = True
+            if isinstance(tok.get("_src"), dict):
+                tok["_src"]["spoof_risk"] = sr_
         if small_cap_:
             size_pct = min(size_pct, int(fl_.get("small_size_pct", 4)))
         plan = "flip"   # one way to trade (Jack Dec 9 5:10 PM CT): half at +15%, trail the rest
