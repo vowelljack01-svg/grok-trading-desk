@@ -35,7 +35,8 @@ import urllib.parse
 
 log = logging.getLogger("desk.perpfit")
 
-FLAG = "perpfit_dec12_v4"   # v4: fades + daily momentum on 240 days (v3b: breakouts red in H1 everywhere)
+FLAG = "perpfit_dec12_v4b"   # v4b: drawdown in close order (ChatGPT #8 review)
+# v4   # v4: fades + daily momentum on 240 days (v3b: breakouts red in H1 everywhere)
 # v3b   # v3: 240 days, every liquid perp, regime/time/size breakdown of the live set
 # v2   # v2: neighbours of the wide exit, real Coinbase leverage caps, break4+donch24 combined
 BASE = "https://api.coinbase.com/api/v3/brokerage"
@@ -336,7 +337,7 @@ def backtest(data, funding, lots, entries=ENTRIES, filters=FILTERS, exits=tuple(
                                 "trend": "strong" if gap >= 1.5 else ("mid" if gap >= 0.5 else "weak"),
                                 "side": "L" if side > 0 else "S", "fits": "y" if need <= 120 else "n",
                                 "maj": "y" if major else "n"}
-                        lst.append({"coin": coin, "t": t_entry, "side": side, "net": net, "why": why, "h": hours,
+                        lst.append({"coin": coin, "t": t_entry, "side": side, "net": net, "why": why, "h": hours, "t_exit": t_exit,
                                     "net_r": net_r, "tags": tags})
                         busy_until = t_exit
     return res
@@ -352,7 +353,9 @@ def grade(trades, t0, t1):
     h2 = [x for x in trades if x["t"] >= mid]
     qs = [pt([x for x in trades if t0 + j * q <= x["t"] < t0 + (j + 1) * q]) for j in range(4)]
     eq, peak, dd = 0.0, 0.0, 0.0
-    for x in sorted(trades, key=lambda x: x["t"]):
+    # REALIZED drawdown in CLOSE order (ChatGPT #8 review Dec 12): sorting by entry time let overlapping trades hide
+    # losses behind later-opened winners. Open-trade (mark-to-market) swings are not included.
+    for x in sorted(trades, key=lambda x: x.get("t_exit", x["t"])):
         eq += x["net"]; peak = max(peak, eq); dd = max(dd, peak - eq)
     return {"n": len(trades), "tot": round(sum(x["net"] for x in trades), 2), "pt": pt(trades), "h1": pt(h1), "h2": pt(h2),
             "n1": len(h1), "n2": len(h2), "q": qs, "win": round(100 * sum(x["net"] > 0 for x in trades) / len(trades)) if trades else None,
