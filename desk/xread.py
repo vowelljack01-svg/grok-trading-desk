@@ -5,9 +5,11 @@ Paid callers count; what matters is other people showing up next to them.
 Reads twitterapi.io advanced search (Jack's account; key in env TWITTERAPI_KEY, never in code or logs). Score input only, no
 gate. Spend cap: xread.monthly_usd (default $50, Jack approved Dec 11 6:29 AM CT) at ~$0.15 per 1k tweets; cached per mint 10 min.
 """
+import collections
 import json
 import logging
 import os
+import re
 import threading
 import time
 import urllib.parse
@@ -20,6 +22,47 @@ USD_PER_TWEET = 0.15 / 1000
 _CACHE = {}
 _LOCK = threading.Lock()
 _SPEND = {"month": None, "tweets": 0}
+
+# X SOURCE LEDGER (Jack Dec 11 8:13 PM CT: "just research X really hard"): every author we read on a coin, with their first
+# post time, followers and whether the post looks like a caller template. The call follow attaches it to the finished call
+# (call_book x_src) and desk/xsources.py grades each author by what the coin did after the call.
+SEEN = collections.OrderedDict()   # mint -> {handle: [first_ts, followers, template]}
+SEEN_MAX = 5000
+TEMPLATE = re.compile(r"\bCA\s*[:=]|\bcontract\b|\b\d{1,4}\s?x\b|incoming|join (my|our|the)\b|t\.me/|\bgem\b|\bape\b|"
+                      r"send(ing)? it|\bcalled\b|\bmy call\b|\balpha\b|\bnfa\b|\bdyor\b|\blfg\b|🚀|💎", re.I)
+
+
+def _remember(mint, tweets):
+    """Merge the authors of one read into SEEN[mint]. Retweets credit the original author (raid waves aren't sources)."""
+    try:
+        with _LOCK:
+            cur = SEEN.pop(mint, None) or {}
+            for tw in tweets or []:
+                o = tw.get("retweeted_tweet") or tw
+                au = o.get("author") or {}
+                a = au.get("userName") or au.get("id")
+                ts = _ts(o.get("createdAt"))
+                if not a or ts is None:
+                    continue
+                tpl = bool(TEMPLATE.search(str(o.get("text") or "")))
+                old = cur.get(a)
+                if old is None or ts < old[0]:
+                    cur[a] = [ts, au.get("followers"), tpl if old is None or ts < old[0] else old[2]]
+                elif old[1] is None and au.get("followers") is not None:
+                    old[1] = au.get("followers")
+            SEEN[mint] = cur
+            while len(SEEN) > SEEN_MAX:
+                SEEN.popitem(last=False)
+    except Exception:
+        log.exception("x source remember failed")
+
+
+def sources_for(mint, t0, cap=25):
+    """[[handle, minutes vs t0 (negative = before), followers, template], ...] oldest first, for the call book."""
+    with _LOCK:
+        cur = dict(SEEN.get(mint) or {})
+    rows = sorted(cur.items(), key=lambda kv: kv[1][0])[:cap]
+    return [[a, round((v[0] - t0) / 60, 1), v[1], bool(v[2])] for a, v in rows]
 
 
 
@@ -172,6 +215,7 @@ def early_authors(mint, since_ts, cfg=None, fetch=None, now=None, until_ts=None)
     except Exception as e:
         log.info("x read %s failed: %s", mint[:8], getattr(e, "code", e))
         return None
+    _remember(mint, tweets)
     if fetch is None:
         _charge(max(len(tweets), pages))   # at least one unit per page requested
     window_covered = not (d or {}).get("has_next_page")

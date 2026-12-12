@@ -308,6 +308,13 @@ class CallFollow:
                      "end_pct": r["last"] if r.get("last_t") else None, "calls": r.get("calls"), "n_px": r.get("n_px", 0), "fate": r.get("fate"),
                      "fates": r.get("fates"), "ai": r.get("ai"), "meme_first": r.get("meme_first"), "meme_max": r.get("meme_max"), "bought": r.get("bought"), "pnl_pct": r.get("pnl_pct"),
                      "after_exit_hi": r.get("after_exit_hi"), "after_exit": r.get("after_exit"), "exit_why": r.get("exit_why")}
+                try:   # X SOURCE LEDGER (desk/xsources.py): who posted this coin on X, and when vs the call
+                    from . import xread
+                    xs = xread.sources_for(m, r["t0"])
+                    if xs:
+                        g["x_src"] = xs
+                except Exception:
+                    pass
                 if self.day.get("day") != _ct_day(now):
                     self.day = {"day": _ct_day(now), "n": 0, "verdicts": {}}
                 self.day["n"] += 1
@@ -339,6 +346,13 @@ class CallFollow:
         with self.lock:
             d = dict(self.day, following=len(self.recs))
         log.info("CALL_FOLLOW_DAY %s", json.dumps(d, default=str))
+        if self.db is not None and now - getattr(self, "_xsrc_log", 0.0) >= 6 * 3600:
+            self._xsrc_log = now
+            try:
+                from . import xsources
+                xsources.log_board(self.db, now=now)
+            except Exception:
+                log.exception("x source board failed")
 
     def _persist(self, now):
         if self.db is None or now - self._saved < 60:
