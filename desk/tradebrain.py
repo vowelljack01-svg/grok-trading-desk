@@ -59,7 +59,9 @@ PRE = ("mcap", "liq", "liq_mcap", "v5", "v1h", "v5_mcap", "v5_pace", "chg5", "ch
        "live", "t30_b", "t30_s", "t30_buyers", "t30_sellers", "t5_b", "t5_s", "t5_buyers", "t5_sellers", "t5_net", "new10",
        "new_ratio", "last_trade_s", "pool_sol", "dev_bought", "dev_sold_tok", "dev_sold", "dev_net", "dev_out", "dev_absorb",
        "dev_since_sell", "surge30", "two_sided", "pnl_ring", "other_pad",
-       "eflags", "reoffer", "watched", "x_heat", "x_authors", "x_posts", "x_first_min", "x_news")
+       "eflags", "reoffer", "watched", "x_heat", "x_authors", "x_posts", "x_first_min", "x_news", "h2")
+# h2 = 1 on boot rows (call book, 2 h path label), 0 on our own 30-min first-passage looks and on every live read, so the
+# trees keep the two horizons apart instead of mixing them (ChatGPT review #8 7645499217).
 # hour of day is recorded (hr_sin/hr_cos) but not learned yet: with ~2 days of data it was the top split (first live fit
 # 03:40Z Dec 12), i.e. it learned "which session" rather than "which coin". Add it back once a week of looks exists.
 AI = ("ai_buy", "ai_watch", "ai_value", "ai_p_take", "ai_meme", "ai_story", "ai_reasons", "ai_size")
@@ -147,7 +149,7 @@ def features(tok, snap=None, out=None, now=None):
          "x_heat": _f(x.get("heat")) if not isinstance(x.get("heat"), str) else None, "x_authors": _f(x.get("authors")),
          "x_posts": _f(x.get("posts")), "x_first_min": _f(x.get("first_post_min_ago")),
          "x_news": float(len(x.get("news_domains") or [])) if x and isinstance(x.get("news_domains") or [], (list, tuple)) else None,
-         "hr_sin": math.sin(hr / 24 * 2 * math.pi), "hr_cos": math.cos(hr / 24 * 2 * math.pi)}
+         "hr_sin": math.sin(hr / 24 * 2 * math.pi), "hr_cos": math.cos(hr / 24 * 2 * math.pi), "h2": 0.0}
     if out:
         a = str(out.get("action") or "").upper()
         rs = out.get("reasons") if isinstance(out.get("reasons"), dict) else None
@@ -177,6 +179,14 @@ def label_ev(row, c=None):
 
 
 # ------------------------------------------------------------------ fitting (pure functions; run in a child process)
+def _purged(rows, cut):
+    """Indexes of rows[:cut] whose label was available before rows[cut]'s decision time (overlapping windows purged)."""
+    if cut >= len(rows):
+        return list(range(cut))
+    t_test = rows[cut]["t"]
+    return [i for i in range(cut) if float(rows[i].get("t_label") or rows[i]["t"]) <= t_test]
+
+
 def _platt(p, y):
     """Calibrate raw tree odds on unseen predictions: y ~ sigmoid(a*logit(p)+b), a few Newton steps."""
     z = [math.log(max(min(q, 1 - 1e-4), 1e-4) / (1 - max(min(q, 1 - 1e-4), 1e-4))) for q in p]
@@ -260,13 +270,19 @@ def fit_all(rows, c):
         X = [vec(r["bf"], names) for r in rows]
         oos = {"take": [], "floor": []}
         for a, b in ((0, 1), (1, 2)):
+            # PURGE: only rows whose label was known before the first test row's decision time train this fold
+            tr = _purged(rows, cuts[a])
             for tgt, y in (("take", yt), ("floor", yf)):
-                m = gbt.fit(X[:cuts[a]], y[:cuts[a]], **kw)
+                m = gbt.fit([X[i] for i in tr], [y[i] for i in tr], **kw)
                 oos[tgt].extend(gbt.predict(m, x) for x in X[cuts[a]:cuts[b]])
         ys_t, ys_f = yt[cuts[0]:], yf[cuts[0]:]
+        h0 = cuts[1] - cuts[0]
+        # CALIBRATION WITHOUT PEEKING: H2 is calibrated by a Platt fit on H1's unseen reads only; H1 (nothing earlier) is
+        # graded raw. The live calibration below uses all unseen reads, but it never grades itself.
+        c1t, c1f = _platt(oos["take"][:h0], ys_t[:h0]), _platt(oos["floor"][:h0], ys_f[:h0])
+        pt = oos["take"][:h0] + [_cal(p, c1t) for p in oos["take"][h0:]]
+        pf = oos["floor"][:h0] + [_cal(p, c1f) for p in oos["floor"][h0:]]
         cal_t, cal_f = _platt(oos["take"], ys_t), _platt(oos["floor"], ys_f)
-        pt = [_cal(p, cal_t) for p in oos["take"]]
-        pf = [_cal(p, cal_f) for p in oos["floor"]]
         evp = [20 * a_ - 35 * b_ + (1 - a_ - b_) * neither_mean - c["cost_pct"] for a_, b_ in zip(pt, pf)]
         evo = evr[cuts[0]:]
         h = cuts[1] - cuts[0]
@@ -489,7 +505,9 @@ def load_rows(db, days, max_rows):
             continue
         fe = d.get("feats") or {}
         bf = fe.get("bf") or {}
-        out.append({"t": float(d.get("t") or 0), "label": d["label"], "end_pct": d.get("end_pct"), "bf": bf,
+        t_ = float(d.get("t") or 0)
+        out.append({"t": t_, "t_label": t_ + 60 * float(d.get("res_min") or 30), "horizon": "30m", "target": "fp20_35_v1",
+                    "label": d["label"], "end_pct": d.get("end_pct"), "bf": dict(bf, h2=0.0),
                     "ai_p_take": d.get("p_take"), "ai_buy": str(d.get("kind") or "").upper() == "BUY",
                     "tb_pre": fe.get("tb_pre"), "tb_post": fe.get("tb_post")})
     out.sort(key=lambda r: r["t"])
@@ -500,7 +518,7 @@ def boot_rows(db, days, c=None):
     """BOOTSTRAP from the call book (every followed call since Dec 11, with its call-time facts and 2 h path) so the brain
     can work before its own looks pile up. Horizon is the call book's 2 h, not 30 min: take = +20% and never -35%,
     floor = -35% and never +20%, both hit = left out (order unknown), else neither with the end move. Only the facts the
-    call book has (pool, volume, moves, flow, holders, tells, call score, the AI's first answer); the rest stay missing.
+    call book has at call time (pool, volume, moves, flow, holders, tells, call score); the rest stay missing.
     Rows are marked boot and dropped as soon as the brain's own labelled looks are enough."""
     c = {**CFG, **(c or {})}
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - days * 86400))
@@ -520,20 +538,18 @@ def boot_rows(db, days, c=None):
             continue
         lab = "take" if up else "floor" if dn else "neither"
         tok = dict(fe, _src={"call_score": fe.get("call_score")})
-        ai = d.get("ai") if isinstance(d.get("ai"), dict) else {}
-        out_ = None
-        if ai.get("action"):
-            out_ = {"action": str(ai.get("action")).upper(), "value": ai.get("value"), "meme_score": ai.get("meme"),
-                    "story_score": ai.get("story")}
-        bf = features(tok, None, out_, now=t0)
-        out.append({"t": t0, "label": lab, "end_pct": d.get("end_pct"), "bf": bf, "ai_p_take": None,
+        # call-time facts only (ChatGPT review #8 7645499217): the call book's 'ai' and 'bought' are overwritten by later
+        # answers, so they never become inputs here; 'bought' stays only as a comparison group in the replay.
+        bf = dict(features(tok, None, None, now=t0), h2=1.0)
+        out.append({"t": t0, "t_label": t0 + 7200, "horizon": "2h", "target": "boot_callbook_v1",
+                    "label": lab, "end_pct": d.get("end_pct"), "bf": bf, "ai_p_take": None,
                     "ai_buy": bool(d.get("bought")), "boot": True, "pnl_pct": _f(d.get("pnl_pct")),
                     "symbol": d.get("symbol")})
     out.sort(key=lambda r: r["t"])
     return out
 
 
-REPLAY_FLAG = "tradebrain_replay_v2"
+REPLAY_FLAG = "tradebrain_replay_v3"
 
 
 def replay(rows, c=None):
@@ -561,13 +577,15 @@ def replay(rows, c=None):
     out = {"days": {}, "note": "walk-forward: each day read by a brain fit only on earlier days"}
     tot = {"brain": [], "ai_yard": [], "ai_real": [], "all": [], "combo": [], "ai_sized": []}
     for i, d in enumerate(order):
-        train = [r for dd in order[:i] for r in days[dd]]
         test = days[d]
+        t_first = min(r["t"] for r in test) if test else 0
+        # purge: an earlier call whose 2 h outcome was still running at this block's first decision stays out
+        train = [r for dd in order[:i] for r in days[dd] if float(r.get("t_label") or r["t"]) <= t_first]
         if len(train) < int(c.get("replay_min_train_block", 100)) or not test:
             continue
         ml = max(20, min(80, len(train) // 60))
         kw = {"n_trees": c["n_trees"], "depth": c["depth"], "lr": c["lr"], "min_leaf": ml}
-        X = [vec(r["bf"], POST) for r in train]
+        X = [vec(r["bf"], PRE) for r in train]
         mt = gbt.fit(X, [1 if r["label"] == "take" else 0 for r in train], **kw)
         mf = gbt.fit(X, [1 if r["label"] == "floor" else 0 for r in train], **kw)
         tr_ev = sorted(20 * gbt.predict(mt, x) - 35 * gbt.predict(mf, x) for x in X)
@@ -576,7 +594,7 @@ def replay(rows, c=None):
         rec = {"train_n": len(train), "calls": len(test), "brain": [], "ai_yard": [], "ai_real": [], "all": [], "combo": [],
                "ai_sized": [], "picks": []}
         for r in test:
-            x = vec(r["bf"], POST)
+            x = vec(r["bf"], PRE)
             pt, pf = gbt.predict(mt, x), gbt.predict(mf, x)
             ev = 20 * pt - 35 * pf
             y = label_ev(r, c)
