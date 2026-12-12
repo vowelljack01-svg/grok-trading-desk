@@ -80,6 +80,8 @@ class Desk:
                 callbrain.start(self, (self.cfg.get("call_bot") or {}).get("brain"))   # self-learning call brain (Jack Dec 11 6:35 PM CT)
                 from . import callfit
                 callfit.start_once(self)   # one-time call-score fit on real call moments (Jack Dec 11 2:31 PM CT)
+                from . import xbackfill
+                xbackfill.start_once(self)   # one-time X source backfill on past calls (Jack Dec 11 8:13 PM CT "research X really hard")
             except Exception as e:
                 log.warning("hold check start failed: %s", e)
         from .roundguard import RoundGuard

@@ -13,7 +13,7 @@ class _DB:
             self.rows.append(dict(row, id=len(self.rows) + 1))
 
     def query(self, q, args=()):
-        return [r for r in self.rows if r["ts"] >= args[0]]
+        return [r for r in self.rows if not args or r["ts"] >= args[0]]
 
     def get_meta(self, k, default=None):
         return default
@@ -72,3 +72,29 @@ def test_call_book_carries_x_src_and_board_grades_by_half():
 
 def test_board_empty_without_rows():
     assert xsources.board(_DB(), now=1_700_000_000)["calls"] == 0
+
+
+def test_backfill_picks_runners_and_controls_and_writes_x_src():
+    from desk import xbackfill
+    xread.SEEN.clear()
+    db = _DB()
+    t = 1_700_000_000
+    for i in range(6):
+        d = {"mint": f"B{i}", "t0": t + i * 100, "age0": 5, "mcap0": 9000 if i != 5 else 500000,
+             "peak_pct": 150 if i < 2 else 10, "low_pct": -10, "verdict": "big_miss" if i < 2 else "pass_ok"}
+        db.rows.append({"id": i + 1, "ts": "2023-11-14T22:%02d:00Z" % i, "data": json.dumps(d)})
+    db.execute = lambda q, a: [r.update(data=a[0]) for r in db.rows if r["id"] == a[1]]
+    picked = xbackfill.pick([(r["id"], json.loads(r["data"])) for r in db.rows], cap=10)
+    assert {d["mint"] for _, d in picked} == {"B0", "B1", "B2", "B3", "B4"}   # B5 is outside the mcap band
+
+    def read(m, since, until):
+        xread._remember(m, [_tw("early_" + m, since + 600)])
+
+    class D:
+        pass
+    desk = D()
+    desk.db, desk.cfg = db, {}
+    db.get_meta = lambda k, default=None: None
+    xbackfill.run(desk, cap=10, pause_s=0, read=read)
+    got = {json.loads(r["data"])["mint"]: json.loads(r["data"]).get("x_src") for r in db.rows}
+    assert got["B0"][0][0] == "early_B0" and got["B5"] is None
