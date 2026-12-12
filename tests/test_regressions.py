@@ -17,6 +17,7 @@ KNOWN_FAKES = {"AI-call-8H6a-1796930770", "AI-BITPE-4y9v-1796953299", "AI-AU79-C
 
 # bug class -> the test(s) that keep it dead (module, function)
 BUG_CLASSES = {
+    "call_book stored only the LATEST AI answer, so replays read a later BUY as a call-time input (ChatGPT 05:34Z)": [("tests.test_regressions", "test_call_follow_freezes_the_first_ai_answer")],
     "deploy overlap: two containers took the same audit_log seq and the new one crashed on SERVICE_START (05:05Z Dec 12)": [("tests.test_regressions", "test_audit_append_retries_when_another_process_took_the_seq")],
     "a finished CALL_FOLLOW record stayed in the saved state up to 60 s and was logged again after a deploy (research loop 05:16Z)": [("tests.test_regressions", "test_call_follow_finish_saves_at_once_so_a_restart_never_relogs")],
     "lookalike base rate for p_take counted +20 only while we held, so early sells read as misses (ChatGPT review)": [("tests.test_pipeline", "test_first_passage_label_ignores_when_our_position_exited")],
@@ -303,3 +304,17 @@ def test_audit_append_retries_when_another_process_took_the_seq():
     db = _DB()
     h = logger.AuditLog(db).append("LOGGER", "SERVICE_START", None, {"paper": True})
     assert [r["seq"] for r in db.rows] == [1, 2] and db.rows[-1]["hash"] == h
+
+
+def test_call_follow_freezes_the_first_ai_answer():
+    # trade brain / ChatGPT 05:34Z: call_book's `ai` is the LATEST answer; the first one is frozen with its time
+    from desk import callfollow
+    cf = callfollow.CallFollow(None)
+    cf.called({"mint": "F1", "symbol": "F", "price_usd": 1.0}, {}, now=__import__("time").time())
+    cf.event("AI_WATCH", {"mint": "F1", "value": 20, "reason": "wait"})
+    cf.event("AI_OPEN", {"mint": "F1", "value": 95, "why": "go"})
+    r = cf.recs["F1"]
+    assert r["ai"]["value"] == 95 and r["ai_first"]["value"] == 20 and r["ai_first"]["action"] == "watch"
+    assert r["ai_first"]["t"] > 0 and r["ai_first"]["since_call_s"] >= 0
+    g = cf.finish([], now=r["t0"] + cf.follow_s + 1)[0]
+    assert g["ai_first"]["value"] == 20 and g["ai"]["value"] == 95

@@ -220,6 +220,10 @@ class CallFollow:
                 r["bought"] = True
                 r["ai"] = {"action": "buy", "value": d.get("value"), "meme": d.get("meme_score"), "why": str(d.get("why") or "")[:200],
                            "setup": str(d.get("setup") or "")[:120]}
+            if name in ("AI_SKIP", "AI_WATCH", "AI_LOW_CONVICTION", "AI_OPEN") and r.get("ai") and not r.get("ai_first"):
+                # FROZEN FIRST ANSWER (ChatGPT 05:34Z / trade brain): `ai` is overwritten by later answers, so the first one
+                # is kept with its own time; a model may use it only from ai_first.t on
+                r["ai_first"] = dict(r["ai"], t=round(time.time(), 1), since_call_s=round(time.time() - float(r.get("t0") or time.time()), 1))
             elif name == "AI_CLOSE":
                 r["exit_px"] = d.get("exit_px") or r.get("exit_px")
                 # HOLD LONGER? (Jack Dec 10 6:20 PM CT "Are we not holding long enough?"): after every sell, the coin's
@@ -323,7 +327,7 @@ class CallFollow:
                      "stage": r.get("stage"), "age0": r.get("age0"), "mcap0": r.get("mcap0"), "peak_pct": r["hi"],
                      "peak_min": r["hi_min"], "peak_mcap": r.get("hi_mcap"), "low_pct": r["lo"],
                      "end_pct": r["last"] if r.get("last_t") else None, "calls": r.get("calls"), "n_px": r.get("n_px", 0), "fate": r.get("fate"),
-                     "fates": r.get("fates"), "ai": r.get("ai"), "meme_first": r.get("meme_first"), "meme_max": r.get("meme_max"), "bought": r.get("bought"), "pnl_pct": r.get("pnl_pct"),
+                     "fates": r.get("fates"), "ai": r.get("ai"), "ai_first": r.get("ai_first"), "meme_first": r.get("meme_first"), "meme_max": r.get("meme_max"), "bought": r.get("bought"), "pnl_pct": r.get("pnl_pct"),
                      "after_exit_hi": r.get("after_exit_hi"), "after_exit": r.get("after_exit"), "exit_why": r.get("exit_why")}
                 try:   # X SOURCE LEDGER (desk/xsources.py): who posted this coin on X, and when vs the call
                     from . import xread
