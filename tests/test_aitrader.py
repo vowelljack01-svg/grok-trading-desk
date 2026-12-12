@@ -1773,3 +1773,27 @@ def test_brain_buy_when_ai_skips_and_the_learned_brain_reads_strong(desk, monkey
     p = ai.state["open"]["AIm1nt"]
     assert p["src"]["brain_buy"] == "top10" and p["src"]["tbrain"]["post"]["rank"] == "top10"
     assert "OUR LEARNED BRAIN" in json.dumps(ai.client.calls[0]["messages"])   # the AI saw the brain's read
+
+
+def test_entry_tells_log_range_buyers_and_x_recaps():
+    # Grok #8 03:52Z Dec 12: log the never-green candidate tells on every AI trade (log only)
+    import time as _t
+    from desk.aitrader import entry_tells
+
+    class Led:
+        def __init__(self):
+            now = _t.time()
+            self.mints = {"M1": {"flow": [(now - 5, True, 1.0, "w1"), (now - 4, True, 1.0, "w1"), (now - 3, True, 0.5, "w2"),
+                                          (now - 2, False, 0.2, "w3")],
+                                 "bars": [[1, 1.0, 1.2, 0.9, 1.1], [2, 1.1, 1.5, 1.0, 1.4]]}}
+    class SM:
+        led = Led()
+        lock = None
+    class D:
+        smart = SM()
+    t = entry_tells(D(), {"mint": "M1", "price_usd": 1.45}, {"total_holders": 120, "top10_pct": 31},
+                    {"buyers_10m": 10, "fresh_wallets": 4, "flagged_wallets": 2, "smart_wallets": 0},
+                    {"texts": ["$Calypsius $18K → $361K mcap 20.1x gain", "nice art"]})
+    assert t["holders"] == 120 and t["top10_pct"] == 31
+    assert t["buys_30s"] == 3 and t["buyers_30s_unique"] == 2
+    assert t["range2m_pos"] == 0.92 and t["fresh_share"] == 0.4 and t["x_recap_late"] == 1
