@@ -21,7 +21,7 @@ from . import prerun
 
 log = logging.getLogger("desk.profilefit")
 
-FLAG = "profilefit_dec12_v1"
+FLAG = "profilefit_dec12_v2"   # v2: also books coins that left the scan at their last read (bound on the -99 rule)
 BAND = (5000.0, 20000.0)
 SOL_USD = 57.0
 SUPPLY_FRAC = 0.0075
@@ -40,7 +40,8 @@ def _cost_pct(r, size_usd):
     return 1.25 + 0.5 + min(imp, 25.0)
 
 
-def sim(L, i, size_usd, dca=None, floor=-40.0, take=30.0, frac=0.5, trail=None, max_min=120.0, end_t=None):
+def sim(L, i, size_usd, dca=None, floor=-40.0, take=30.0, frac=0.5, trail=None, max_min=120.0, end_t=None,
+        gone_last=False):
     """$ P&L of one trade. dca=None: full size at the entry read; dca=-20: half at entry, half at the first read
     <= -20% (floor then -40% from the average). Partial sell `frac` at +take vs the average (filled at the
     take level, never above the read); the rest rides with the floor, an optional trail off the high, 2 h max."""
@@ -95,7 +96,7 @@ def sim(L, i, size_usd, dca=None, floor=-40.0, take=30.0, frac=0.5, trail=None, 
             break
     if held > 0:
         gone = end_t is not None and L[-1]["t"] - t0 < max_min * 60 and end_t - L[-1]["t"] > 900
-        p = avg * 0.01 if gone else last["px"]
+        p = avg * 0.01 if (gone and not gone_last) else last["px"]
         v = val(p)
         booked += v * (1 - _cost_pct(last, max(v, 1.0)) / 100)
     spent = sum(u * (1 + c_in / 100) for _, u in legs)
@@ -170,6 +171,7 @@ def evaluate(entries, exit_kw, end_t, days, cache=None):
         if cache is not None and k in cache:
             return cache[k]
         v = sim(e["L"], e["i"], e["size"], end_t=end_t, **exit_kw)
+        v = (v[0], v[1], sim(e["L"], e["i"], e["size"], end_t=end_t, gone_last=True, **exit_kw)[0])
         if cache is not None:
             cache[k] = v
         return v
@@ -179,7 +181,13 @@ def evaluate(entries, exit_kw, end_t, days, cache=None):
         res = [one(e) for e in part]
         allp += res
         out[name] = _stats([r[0] for r in res], [r[1] for r in res])
+        if res:
+            out[name]["per_tr_gone_last"] = round(sum(r[2] for r in res) / len(res), 2)
+            out[name]["gone"] = sum(r[2] - r[0] > 1e-6 for r in res)
     out["ALL"] = _stats([r[0] for r in allp], [r[1] for r in allp])
+    if allp:
+        out["ALL"]["per_tr_gone_last"] = round(sum(r[2] for r in allp) / len(allp), 2)
+        out["ALL"]["gone"] = sum(r[2] - r[0] > 1e-6 for r in allp)
     out["per_day"] = round(len(entries) / days, 1) if days else None
     out["usd_day"] = round(out["ALL"].get("tot", 0) / days, 1) if days else None
     return out
@@ -256,13 +264,17 @@ def run(desk, since="2026-12-08T00:00:00+00:00", closed=None, rows_iter=None):
             time.sleep(0)
             res = evaluate(ents, ex, end_t, d, cache=caches[xi])
             worst = min(res[h].get("per_tr", -99) for h in ("H1", "H2", "HO"))
-            row = {"set": sname, "exit": ex, "res": res, "worst": worst, "green": _green(res)}
+            worst_gl = min(res[h].get("per_tr_gone_last", -99) for h in ("H1", "H2", "HO"))
+            row = {"set": sname, "exit": ex, "res": res, "worst": worst, "worst_gone_last": worst_gl,
+                   "green": _green(res)}
             top.append(row)
             if ex == JACK:
                 log.info("PROFILE_ROW %s", json.dumps(row))
     top.sort(key=lambda r: -r["worst"])
-    for r in top[:20]:
+    for r in top[:10]:
         log.info("PROFILE_TOP %s", json.dumps(r))
+    for r in sorted(top, key=lambda r: -r["worst_gone_last"])[:10]:
+        log.info("PROFILE_TOP_GONELAST %s", json.dumps(r))
     good = [r for r in top if r["green"]]
     log.info("PROFILE_DONE %s", json.dumps({"cells": len(top), "green_all3": len(good),
                                             "secs": round(time.time() - t_start, 1)}))
