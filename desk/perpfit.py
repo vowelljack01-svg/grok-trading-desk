@@ -35,7 +35,7 @@ import urllib.parse
 
 log = logging.getLogger("desk.perpfit")
 
-FLAG = "perpfit_dec12_v3"   # v3: 240 days, every liquid perp, regime/time/size breakdown of the live set
+FLAG = "perpfit_dec12_v3b"   # v3: 240 days, every liquid perp, regime/time/size breakdown of the live set
 # v2   # v2: neighbours of the wide exit, real Coinbase leverage caps, break4+donch24 combined
 BASE = "https://api.coinbase.com/api/v3/brokerage"
 DAYS = 240
@@ -340,7 +340,7 @@ def fetch(get, pid, days=DAYS):
     now = int(time.time())
     end, start0, bars = now - now % 900, now - days * 86400, {}
     while end > start0:
-        st = max(start0, end - 300 * 900)
+        st = max(start0, end - 340 * 900)
         q = {"start": st, "end": end, "granularity": "FIFTEEN_MINUTE"}
         try:
             r = get(f"{BASE}/market/products/{pid}/candles?{urllib.parse.urlencode(q)}")
@@ -356,7 +356,7 @@ def fetch(get, pid, days=DAYS):
             except (KeyError, TypeError, ValueError):
                 continue
         end = st
-        time.sleep(0.15)
+        time.sleep(0.3)   # 4 coins in parallel -> ~8 requests/s, under Coinbase's public limit
         if not c and bars:
             break
     return sorted(bars.values())
@@ -378,9 +378,10 @@ def run(desk, get=None, markets=None):
             uni.append(c)
     uni = uni[:30]
     log.info("PERPFIT_START %s", json.dumps({"flag": FLAG, "coins": uni, "days": DAYS}))
-    data = {}
-    for c in uni:
-        data[c] = fetch(get, markets[c]["pid"])
+    # FAST PULL (Dec 12): other threads deploy every few minutes and a one-coin-at-a-time pull (~10 min) never finished
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(4) as ex:
+        data = dict(zip(uni, ex.map(lambda c: fetch(get, markets[c]["pid"]), uni)))
     t0 = min((b[0] for v in data.values() for b in v[:1]), default=0)
     t1 = max((b[0] for v in data.values() for b in v[-1:]), default=0)
     t0 += 60 * 3600   # warm-up for the 1h EMA50 etc.
@@ -422,7 +423,7 @@ def run(desk, get=None, markets=None):
     return rows
 
 
-def start_once(desk, delay_s=90.0):
+def start_once(desk, delay_s=20.0):
     try:
         if desk.db.get_meta(FLAG):
             return None
