@@ -1237,6 +1237,13 @@ class AITrader:
             mc = (float(run_px) * 1e9 * sol) if (run_px and sol) else None
             if mc is not None and mc < min_mc:
                 continue
+            # JUNK RUNNER (wake 07:01Z Dec 12: '6aaa...' +929%, peak mcap $304M on 3.97M SOL volume): a bonding-curve coin
+            # graduates near ~$90k and the whole curve holds ~85 SOL, so a 'curve runner' past coverage_max_mcap or
+            # coverage_max_vol_sol is a mis-scaled quote/decimals feed, not a missed runner
+            if ((mc is not None and mc > float(self.cfg.get("coverage_max_mcap", 2_000_000)))
+                    or float(vol or 0) > float(self.cfg.get("coverage_max_vol_sol", 100_000))):
+                self.cov_day["junk"] = self.cov_day.get("junk", 0) + 1
+                continue
             ct = called.get(m)
             k = "never" if ct is None else "early" if ct <= run_t else "late"
             if (run_t - (lo_t or run_t)) / 60 >= cmin:

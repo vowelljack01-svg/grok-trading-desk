@@ -1602,6 +1602,7 @@ def test_coverage_splits_stream_runners_into_called_early_late_never(desk, monke
     run("FLATpump", 1e-7, 1.5e-7)     # +50%: not a runner
     run("TINYpump", 1e-9, 4e-9)       # runner but peak mcap ~$600: noise
     run("FASTpump", 1e-7, 9e-7, dt=60)   # +800% in 1 min: a launch pop, never callable
+    run("JUNKpump", 2e-4, 2e-3)          # wake 07:01Z Dec 12: '$304M curve runner' = mis-scaled feed, not a miss
     sm = type("SM", (), {})()
     sm.led, sm.lock, sm.sol_usd = led, threading.RLock(), 150.0
     ai.desk.smart = sm
@@ -1611,6 +1612,7 @@ def test_coverage_splits_stream_runners_into_called_early_late_never(desk, monke
     assert [r["mint"] for r in out["early"]] == ["EARLYpump"] and [r["mint"] for r in out["late"]] == ["LATEpump"]
     assert sorted(r["mint"] for r in out["never"]) == ["FASTpump", "NEVERpump"]
     assert ai.cov_day["runners"] == 4 and ai.coverage_check(now=t0 + 1900) is None   # every 30 min only
+    assert ai.cov_day["junk"] == 1
     assert ai.cov_day["callable"] == 3 and ai.cov_day["callable_never"] == 1   # FASTpump is not callable
 
 
