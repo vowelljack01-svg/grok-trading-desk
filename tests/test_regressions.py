@@ -17,6 +17,7 @@ KNOWN_FAKES = {"AI-call-8H6a-1796930770", "AI-BITPE-4y9v-1796953299", "AI-AU79-C
 
 # bug class -> the test(s) that keep it dead (module, function)
 BUG_CLASSES = {
+    "a finished CALL_FOLLOW record stayed in the saved state up to 60 s and was logged again after a deploy (research loop 05:16Z)": [("tests.test_regressions", "test_call_follow_finish_saves_at_once_so_a_restart_never_relogs")],
     "lookalike base rate for p_take counted +20 only while we held, so early sells read as misses (ChatGPT review)": [("tests.test_pipeline", "test_first_passage_label_ignores_when_our_position_exited")],
     "a heuristic rug close flag or an out-of-window event set a label, and 3 early quotes then 27 min unseen read as neither (ChatGPT 04:31Z)": [("tests.test_pipeline", "test_label_is_exit_invariant_and_needs_coverage")],
     "quoted curve converted with impossible reserves (millions of SOL) would book fake prices/flow": [("tests.test_regressions", "test_quoted_curve_with_impossible_reserves_is_skipped")],
@@ -249,3 +250,30 @@ def test_quoted_curve_with_impossible_reserves_is_skipped():
     sm.sol_usd, sm._quote_usd = 100.0, {"BTC": 100000.0}
     ev = {"quote_mint": wbtc, "q_amt": 10**8, "vq": 10**14, "rq": 10**13, "vtr": 10**15, "mint": "X"}
     assert not sm._quoted_to_sol(ev) and ev.get("px") is None
+
+
+def test_call_follow_finish_saves_at_once_so_a_restart_never_relogs():
+    # research loop 05:16Z Dec 12: doge64 CALL_FOLLOW logged 3x around deploys (finished record still in the saved state)
+    from desk import callfollow
+
+    class _DB:
+        def __init__(self):
+            self.meta = {}
+
+        def get_meta(self, k):
+            return self.meta.get(k)
+
+        def set_meta(self, k, v):
+            self.meta[k] = __import__("json").loads(__import__("json").dumps(v, default=str))
+
+        def insert(self, *a, **k):
+            pass
+
+    db = _DB()
+    cf = callfollow.CallFollow(db)
+    cf.called({"mint": "D1", "symbol": "D", "price_usd": 1.0}, {}, now=1000.0)
+    cf.tick({"D1": {"price_usd": 1.1}}, now=1030.0)          # saved with the record open
+    assert "D1" in (db.meta["call_follow"]["recs"])
+    assert len(cf.finish([], now=1000.0 + cf.follow_s + 5)) == 1
+    again = callfollow.CallFollow(db)                         # a deploy right after the finish
+    assert again.finish([], now=1000.0 + cf.follow_s + 20) == []
