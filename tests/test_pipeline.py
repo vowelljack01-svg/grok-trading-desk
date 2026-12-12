@@ -333,8 +333,8 @@ def test_loss_memory_kills_a_shape_that_lost_in_both_halves(desk, monkeypatch):
     for i in range(12):
         rows.append({"mint": f"T{i}pump", "closed_at": (base + timedelta(minutes=2 * i)).isoformat(), "pnl_usd": -2.0,
                      "src": {"signal": "watch_entry", "watch40": 42, "playbook": 3}})
-    for i in range(12):
-        rows.append({"mint": f"G{i}pump", "closed_at": (base + timedelta(minutes=2 * i + 1)).isoformat(), "pnl_usd": 1.0,
+    for i in range(24):
+        rows.append({"mint": f"G{i}pump", "closed_at": (base + timedelta(minutes=i + 0.5)).isoformat(), "pnl_usd": 1.0,
                      "src": {"signal": "watch_entry", "two_sided": True, "playbook": 3}})
     ai.state["closed"] = rows
     lm = ai.loss_memory()

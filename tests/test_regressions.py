@@ -185,9 +185,9 @@ def test_loss_memory_only_kills_shapes_worse_than_the_rest(desk, monkeypatch):
     ai = _ai(desk, monkeypatch, [])
     base = clock.now() - timedelta(hours=3)
     rows = []
-    for i in range(24):      # everything red; two_sided no worse than the rest, watch40 much worse
+    for i in range(48):      # everything red; two_sided no worse than the rest, watch40 much worse
         src = {"two_sided": True} if i % 2 else {}
-        rows.append({"mint": f"R{i}", "closed_at": (base + timedelta(minutes=i)).isoformat(), "pnl_usd": -1.5, "src": src})
+        rows.append({"mint": f"R{i}", "closed_at": (base + timedelta(seconds=15 * i + 5)).isoformat(), "pnl_usd": -1.5, "src": src})
     for i in range(12):
         rows.append({"mint": f"W{i}", "closed_at": (base + timedelta(minutes=i, seconds=30)).isoformat(),
                      "pnl_usd": -4.0, "src": {"watch40": 42}})
@@ -209,7 +209,7 @@ def test_loss_memory_needs_real_controls_in_both_halves(desk, monkeypatch):
     lm = ai.loss_memory()
     assert "two_sided" not in lm["killed"] and lm["stats"]["two_sided"]["controls"] == [0, 0]
     late = [{"mint": f"C{i}", "closed_at": (base + timedelta(minutes=30 + i)).isoformat(), "pnl_usd": 1.0, "src": {}}
-            for i in range(5)]
+            for i in range(12)]
     ai.state["closed"] = every + late                      # controls only in the second half
     ai._lossmem = None
     assert "two_sided" not in ai.loss_memory()["killed"]
