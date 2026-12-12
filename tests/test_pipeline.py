@@ -898,3 +898,31 @@ def test_past_lookalikes_note_gives_the_real_hit_rate(desk, monkeypatch):
     assert "p_take" in A.ENTRY_SCHEMA["required"]
     ai.state["closed"] = rows[:3]
     assert ai._lookalikes_note(dict(COIN), TAPE) is None                      # too few lookalikes = no note
+
+
+def _final_on(ai):
+    ai.cfg["final_check"] = dict(A.DEFAULTS["final_check"], on=True)
+
+
+def test_final_check_sonnet_confirms_or_vetoes_a_buy(desk, monkeypatch):
+    # Jack Dec 11 6:37 PM CT "Yes": Sonnet 5.5 on the final buy decisions only (+~$2/day, own budget)
+    buy = {"action": "BUY", "value": 55, "setup": "held floor, buyers back", "story_score": 40, "mode": "flip", "size_pct": 5,
+           "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x", "p_take": 40}
+    watch = dict(buy, action="WATCH", value=38, p_take=20, watch_for="higher low", reason="sellers ahead")
+    ai = _live_ai(desk, monkeypatch, [dict(buy), dict(buy)])
+    _final_on(ai)
+    ai._entry(dict(COIN, _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
+    p = ai.state["open"][COIN["mint"]]
+    assert p["src"]["final"]["action"] == "BUY" and p["src"]["final"]["haiku"]["value"] == 55
+    assert ai.client.calls[1]["model"] == "claude-sonnet-5-5" and ai.client.calls[0]["model"] == "claude-haiku-5-5"
+    assert ai.spend["final"]["day_calls"] == 1 and ai.spend.get("day_calls", 0) == 1   # Sonnet booked apart from Haiku
+    ai2 = _live_ai(desk, monkeypatch, [dict(buy), dict(watch)])
+    _final_on(ai2)
+    ai2._entry(dict(COIN, mint="Veto1coin11pump", _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
+    assert "Veto1coin11pump" not in ai2.state["open"] and "Veto1coin11pump" in ai2.state["watch"] and ai2.pipe.get("out:final_veto") == 1
+    ai3 = _live_ai(desk, monkeypatch, [dict(buy)])
+    _final_on(ai3)
+    ai3.spend["final"] = {"day": __import__("time").strftime("%Y-%m-%d", __import__("time").gmtime()), "day_usd": 9.0,
+                          "month": __import__("time").strftime("%Y-%m", __import__("time").gmtime()), "usd": 9.0}
+    ai3._entry(dict(COIN, mint="Cap1coin11pump", _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
+    assert "Cap1coin11pump" in ai3.state["open"] and ai3.pipe.get("final_over_cap") == 1     # over budget = Haiku decides
