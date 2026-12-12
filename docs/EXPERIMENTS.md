@@ -34,8 +34,16 @@ interval, says "flat or worse" (not "we only have 2 days"). Then feeding it matu
 What learns today: the call brain (refits on matured call outcomes, #396), the AI's lookalike memory (#395), the live loss
 memory (#349).
 
-**Failed ideas** are written up with what they taught. The backlog is ranked by expected $ effect x how sure we are /
-effort. Coordination: the 30-min improvement loop owns live trader fixes; this loop owns experiments; changes to
+**Hunt for profit, not just fix losses** (Jack Dec 12 9:23 PM CT: every brain should "yearn" to maximize profit, "research
+it, seek it out"). Every working run spends real effort on the upside: where money was available and we didn't take it.
+Hunting grounds: runners we never called or skipped (CALL_FOLLOW big_miss/miss, COVERAGE), the trades that did run after
+our buy (what they had in common, how much more was there), setups and coin types we don't trade yet, sizing up where the
+forecast is genuinely sharp (the top half of p_take takes ~47% vs ~29% bottom on Dec 11), and other markets the desk can
+paper-trade. Each hunt names the $ it could add if it holds, and goes through the same evidence rules.
+**The backlog is ranked by expected profit upside** ($/day it could add if true x how likely it is true, minus effort),
+not by how bad a loss looks.
+
+**Failed ideas** are written up with what they taught. Coordination: the 30-min improvement loop owns live trader fixes; this loop owns experiments; changes to
 desk/aitrader.py are announced to that loop's thread first. Grok/ChatGPT review shipped versions on PR #8.
 **Posting:** one results message a day (first look at or after 7 AM CT), plus a post when something notable happens.
 
@@ -158,7 +166,16 @@ higher than the call is not what kills trades; buying at or below the call loses
 (NOT a result, it was not pre-registered): fast buys (< 15 min after the call) lost more in both halves -> B6, to be tested
 on fresh data only. Caveat: market caps at call and buy may come from different sources.
 
-### Backlog (ranked, next first)
+### Backlog (ranked by expected profit upside, next first)
+- **U1 (hunt): size by forecast sharpness.** Dec 11 AI_LEARNING: top-half p_take coins took +20%-first 47% vs 29% bottom
+  half (n71). If that spread holds with a tight interval over more days and in both conditions, more size on the top half
+  and less on the bottom adds $ without adding trades. Upside: biggest lever we can see now. Read when AI_LEARNING has
+  ~3x Dec 11's labels.
+- **U2 (hunt): what the runners we held had in common.** 22 buys ran +50% after entry (+$64) and 137 ran +15-50%: compare
+  them to dead entries on everything logged at the buy (diff_ci per feature, by condition). Upside: finds the buy we want
+  more of, instead of only the one to avoid.
+- **U3 (hunt): missed runners.** CALL_FOLLOW big_miss/miss and COVERAGE never-called runners: which were callable (minutes
+  of runway after the call) and what the AI said about them. Upside: profit we never had a chance at.
 - **B7 (next): are BUY answers right on the coin's own path?** From CALL_LABEL (#413, +20% before -35% within 30 min of
   the AI's answer, exit-independent). Effect: BUY take rate minus WATCH/SKIP take rate (diff_ci), by half and by
   condition (curve/graduated, young/old). Decision: if BUY clearly beats the rest while our trades on the same coins lose,
