@@ -1902,3 +1902,33 @@ def test_g1_path_marks_a_real_watch40_conversion(desk, monkeypatch, caplog):
     ev = _gate_events(caplog)
     assert ev and ev[-1]["path"] == "watch40" and ev[-1]["ai_action"] == "WATCH" and ev[-1]["action_after"] == "BUY"
     assert src["grad_gate_path"] == "watch40"
+
+
+def test_g1_half_is_decided_per_look_not_from_a_stale_flag(desk, monkeypatch):
+    """ChatGPT #8 7654452560: a top-half re-look after a low-half look still sized at half."""
+    from desk import tradebrain as tb
+
+    n_ = [0]
+
+    def look(rank, src, mode="half", on=True):
+        n_[0] += 1
+        mint = "AIm1nt%d" % n_[0]   # the desk keeps earlier opens; what carries over between looks is the src dict
+        monkeypatch.setattr(tb, "read", _low_read(rank))
+        ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "plan": "scalp", "reason": "crowd"}])
+        ai.cfg["final_check"] = {"on": False}
+        ai.cfg["grad_brain_gate_mode"] = mode
+        ai.cfg["grad_brain_gate"] = on
+        ai._entry(dict(TOK, mint=mint, _src=src), {"coin": {}})
+        return ai.state["open"].get(mint)
+
+    src = {"signal": "scan_x"}
+    p = look("bottom30", src)
+    assert p["src"]["grad_gate_half"] is True and p["size_pct"] == 2
+    p = look("upper", src)   # same coin re-looked, now top half: flag cleared, no half size
+    assert "grad_gate_half" not in p["src"] and p["src"].get("tbrain_size", [4, 4])[1] != 2
+    for mode, on in (("watch", True), ("half", False)):   # watch mode / gate off never halve, stale flag cleared
+        src = {"signal": "scan_x", "grad_gate_half": True}
+        p = look("bottom30", src, mode, on)
+        assert "grad_gate_half" not in src
+        if p is not None:
+            assert "grad_gate_half" not in p["src"]
