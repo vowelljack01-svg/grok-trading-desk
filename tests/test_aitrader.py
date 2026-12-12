@@ -1796,4 +1796,4 @@ def test_entry_tells_log_range_buyers_and_x_recaps():
                     {"texts": ["$Calypsius $18K → $361K mcap 20.1x gain", "nice art"]})
     assert t["holders"] == 120 and t["top10_pct"] == 31
     assert t["buys_30s"] == 3 and t["buyers_30s_unique"] == 2
-    assert t["range2m_pos"] == 0.92 and t["fresh_share"] == 0.4 and t["x_recap_late"] == 1
+    assert t["range2m_pos"] == 0.83 and t["fresh_share"] == 0.4 and t["x_recap_late"] == 1   # last close 1.4 in 0.9-1.5
