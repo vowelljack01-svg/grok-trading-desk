@@ -17,6 +17,7 @@ KNOWN_FAKES = {"AI-call-8H6a-1796930770", "AI-BITPE-4y9v-1796953299", "AI-AU79-C
 
 # bug class -> the test(s) that keep it dead (module, function)
 BUG_CLASSES = {
+    "deploy overlap: two containers took the same audit_log seq and the new one crashed on SERVICE_START (05:05Z Dec 12)": [("tests.test_regressions", "test_audit_append_retries_when_another_process_took_the_seq")],
     "a finished CALL_FOLLOW record stayed in the saved state up to 60 s and was logged again after a deploy (research loop 05:16Z)": [("tests.test_regressions", "test_call_follow_finish_saves_at_once_so_a_restart_never_relogs")],
     "lookalike base rate for p_take counted +20 only while we held, so early sells read as misses (ChatGPT review)": [("tests.test_pipeline", "test_first_passage_label_ignores_when_our_position_exited")],
     "a heuristic rug close flag or an out-of-window event set a label, and 3 early quotes then 27 min unseen read as neither (ChatGPT 04:31Z)": [("tests.test_pipeline", "test_label_is_exit_invariant_and_needs_coverage")],
@@ -277,3 +278,28 @@ def test_call_follow_finish_saves_at_once_so_a_restart_never_relogs():
     assert len(cf.finish([], now=1000.0 + cf.follow_s + 5)) == 1
     again = callfollow.CallFollow(db)                         # a deploy right after the finish
     assert again.finish([], now=1000.0 + cf.follow_s + 20) == []
+
+
+def test_audit_append_retries_when_another_process_took_the_seq():
+    # 05:05Z Dec 12: during a deploy overlap the old container appended first; the new one crashed on SERVICE_START
+    from desk import logger
+
+    class _DB:
+        lock = __import__("threading").RLock()
+
+        def __init__(self):
+            self.rows, self.fail = [], 1
+
+        def one(self, q, a=()):
+            return dict(self.rows[-1]) if self.rows else None
+
+        def execute(self, q, a=()):
+            if self.fail:
+                self.fail -= 1
+                self.rows.append({"seq": a[0], "hash": "x" * 64})          # the other process wins this seq
+                raise RuntimeError('duplicate key value violates unique constraint "audit_log_pkey"')
+            self.rows.append({"seq": a[0], "hash": a[7]})
+
+    db = _DB()
+    h = logger.AuditLog(db).append("LOGGER", "SERVICE_START", None, {"paper": True})
+    assert [r["seq"] for r in db.rows] == [1, 2] and db.rows[-1]["hash"] == h
