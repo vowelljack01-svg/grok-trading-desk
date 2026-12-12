@@ -193,6 +193,13 @@ be scared ... build conviction ... educated decisions instead of decisions based
   half (n71). If that spread holds with a tight interval over more days and in both conditions, more size on the top half
   and less on the bottom adds $ without adding trades. Upside: biggest lever we can see now. Read when AI_LEARNING has
   ~3x Dec 11's labels.
+- **U1 read 2 (Dec 12 04:16Z look, labels for CT day Dec 11, n=156):** top half 50.0% vs bottom 21.8% (+28 pts, rough
+  90% interval about +/-12 pts): the forecast ranks well on one day. BUT the AI's BUY answers took only 38.5% (n=13), below
+  its own top half. Not acted on (one day, no time halves or conditions yet, 13 buys). It raises U4.
+- **U4 (hunt, new): does the AI buy its own best forecasts?** Effect: take rate of high-p_take answers the AI did NOT buy
+  (WATCH/SKIP) vs its BUY answers, diff_ci by half and condition, plus what those unbought high-p coins would have made at
+  the same size. If unbought high-p coins clearly beat BUYs, the buy decision is ignoring a sharper signal it already has:
+  shadow a "p_take leads" buy read (log only). Read when there are ~3 days of labels and 40+ BUYs.
 - **U2 (hunt): what the runners we held had in common.** 22 buys ran +50% after entry (+$64) and 137 ran +15-50%: compare
   them to dead entries on everything logged at the buy (diff_ci per feature, by condition). Upside: finds the buy we want
   more of, instead of only the one to avoid.
