@@ -283,3 +283,29 @@ def test_boot_rows_use_ai_first_only_when_given_at_call_time(tmp_path):
     a, b = tb.boot_rows(db, 2)
     assert a["bf"]["ai_watch"] == 1.0 and a["bf"]["ai_value"] == 40 and a["bf"]["ai_buy"] == 0.0   # first answer, not the later BUY
     assert "ai_watch" not in b["bf"]                                                              # 15 min late: not a call-time fact
+
+
+def test_unavailable_h1_outcomes_cannot_change_h2_calibration():
+    scores = []
+    for change_unavailable in (False, True):
+        rows = [{"t": 1000 + i * 60, "t_label": 1000 + i * 60 + 1800,
+                 "label": "take" if change_unavailable and 60 <= i < 80 else "floor",
+                 "end_pct": 0.0, "bf": {}, "ai_p_take": 20, "ai_buy": False}
+                for i in range(100)]
+        # H2 begins at t=5800. None of H1's outcomes are available until t>=6400.
+        assert not any(r["t_label"] <= rows[80]["t"] for r in rows[60:80])
+        model = tb.fit_all(rows, {"n_trees": 2, "depth": 1})
+        scores.append(model["eval"]["pre"]["halves"]["H2"]["brier_take"])
+    assert scores[0] == scores[1]
+
+
+def test_h2_calibrator_receives_only_mature_h1_outcomes(monkeypatch):
+    rows = _synth(100)
+    for i, row in enumerate(rows):
+        row.update(t=1000 + i * 60, t_label=1000 + i * 60 + 420)
+    seen = []
+    real = tb._platt
+    monkeypatch.setattr(tb, "_platt", lambda p, y: (seen.append(len(p)), real(p, y))[1])
+    tb.fit_all(rows, {"n_trees": 2, "depth": 1})
+    # H1 indexes 60..73 have matured at H2's t=5800; indexes 74..79 have not.
+    assert seen[:2] == [14, 14]
