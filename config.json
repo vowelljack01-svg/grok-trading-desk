@@ -382,7 +382,7 @@
   "trade_brain": {
     "on": true,
     "force_live": true,
-    "brain_buy": true,
+    "brain_buy": false,
     "size_tilt": true,
     "boot_from_calls": true,
     "refit_h": 1.0
