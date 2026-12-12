@@ -1753,3 +1753,9 @@ def test_every_brain_opens_with_the_profit_mission():
     from desk import judge
     assert SYSTEM.startswith(PROFIT_MISSION) and "EXPECTED NET DOLLARS" in SYSTEM and "runner we passed on" in SYSTEM
     assert "MAXIMIZE PROFIT" in judge.SYSTEM
+
+
+def test_thin_tape_is_context_not_a_pass():
+    # Jack Dec 11 9:27 PM CT: "Don't be scared of a coin if it's trading too thin. Things can slow moon"
+    from desk.aitrader import SYSTEM
+    assert "THIN IS NOT DEAD" in SYSTEM and "Never pass on thin tape alone" in SYSTEM

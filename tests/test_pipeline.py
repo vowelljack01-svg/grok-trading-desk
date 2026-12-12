@@ -1011,6 +1011,9 @@ def test_label_backfill_seeds_once_and_stays_apart(desk, monkeypatch, tmp_path):
                                    "tape0": {"30s": {"sol_bought": 4.0, "sol_sold": 1.0}}})
         lines.append(f"AI-X{i},2026-12-10T0{i}:00:00Z,2026-12-10,5,0,{'take' if i < 3 else 'floor'},0")
     lines.append("AI-missing,2026-12-10T00:00:00Z,2026-12-10,5,0,take,0")
+    ai.state["closed"].append({"id": "AI-RUGTAKE", "mint": "rt1", "symbol": "RT", "pair_age_min": 90.0, "stage": "graduated",
+                               "mcap0": 60000, "chg5_0": 4.0, "tape0": {}})
+    lines.append("AI-RUGTAKE,2026-12-10T00:00:00Z,2026-12-10,5,0,take,1")   # ChatGPT 03:27Z: take vs rug unordered -> not seeded
     f.write_text("\n".join(lines) + "\n")
     assert ai._seed_label_backfill(str(f)) == 9
     assert ai._seed_label_backfill(str(f)) == 0                                  # once

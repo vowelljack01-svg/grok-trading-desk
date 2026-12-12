@@ -83,7 +83,11 @@ PROFIT_MISSION = (
     "comes from), then name what would prove that wrong, and decide on EXPECTED NET DOLLARS after costs: the chance of the "
     "win times its size, minus the chance of the loss times its size. A runner we passed on costs us as much as a loss we "
     "took: both are graded. Dig into every clue you are given (picture, name, X posts, wallets, tape) like money depends on "
-    "it, because it does. ")
+    "it, because it does. "
+    "THIN IS NOT DEAD (Jack Dec 11 9:27 PM CT: 'Don't be scared of a coin if it's trading too thin. Things can slow moon'): "
+    "a coin with only a few trades a minute, buyers steadily ahead and the price stepping up is a SLOW MOON base, not a "
+    "reason to pass. Never pass on thin tape alone: weigh it with the rest (story, floor, who is buying). Size it to the "
+    "pool. Asleep (no trades for minutes) and rug mechanics are different things and still count. ")
 
 SYSTEM = PROFIT_MISSION + (
     "You are an aggressive but disciplined Solana meme-coin day trader running your own $500 paper wallet. You make the "
@@ -803,18 +807,33 @@ class AITrader:
         buys Dec 9-11, seeded once as kind=BUY_BACKFILL. Features come from our own closed rows (joined on id). Kept apart
         from decision-time labels: lookalikes shows them as a separate 'our past buys' line."""
         import csv
-        if any(r.get("kind") == "BUY_BACKFILL" for r in self.follow.labels):
+        # IMPORT CONTRACT v2 (ChatGPT #8 03:27Z): 14 of the 36 rug=1 rows say 'take' though the stated rule forces rugs to
+        # floor, and the CSV carries no event times to order the take vs the rug -> those rows are unauditable and are NOT
+        # seeded. 'neither' was judged on >= 25 min of bars (not the full 30) -> seeded with coverage 'relaxed_25m' so it
+        # can be reported apart. A v1 seed is removed and re-seeded once.
+        if any(r.get("kind") == "BUY_BACKFILL" and r.get("rev") == 2 for r in self.follow.labels):
             return 0
+        old_ = [r for r in self.follow.labels if r.get("kind") == "BUY_BACKFILL"]
+        for r in old_:
+            self.follow.labels.remove(r)
         path = path or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "data",
                                     "label_backfill_438.csv")
         if not os.path.exists(path):
             return 0
         by_id = {r.get("id"): r for r in (self.state.get("closed") or [])}
         n = 0
+        skipped = {"rug_take_unordered": 0, "no_row": 0, "unknown": 0}
         with open(path, newline="") as fh:
             for row in csv.DictReader(fh):
                 c = by_id.get(row.get("id"))
-                if not c or row.get("label") not in ("take", "floor", "neither"):
+                if row.get("label") not in ("take", "floor", "neither"):
+                    skipped["unknown"] += 1
+                    continue
+                if str(row.get("rug") or "0").strip() == "1" and row.get("label") == "take":
+                    skipped["rug_take_unordered"] += 1
+                    continue
+                if not c:
+                    skipped["no_row"] += 1
                     continue
                 t30 = ((c.get("tape0") or {}).get("30s") or {})
                 try:
@@ -822,11 +841,12 @@ class AITrader:
                 except Exception:
                     t = 0.0
                 self.follow.labels.appendleft({"mint": c.get("mint"), "symbol": c.get("symbol"), "t": t, "kind": "BUY_BACKFILL",
+                                               "rev": 2, "coverage": "relaxed_25m" if row["label"] == "neither" else "event",
                                                "label": row["label"], "feats": self._look_feats(c.get("pair_age_min"), c.get("stage"),
                                                                                                 c.get("mcap0"), c.get("chg5_0"),
                                                                                                 t30.get("sol_bought"), t30.get("sol_sold"))})
                 n += 1
-        log.info("LABEL_BACKFILL %s", json.dumps({"seeded": n}))
+        log.info("LABEL_BACKFILL %s", json.dumps({"seeded": n, "rev": 2, "removed_v1": len(old_), "skipped": skipped}))
         return n
 
     # ---------------------------------------------------------------- persistence / spend
@@ -2283,6 +2303,12 @@ class AITrader:
                      and 0 < int(t30_.get("buyers") or 0) <= 9 and float(t30_.get("sol_bought") or 0) >= 2)
         except (TypeError, ValueError):
             thin_ = False
+        try:   # THIN TAPE tag (Jack Dec 11 9:27 PM CT "things can slow moon"): few trades in 30 s; a weight, graded apart
+            n30_ = int(t30_.get("buyers") or 0) + int(t30_.get("sellers") or 0)
+            if 0 < n30_ <= 6:
+                tok.setdefault("_src", {})["thin_tape"] = n30_
+        except (TypeError, ValueError, NameError):
+            pass
         if thin_:
             if isinstance(tok.get("_src"), dict):
                 tok["_src"]["thin_burst"] = True
@@ -2907,7 +2933,8 @@ class AITrader:
                             "and what would prove that wrong, then judge expected net dollars after ~5% round-trip cost. "
                             "Most of our past buys lost, and a runner we skip costs as much as a loss: say BUY if the "
                             "expected net $ is positive and you would put money on it now; otherwise WATCH with the exact "
-                            "entry that would make it pay.\n")
+                            "entry that would make it pay. Thin tape alone is NOT a reason to pass: slow, steady buying "
+                            "with the price stepping up is how slow moons start (Jack).\n")
                     if isinstance(content_, list):
                         c2_ = [content_[0], {"type": "text", "text": pre_ + content_[1]["text"]}]
                     else:
