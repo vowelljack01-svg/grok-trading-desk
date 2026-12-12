@@ -1797,3 +1797,52 @@ def test_entry_tells_log_range_buyers_and_x_recaps():
     assert t["holders"] == 120 and t["top10_pct"] == 31
     assert t["buys_30s"] == 3 and t["buyers_30s_unique"] == 2
     assert t["range2m_pos"] == 0.83 and t["fresh_share"] == 0.4 and t["x_recap_late"] == 1   # last close 1.4 in 0.9-1.5
+
+
+def _low_read(rank):
+    return lambda f, var="pre": {"p_take": 0.2, "p_floor": 0.4, "ev_pct": -12.0, "rank": rank, "status": "live",
+                                 "earned": "shadow", "boot": True, "ev_raw": -10.0, "var": var}
+
+
+def test_graduated_buy_needs_a_top_half_brain_read(desk, monkeypatch):
+    """EXPERIMENTS.md U4 (Jack Dec 12 'so we're buying the wrong thing'): graduated BUYs took 22% vs curve 77%."""
+    from desk import tradebrain as tb
+    monkeypatch.setattr(tb, "read", _low_read("bottom30"))
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "plan": "scalp", "reason": "crowd"}])
+    ai.cfg["final_check"] = {"on": False}
+    ai._entry(dict(TOK, _src={"signal": "scan_x"}), {"coin": {}})
+    assert "AIm1nt" not in ai.state["open"] and "AIm1nt" in ai.state["watch"]
+    assert ai.pipe.get("grad_brain_gate") == 1
+
+
+def test_graduated_gate_off_and_curve_buys_untouched(desk, monkeypatch):
+    from desk import tradebrain as tb
+    monkeypatch.setattr(tb, "read", _low_read("bottom30"))
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "plan": "scalp", "reason": "crowd"}])
+    ai.cfg["final_check"] = {"on": False}
+    ai.cfg["grad_brain_gate"] = False   # rollback switch
+    ai._entry(dict(TOK, _src={"signal": "scan_x"}), {"coin": {}})
+    assert ai.state["open"]["AIm1nt"]["src"]["grad_gate"] == "low_grad"
+
+
+def test_graduated_buy_with_top_half_read_goes_through(desk, monkeypatch):
+    from desk import tradebrain as tb
+    monkeypatch.setattr(tb, "read", _low_read("upper"))
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "plan": "scalp", "reason": "crowd"}])
+    ai.cfg["final_check"] = {"on": False}
+    ai._entry(dict(TOK, _src={"signal": "scan_x"}), {"coin": {}})
+    assert ai.state["open"]["AIm1nt"]["src"]["grad_gate"] == "top_grad"
+
+
+def test_top_half_places_the_median_inside_lower():
+    from desk import tradebrain as tb
+    monkeypatch_m = {"models": {"post": {"ev_cuts": [-9.0, -6.0, -3.0, 0.0]}}}
+    old = tb.STATE.get("m")
+    tb.STATE["m"] = monkeypatch_m
+    try:
+        assert tb.top_half(None) is None
+        assert tb.top_half({"rank": "top20"}) is True and tb.top_half({"rank": "bottom30"}) is False
+        assert tb.top_half({"rank": "lower", "ev_raw": -6.5, "var": "post"}) is True    # median ~ -7
+        assert tb.top_half({"rank": "lower", "ev_raw": -8.0, "var": "post"}) is False
+    finally:
+        tb.STATE["m"] = old

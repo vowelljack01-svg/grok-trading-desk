@@ -2725,6 +2725,32 @@ class AITrader:
             self._pipe("scan_watch")
             out = dict(out, action="WATCH",
                        watch_for=str(out.get("watch_for") or "") or ("the same setup still there on a re-look: " + str(out.get("setup") or "")[:140]))
+        if out.get("action") == "BUY" and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call"):
+            # GRADUATED BRAIN GATE (docs/EXPERIMENTS.md U4, Jack Dec 12 1:57 AM CT "so we're buying the wrong thing"):
+            # CALL_LABEL 02-06Z Dec 12, n371: graduated BUY answers took +20-before-35 22% (n37) vs curve BUYs 77% (n13)
+            # and unbought looks the brain read top-half 59%. A graduated BUY now needs the trade brain to read the look in
+            # its top half; else it becomes a WATCH (AI_GRAD_BRAIN_GATE, pipe grad_brain_gate). Curve BUYs are only logged
+            # (AI_CURVE_BRAIN_LOW) since they took fine. Paper experiment, graded in $ on the Dec 12 session; rollback =
+            # cfg grad_brain_gate false. No brain read at all -> the AI's BUY stands (no src.grad_gate tag).
+            try:
+                from . import tradebrain
+                g_ = tradebrain.top_half(tb_post_ or tb_pre_)
+                grad_ = tok.get("stage") != "bonding_curve"
+                if g_ is not None and isinstance(tok.get("_src"), dict):
+                    tok["_src"]["grad_gate"] = ("top" if g_ else "low") + ("_grad" if grad_ else "_curve")
+                if g_ is False:
+                    r_ = tb_post_ or tb_pre_
+                    info_ = {"symbol": tok.get("symbol"), "mint": m_, "stage": tok.get("stage"), "rank": r_.get("rank"),
+                             "p_take": r_.get("p_take"), "ai_p_take": out.get("p_take"), "value": wv_}
+                    if grad_ and self.cfg.get("grad_brain_gate", True):
+                        log.info("AI_GRAD_BRAIN_GATE %s", json.dumps(info_))
+                        self._pipe("grad_brain_gate")
+                        out = dict(out, action="WATCH",
+                                   watch_for=str(out.get("watch_for") or "") or "the trade brain to read this look in its top half")
+                    elif not grad_:
+                        log.info("AI_CURVE_BRAIN_LOW %s", json.dumps(info_))
+            except Exception:
+                log.exception("grad brain gate failed")
         try:   # BRAIN BUY (Jack Dec 12 9:32 PM CT "Let it go right now ... Let it work ... It's paper"): the AI passed but our
             # learned brain reads a strong look with positive expected profit -> the brain buys it itself (size by rank),
             # tagged src.brain_buy and reported apart. Rug screens already ran before the ask; manual/desk calls untouched.

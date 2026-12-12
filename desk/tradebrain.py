@@ -411,8 +411,28 @@ def read(f, var="pre"):
     sk = _sup_key(f)
     sup = (m.get("support") or {}).get(sk, 0) if sk and m.get("support") is not None else None
     return {"p_take": round(pt, 3), "p_floor": round(pf, 3), "ev_pct": round(ev, 2), "edge_pct": edge, "rank": rank, "status": st,
+            "ev_raw": round(ev_raw, 3), "var": var,
             "support": sup,
             "earned": m.get("status"), "boot": bool(m.get("boot_n"))}
+
+
+def top_half(r):
+    """True when a read sits in the top half of recent looks by expected value, False below, None with no read.
+    ev_cuts hold the 30/60/80/90th percentiles, so the median is placed 2/3 of the way from the 30th to the 60th
+    (linear; exact once a fit stores a 50th). Used by the graduated BUY gate in aitrader (EXPERIMENTS.md U4)."""
+    if not r or r.get("rank") is None:
+        return None
+    if r["rank"] in ("top10", "top20", "upper"):
+        return True
+    if r["rank"] == "bottom30":
+        return False
+    with _LOCK:
+        m = STATE.get("m")
+    mm = ((m or {}).get("models") or {}).get(r.get("var") or "post") or {}
+    cuts = mm.get("ev_cuts") or []
+    if len(cuts) < 2 or r.get("ev_raw") is None:
+        return False   # 'lower' = 30th-60th: without the raw value, count it as the bottom half
+    return r["ev_raw"] >= cuts[0] + (cuts[1] - cuts[0]) * 2 / 3
 
 
 def brain_buy(r, c=None):
