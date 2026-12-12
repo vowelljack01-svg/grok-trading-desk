@@ -2444,6 +2444,18 @@ class AITrader:
                 tok["_src"]["meme_img"] = True
             if mr_.get("img_seen") and isinstance(tok.get("_src"), dict):
                 tok["_src"]["img_seen"] = mr_["img_seen"]   # shadow: same picture on an earlier coin (copy)
+        # TRADE BRAIN (desk/tradebrain.py, Jack Dec 12 9:20 PM CT "ultra smart and learning ... not scared"): our own model's
+        # read of this look from market facts only. Always logged with the look; shown to the AI once the brain has proven
+        # its ranking on unseen looks (status advise/live).
+        tb_f_, tb_pre_ = None, None
+        try:
+            from . import tradebrain
+            tb_f_ = tradebrain.features(tok, snap)
+            tb_pre_ = tradebrain.read(tb_f_, "pre")
+            if tb_pre_ and tb_pre_.get("status") in ("advise", "live") and self.cfg.get("brain_note", True):
+                snap["brain_read"] = tradebrain.note(tb_pre_)
+        except Exception:
+            log.exception("trade brain pre read failed")
         text_ = nudge + "Candidate coin (JSON). BUY or SKIP?\n" + json.dumps(snap, default=str)
         content_ = ([{"type": "image", "source": {"type": "base64", "media_type": img_["media_type"], "data": img_["data"]}},
                      {"type": "text", "text": "The coin's picture is above.\n" + text_}] if img_ else text_)
@@ -2462,13 +2474,25 @@ class AITrader:
             tok["_src"]["meme_score"] = out.get("meme_score")   # graded: net $ by meme_score at the buy
         if out and out.get("p_take") is not None and isinstance(tok.get("_src"), dict):
             tok["_src"]["p_take"] = out.get("p_take")   # graded: calibration (said % vs real +20-first rate) by bucket
+        tb_post_ = None
         if out:
+            try:   # brain read with the AI's own answer as inputs (conviction sizing reads this one)
+                from . import tradebrain
+                if tb_f_ is not None:
+                    tb_f_ = dict(tb_f_, **{k: v for k, v in tradebrain.features({}, None, out).items() if k.startswith("ai_")})
+                    tb_post_ = tradebrain.read(tb_f_, "post")
+                if isinstance(tok.get("_src"), dict) and (tb_pre_ or tb_post_):
+                    tok["_src"]["tbrain"] = {"pre": tb_pre_, "post": tb_post_}
+            except Exception:
+                log.exception("trade brain post read failed")
             try:   # the target p_take predicts, labelled from this moment on the coin's own path (callfollow.anchor)
                 t30_ = (snap.get("live_tape") or {}).get("30s") or {} if isinstance(snap.get("live_tape"), dict) else {}
+                lf_ = self._look_feats(tok.get("pair_age_min"), tok.get("stage"), self._mcap_of(tok)[0],
+                                       tok.get("chg_5m"), t30_.get("sol_bought"), t30_.get("sol_sold"))
+                if tb_f_ is not None:
+                    lf_ = dict(lf_, bf=tb_f_, tb_pre=tb_pre_, tb_post=tb_post_)
                 self.follow.anchor(tok.get("mint"), tok.get("price_usd"), kind=out.get("action"), p_take=out.get("p_take"),
-                                   src=tok.get("px_src") or tok.get("source") or "quote",
-                                   feats=self._look_feats(tok.get("pair_age_min"), tok.get("stage"), self._mcap_of(tok)[0],
-                                                          tok.get("chg_5m"), t30_.get("sol_bought"), t30_.get("sol_sold")))
+                                   src=tok.get("px_src") or tok.get("source") or "quote", feats=lf_)
             except Exception:
                 log.exception("label anchor failed")
         if not out:
@@ -2963,6 +2987,17 @@ class AITrader:
                         self._nope("final_veto")
                         return
                     self._pipe("final_buy")
+        try:   # CONVICTION SIZING from the trade brain (live status only: proven better than the AI's own odds). Strong reads
+            # size up, weak reads size down; never a block. Graded: net $ by src.tbrain.post.rank, both halves.
+            from . import tradebrain
+            tm_ = tradebrain.size_mult(tb_post_ or tb_pre_, (self.desk.cfg or {}).get("trade_brain"))
+            if tm_ != 1.0:
+                sp0_ = size_pct
+                size_pct = max(1, min(int(self.cfg["max_size_pct"]), int(round(size_pct * tm_))))
+                if isinstance(tok.get("_src"), dict):
+                    tok["_src"]["tbrain_size"] = [sp0_, size_pct]
+        except Exception:
+            log.exception("trade brain size failed")
         sw_ = self.cfg.get("spike_wait") or {}
         if sw_.get("on", True) and not manual_:
             # WAIT FOR THE CALM AFTER A SPIKE (Jack Dec 11 2:08 PM CT "your entries are bad, they never gained anything after

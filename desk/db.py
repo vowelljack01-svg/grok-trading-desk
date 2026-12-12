@@ -52,6 +52,9 @@ SCHEMA = [
     # (scan pair, stream flow, holders, score parts) next to the outcome, so the call score can be re-fit on real calls.
     """CREATE TABLE IF NOT EXISTS call_book (id {pk}, ts TEXT, mint TEXT, symbol TEXT, verdict TEXT, data TEXT)""",
     """CREATE INDEX IF NOT EXISTS ix_call_book_ts ON call_book(ts)""",
+    # TRADE BRAIN (Dec 12): one row per labelled AI look with its decision-time facts (desk/tradebrain.py trains on these)
+    """CREATE TABLE IF NOT EXISTS brain_rows (id {pk}, ts TEXT, mint TEXT, label TEXT, data TEXT)""",
+    """CREATE INDEX IF NOT EXISTS ix_brain_rows_ts ON brain_rows(ts)""",
     """CREATE TABLE IF NOT EXISTS regime_obs (id {pk}, ts TEXT, heat {real}, mult {real}, paused TEXT, components TEXT)""",
     """CREATE INDEX IF NOT EXISTS ix_regime_obs_ts ON regime_obs(ts)""",
     """CREATE TABLE IF NOT EXISTS audit_log (
