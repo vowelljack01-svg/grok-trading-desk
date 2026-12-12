@@ -25,7 +25,10 @@ import json, logging, threading, time, urllib.parse
 log = logging.getLogger("desk.cbbreakout")
 
 DEFAULTS = {"enabled": True, "coins": "auto", "majors": ["BTC", "ETH"], "min_vol_usd": 5e6, "max_coins": 12,
-            "setups": ["break1h", "pullback1h"], "max_open": 6, "with_trend_only": True,
+            "setups": ["break1h", "donch24"], "max_open": 6, "with_trend_only": True,
+            # RIDE THE MOVE (perpfit Dec 12): stop 2 ATR, trail 3 ATR once +2 ATR, up to 72 h
+            "exit_plan": "wide", "wide_sl_atr": 2.0, "wide_trail_atr": 3.0, "wide_arm_atr": 2.0, "wide_minutes": 4320,
+            "donch_bars": 24,
             "margin_usd": 60.0, "max_margin_usd": 120.0, "lev": 10.0, "lev_alt": 5.0, "vol_mult": 1.5, "vol_mult_15m": 2.0,
             "range_bars": 4, "trail_atr": 2.0, "max_sl_pct": 4.0, "min_sl_pct": 0.3, "max_minutes": 720,
             "max_minutes_15m": 240, "pb_sl_atr": 1.5, "pb_touch_atr": 0.3, "check_min": 5}
@@ -100,6 +103,36 @@ def pullback(bars, cfg=None):
     sl = min(float(c["max_sl_pct"]), max(float(c["min_sl_pct"]), float(c["pb_sl_atr"]) * atr / close * 100))
     return {"side": side, "close": close, "ema": [round(e20, 6), round(e50, 6)], "sl_pct": round(sl, 3),
             "trail_pct": round(float(c["trail_atr"]) * atr / close * 100, 3), "atr_pct": round(atr / close * 100, 3), "vol_x": None}
+
+
+def donchian(bars, cfg=None):
+    """Fresh break of the last donch_bars 1h high/low (default 24 = one day): the last bar closes past it and the bar
+    before was still inside. Side must agree with the 1h EMA20/50 trend (checked in _signal)."""
+    c = {**DEFAULTS, **(cfg or {})}
+    n = int(c["donch_bars"])
+    if len(bars) < max(55, n + 2):
+        return None
+    rng = bars[-1 - n:-1]
+    hi, lo = max(b["high"] for b in rng), min(b["low"] for b in rng)
+    last, prev = bars[-1], bars[-2]
+    close = last["close"]
+    if close > hi and prev["close"] <= hi:
+        side = "long"
+    elif close < lo and prev["close"] >= lo:
+        side = "short"
+    else:
+        return None
+    atr = _atr(bars)
+    if not atr:
+        return None
+    sl = min(float(c["max_sl_pct"]), max(float(c["min_sl_pct"]), abs(close - (hi + lo) / 2) / close * 100))
+    return {"side": side, "close": close, "range": [hi, lo], "sl_pct": round(sl, 3),
+            "trail_pct": round(float(c["trail_atr"]) * atr / close * 100, 3), "atr_pct": round(atr / close * 100, 3), "vol_x": None}
+
+
+def _trend(bars):
+    cl = [x["close"] for x in bars[-60:]]
+    return "long" if _ema(cl, 20) > _ema(cl, 50) else "short"
 
 
 def parse_candles(r, bar_s=3600):
@@ -183,6 +216,14 @@ class CbBreakout:
                     log.info("CB_BREAKOUT_AGAINST_TREND %s", json.dumps({"pid": pid, "side": sig["side"], "close": sig["close"]}))
                     sig = None
             return b, sig
+        if setup == "donch24":
+            # 1-DAY BREAK WITH THE 1h TREND (perpfit Dec 12, 117 days of Coinbase perp 15m candles, 7 coins, wide exit):
+            # n338 +$3.66 | +$1.13 per trade net; against-trend/any adds trades but H2 thinner.
+            b = self.bars(pid, "ONE_HOUR", 70)
+            sig = donchian(b, self.cfg) if b else None
+            if sig and _trend(b) != sig["side"]:
+                sig = None
+            return b, sig
         if setup == "break15m":
             b = self.bars(pid, "FIFTEEN_MINUTE", 40)
             return b, (signal(b, {**self.cfg, "vol_mult": self.cfg["vol_mult_15m"]}) if b else None)
@@ -233,10 +274,20 @@ class CbBreakout:
                     log.info("CB_BREAKOUT_SKIP %s", json.dumps({"coin": coin, "setup": setup, "why": f"one contract needs ${need:.0f} margin"}))
                     continue
                 mins = float(self.cfg["max_minutes_15m"] if setup == "break15m" else self.cfg["max_minutes"])
+                exits = {"sl_pct": round(sl, 3), "trail_pct": sig["trail_pct"], "trail_arm_pct": sig["trail_pct"], "max_minutes": mins}
+                if self.cfg.get("exit_plan") == "wide" and setup != "break15m":
+                    # RIDE THE MOVE (perpfit Dec 12, 117 days, both halves net of fees/funding): live break1h with its old
+                    # exit (range-middle stop, 2 ATR trail, 12 h) n518 +$0.63 | +$0.69 per trade; same entries with a
+                    # 2 ATR stop and a 3 ATR trail armed at +2 ATR, up to 72 h: n380 +$2.20 | +$1.71, smaller drawdown.
+                    # Quick takes (+1.5 ATR) and fixed +3 ATR takes were red both halves: the edge is in the big moves.
+                    a = sig["atr_pct"]
+                    exits = {"sl_pct": round(min(float(self.cfg["wide_sl_atr"]) * a, float(self.cfg["max_sl_pct"]), 0.6 * 100 / lev), 3),
+                             "trail_pct": round(float(self.cfg["wide_trail_atr"]) * a, 3),
+                             "trail_arm_pct": round(float(self.cfg["wide_arm_atr"]) * a, 3),
+                             "max_minutes": float(self.cfg["wide_minutes"])}
                 o = {"side": "buy" if sig["side"] == "long" else "sell", "chain": "cb", "token": coin,
                      "size_usd": round(margin, 2), "lev": lev,
-                     "exits": {"sl_pct": round(sl, 3), "trail_pct": sig["trail_pct"], "trail_arm_pct": sig["trail_pct"],
-                               "max_minutes": mins},
+                     "exits": exits,
                      "source": "brain:cb_breakout",
                      "tag": f"cb_breakout;setup={setup};vol_x={sig.get('vol_x')};atr={sig['atr_pct']}"}
                 res = api.submit(o)
@@ -298,5 +349,7 @@ class CbBreakout:
         threading.Thread(target=loop, name="cb-breakout", daemon=True).start()
         return self
 
+# pullback1h was dropped Dec 12 (perpfit: n638 -$1.46 | +$0.25 per trade with its exit, flips with any exit); still
+# available by adding "pullback1h" to cfg setups.
 # break15m was dropped (Grok #8 12:04Z backtest: n307 -$0.64/trade, red in both halves and red before fees); still
 # available by adding "break15m" to cfg setups.
