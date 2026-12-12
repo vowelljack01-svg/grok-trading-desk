@@ -34,3 +34,10 @@ def test_grade_halves():
     tr = [{"coin": "BTC", "t": 0, "side": 1, "net": 1.0, "h": 1}, {"coin": "SOL", "t": 100, "side": -1, "net": -3.0, "h": 2}]
     g = pf.grade(tr, 0, 101)
     assert g["h1"] == 1.0 and g["h2"] == -3.0 and g["maj"] == 1.0 and g["alt"] == -3.0 and g["dd"] == 3.0
+
+
+def test_drawdown_is_counted_in_close_order():
+    tr = [{"coin": "BTC", "t": 0, "t_exit": 100, "side": 1, "net": -100.0, "h": 1},
+          {"coin": "BTC", "t": 1, "t_exit": 2, "side": 1, "net": 100.0, "h": 1},
+          {"coin": "BTC", "t": 3, "t_exit": 4, "side": 1, "net": -100.0, "h": 1}]
+    assert pf.grade(tr, 0, 101)["dd"] == 200.0
