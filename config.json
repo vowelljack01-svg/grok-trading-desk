@@ -26,7 +26,10 @@
       "moonshot",
       "believe"
     ],
-    "dex_lists_extra": ["community-takeovers/latest/v1", "ads/latest/v1"],
+    "dex_lists_extra": [
+      "community-takeovers/latest/v1",
+      "ads/latest/v1"
+    ],
     "launch_other_top": 25,
     "comeback_top": 20,
     "use_pumpportal_ws": true,
@@ -375,5 +378,13 @@
     "max_open": 12,
     "reask_min": 5.0,
     "nudge_idle_min": 5
+  },
+  "trade_brain": {
+    "on": true,
+    "force_live": true,
+    "brain_buy": true,
+    "size_tilt": true,
+    "boot_from_calls": true,
+    "refit_h": 1.0
   }
 }

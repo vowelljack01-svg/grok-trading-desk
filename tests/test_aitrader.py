@@ -1759,3 +1759,17 @@ def test_thin_tape_is_context_not_a_pass():
     # Jack Dec 11 9:27 PM CT: "Don't be scared of a coin if it's trading too thin. Things can slow moon"
     from desk.aitrader import SYSTEM
     assert "THIN IS NOT DEAD" in SYSTEM and "Never pass on thin tape alone" in SYSTEM
+
+
+def test_brain_buy_when_ai_skips_and_the_learned_brain_reads_strong(desk, monkeypatch):
+    """Jack Dec 12 9:32 PM CT 'Let it go right now ... Let it work': the trade brain acts on paper now (force_live)."""
+    from desk import tradebrain as tb
+    monkeypatch.setattr(tb, "read", lambda f, var="pre": {"p_take": 0.7, "p_floor": 0.05, "ev_pct": 6.0, "rank": "top10",
+                                                          "status": "live", "earned": "shadow", "boot": True})
+    ai = _ai(desk, monkeypatch, [{"action": "SKIP", "value": 30, "size_pct": 4, "reason": "meh", "p_take": 20}])
+    ai.cfg["final_check"] = {"on": False}
+    ai._entry(dict(TOK, _src={"signal": "scan"}), {"coin": {}})
+    assert "AIm1nt" in ai.state["open"]
+    p = ai.state["open"]["AIm1nt"]
+    assert p["src"]["brain_buy"] == "top10" and p["src"]["tbrain"]["post"]["rank"] == "top10"
+    assert "OUR LEARNED BRAIN" in json.dumps(ai.client.calls[0]["messages"])   # the AI saw the brain's read
