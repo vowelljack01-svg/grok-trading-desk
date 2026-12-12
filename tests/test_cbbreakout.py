@@ -197,3 +197,26 @@ def test_daily_trend_long_after_day_close_short_when_down_and_waits_if_late(monk
     assert b.tick() == ["BTC"]
     o = api.orders[0]
     assert o["side"] == "buy" and o["exits"]["max_minutes"] == 4320 and "setup=trend20d" in o["tag"]
+
+
+def test_perps_wallet_sizes_trades_and_stops_when_full(monkeypatch):
+    import threading
+    day0 = 1_790_000_000 - 1_790_000_000 % 86400
+    up = [{"start": day0 + 86400 * k, "high": 101 + k, "low": 99 + k, "close": 100 + k, "volume": 1.0} for k in range(28)]
+    close_t = up[-1]["start"] + 86400
+    api = _Api()
+    eng = api._eng
+    eng.lock = threading.Lock()
+    eng.state = {"perps_unstack_dec11": True, "perps_wallet_t0": 0.0,
+                 "closed": [{"source": "brain:cb_breakout", "closed_at": 5.0, "net_usd": 100.0}],
+                 "perps_cb": {"SOL": {"margin": 500.0, "source": "brain:cb_breakout"}}}
+    b = cb.CbBreakout(None, {"coins": ["BTC", "ETH"]}, api=api)
+    w = b.wallet(eng, {"perps": []})
+    assert w["equity_usd"] == 600.0 and w["margin_used_usd"] == 500.0
+    monkeypatch.setattr(b, "bars", lambda pid, *a: up)
+    monkeypatch.setattr(cb.time, "time", lambda: close_t + 300)
+    assert b.tick() == []                     # $500 in use of $600 equity: 90% cap leaves no room for a $72 trade
+    eng.state["perps_cb"] = {}
+    b.done = {}
+    assert b.tick() == ["BTC", "ETH"]
+    assert abs(api.orders[1]["size_usd"] - 0.12 * 600) < 0.01   # ETH; BTC needs one whole contract ($94.50)
