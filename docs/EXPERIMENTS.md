@@ -41,6 +41,16 @@ Ledger arithmetic: 198 closes carry entry/exit prices. Re-pricing them from thos
 booked P&L within $0.50 on 170; the 28 others are explained by earlier trims or moon-bag stake sales at other prices.
 No booking bug found in the rows. 252 closes (56%, Dec 9-10) have no prices and can't be re-checked.
 
+### Live reconciliation (first AI_RECONCILE, main 4f3d9f6, Dec 12 01:18Z)
+- **Balance: OK.** Cash $376.26 vs expected $376.22 (start $500 + top-ups $472.58 + closed P&L -$596.36 - $0 open), gap
+  $0.04. Every cash move has a ledger row.
+- In-bot ledger all time: 450 real closes, -$596.36 (-$1.33/trade), exact modeled costs $363.74 (4.81%), gross -$232.62
+  (-3.08%), 140 dead entries -$524.41, 252 unauditable, 5 voided (+$480.87 fake), rug99 -$732.72.
+- Log rebuild vs ledger: -$592.76 vs -$596.36, a $3.60 gap, probably the 3 ids logged twice. Not yet traced.
+- The daily wallet top-ups ($472.58 so far) put the wallet back to $500 each morning, so the wallet balance alone never shows
+  the running loss. Judge the bot on closed P&L, not the balance.
+- Today (CT day from 8 AM Dec 11): 20 trades -$44.34, 60% dead on entry, gross -6.95%.
+
 ### Top 3 evidenced bottlenecks
 1. **Entries have no measured edge.** Gross is negative before any cost (-2.95%/trade), and 31% of buys never get above
    +3% (-$524 net, 88% of the total loss). 13 entry features split into quartiles (5m/1h change, 30s and 5m net SOL and
@@ -77,8 +87,26 @@ No booking bug found in the rows. 252 closes (56%, Dec 9-10) have no prices and 
 - 5 reasons to buy (#372): cuts rugs, does not find runners.
 - Entry feature quartiles (this milestone, 13 features): none green in both halves.
 
+### B1 result (Dec 12, quick read, NOT deduped): the AI picks better coins than the feed
+CALL_GRADE (every call priced for 30 min after the call; win = +15% before -15%), Railway counts per 12 h window:
+| window (UTC) | bought calls: win / loss / n | win share of decided | skipped calls: win / loss / n | win share |
+|---|---|---|---|---|
+| Dec 9 12-24 | 322 / 214 / 966 | 60% | 276 / 332 / 956 | 45% |
+| Dec 10 0-12 | 276 / 239 / 1,333 | 54% | 775 / 1,124 / 2,314 | 41% |
+| Dec 10 12-24 | 429 / 291 / 1,539 | 60% | 1,756 / 2,385 / 5,510 | 42% |
+| Dec 11 0-12 | 160 / 127 / 818 | 56% | 1,251 / 1,628 / 4,119 | 43% |
+Coins the AI bought won the +15/-15 race 54-60% of the time from the CALL, against 41-45% for coins it skipped, in all
+4 windows. Caveats: rows are calls, not mints (a bought coin gets called many times), "bought" means bought at any time,
+and bought coins were calmer (more "neither"). So the AI's coin choice does carry signal, but our trades still lose.
+**What it taught:** the leak is probably between the call and our fill (entry delay / chasing), not the coin choice.
+That makes B5 the next test.
+
 ### Backlog (ranked, next first)
-- **B1 (next): does the AI pick better than the call feed?** `CALL_GRADE` already prices every call 30 min later, bought or
+- **B5 (next): call-to-fill delay.** For each AI buy, the time and price of the first call vs our fill (AI_OPEN src + the
+  CALL_FOLLOW/ call_book row). Hypothesis: we fill later and higher than the call, and the gap explains the dead entries.
+  Pass: buys filled 10%+ above the first call price lose 2x+ per trade vs the rest, in both halves. Then the fix is
+  entry timing (buy at the call or on the first pullback toward it), tested in shadow first.
+- **B1 (done, see above; redo deduped per mint-day when B5 runs): does the AI pick better than the call feed?** `CALL_GRADE` already prices every call 30 min later, bought or
   not. Compare 30-min moves of calls the AI bought vs calls it skipped vs all calls, deduped per mint per day, both halves.
   Pass: AI-bought beats skipped by 3+ pts in both halves. Fail: the AI's pick adds nothing, and the $ spent on Haiku/Sonnet
   calls should be judged against a plain rule (spec section 4: an LLM must show value after its costs).
