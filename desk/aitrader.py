@@ -2581,6 +2581,7 @@ class AITrader:
             tok["_src"]["p_take"] = out.get("p_take")   # graded: calibration (said % vs real +20-first rate) by bucket
         tb_post_ = None
         anchor_t_ = None
+        conv_ = None   # set only when THIS call runs the watch40/watch35 conversion
         ai_act0_ = (out or {}).get("action")   # the AI's own answer, before any code conversion (G1 grades by path)
         if out:
             try:   # brain read with the AI's own answer as inputs (conviction sizing reads this one)
@@ -2687,6 +2688,7 @@ class AITrader:
                 if not rs_ok_:
                     tok["_src"]["reasons_loose"] = True
             self._pipe("watch40")
+            conv_ = "watch40"   # this call converted WATCH -> BUY (G1 path; old _src tags from earlier looks don't count)
         try:
             age_w_ = float(tok["pair_age_min"]) if tok.get("pair_age_min") is not None else 1e9   # unknown age is not young (Grok #8 15:03Z)
             b30_, s30_ = int(t30w_.get("buyers") or 0), int(t30w_.get("sellers") or 0)
@@ -2715,6 +2717,7 @@ class AITrader:
                 # graded per stage (Grok #8 15:03Z: the buyers-lead tell held on curve coins, flat on graduated ones)
                 tok["_src"]["watch35_curve" if tok.get("stage") == "bonding_curve" else "watch35_grad"] = True
             self._pipe("watch35")
+            conv_ = "watch35"
         if (out.get("action") == "BUY" and rs_yes_ is not None and rs_yes_ < int(self.cfg.get("reasons_buy", 5))
                 and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")
                 and not ((tok.get("_src") or {}).get("watch40") or (tok.get("_src") or {}).get("watch35"))):
@@ -2750,8 +2753,7 @@ class AITrader:
                 h_ = tradebrain.half_info(r_)
                 if h_ is not None:
                     grad_ = tok.get("stage") != "bonding_curve"
-                    s_ = tok.get("_src") or {}
-                    path_ = "watch40" if s_.get("watch40") else "watch35" if s_.get("watch35") else "ai_buy"
+                    path_ = conv_ or ("ai_buy" if ai_act0_ == "BUY" else "other")
                     gate_ = grad_ and not h_["top"] and self.cfg.get("grad_brain_gate", True)
                     dec_ = ("gate" if gate_ else "pass") if grad_ else ("curve_pass" if h_["top"] else "curve_low")
                     if isinstance(tok.get("_src"), dict):

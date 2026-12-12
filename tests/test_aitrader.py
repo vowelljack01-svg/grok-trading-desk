@@ -1853,3 +1853,37 @@ def test_top_half_places_the_median_inside_lower():
         assert tb.half_info({"rank": "lower", "ev_raw": -8.0, "var": "post"}) ["top"] is True    # exact median wins
     finally:
         tb.STATE["m"] = old
+
+
+def _gate_events(caplog):
+    return [json.loads(r.getMessage().split("AI_GRAD_BRAIN_GATE ", 1)[1]) for r in caplog.records
+            if "AI_GRAD_BRAIN_GATE" in r.getMessage()]
+
+
+def test_g1_path_ignores_stale_watch40_tags_on_a_fresh_buy(desk, monkeypatch, caplog):
+    """ChatGPT #8 7649149254: leftover _src.watch40/watch35 from an earlier look put fresh AI BUYs in the watch40 cohort."""
+    import logging
+    from desk import tradebrain as tb
+    monkeypatch.setattr(tb, "read", _low_read("upper"))
+    ai = _ai(desk, monkeypatch, [{"action": "BUY", "size_pct": 4, "plan": "scalp", "reason": "crowd"}])
+    ai.cfg["final_check"] = {"on": False}
+    caplog.set_level(logging.INFO, logger="desk.aitrader")
+    ai._entry(dict(TOK, _src={"signal": "scan_x", "watch40": 44, "watch35": 37}), {"coin": {}})
+    ev = _gate_events(caplog)
+    assert ev and ev[-1]["path"] == "ai_buy" and ev[-1]["ai_action"] == "BUY"
+    assert ai.state["open"]["AIm1nt"]["src"]["grad_gate_path"] == "ai_buy"
+
+
+def test_g1_path_marks_a_real_watch40_conversion(desk, monkeypatch, caplog):
+    import logging
+    from desk import tradebrain as tb
+    monkeypatch.setattr(tb, "read", _low_read("upper"))
+    ai = _ai(desk, monkeypatch, [{"action": "WATCH", "value": 45, "size_pct": 4, "reason": "close", "watch_for": "x"}])
+    ai.cfg["final_check"] = {"on": False}
+    ai.cfg["reasons_watch_gate"] = False
+    caplog.set_level(logging.INFO, logger="desk.aitrader")
+    src = {"signal": "scan_x"}
+    ai._entry(dict(TOK, _src=src), {"coin": {}})   # a later low-conviction check may still stop the open
+    ev = _gate_events(caplog)
+    assert ev and ev[-1]["path"] == "watch40" and ev[-1]["ai_action"] == "WATCH" and ev[-1]["action_after"] == "BUY"
+    assert src["grad_gate_path"] == "watch40"
