@@ -430,7 +430,7 @@ def entry_tells(desk, tok, holders=None, bw=None, xs=None, now=None):
             if rec:
                 hi_ = max(b[2] for b in rec)
                 lo_ = min(b[3] for b in rec)
-                px_ = float(tok.get("price_usd") or rec[-1][4] or 0)
+                px_ = float(rec[-1][4] or 0)   # the bars' own units (stream bars are not always USD; PUMPCAT logged 100.02)
                 if hi_ > lo_ > 0 and px_ > 0:
                     out["range2m_pos"] = round((px_ - lo_) / (hi_ - lo_), 2)   # 1 = top of the last 2 min, 0 = bottom
                     out["range2m_pct"] = round((hi_ / lo_ - 1) * 100, 1)
