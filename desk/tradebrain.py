@@ -324,6 +324,7 @@ def fit_all(rows, c):
         out["models"][var] = {"names": list(names), "take": mt, "floor": mf, "cal_take": cal_t, "cal_floor": cal_f,
                               "ev_cuts": [pall[int(len(pall) * q)] for q in (0.3, 0.6, 0.8, 0.9)] if pall else [],
                               "ev_raw_mean": round(sum(pall) / len(pall), 3) if pall else None,
+                              "ev_p50": pall[len(pall) // 2] if pall else None,   # exact median for top_half (G1 gate)
                               "top_feats": sorted(imp.items(), key=lambda kv: -kv[1])[:12]}
         out["eval"][var] = {"halves": halves, "vs_ai": vs_ai}
     # SUPPORT (Jack Dec 12 10:29 PM CT "Sesame looks like a dead coin"): how many training rows look like a coin in size and
@@ -430,8 +431,12 @@ def top_half(r):
         m = STATE.get("m")
     mm = ((m or {}).get("models") or {}).get(r.get("var") or "post") or {}
     cuts = mm.get("ev_cuts") or []
-    if len(cuts) < 2 or r.get("ev_raw") is None:
+    if r.get("ev_raw") is None:
         return False   # 'lower' = 30th-60th: without the raw value, count it as the bottom half
+    if mm.get("ev_p50") is not None:
+        return r["ev_raw"] >= mm["ev_p50"]
+    if len(cuts) < 2:
+        return False
     return r["ev_raw"] >= cuts[0] + (cuts[1] - cuts[0]) * 2 / 3
 
 

@@ -329,3 +329,19 @@ def test_held_out_neither_returns_cannot_change_earlier_ev_or_rank(monkeypatch):
         preds.append(seen[:2])   # pre model: H1 then H2 predicted EVs
     assert preds[0][0] == preds[1][0] and preds[0][0]    # H1 reads: fold 1 history ends before any bumped row
     assert preds[0][1] != preds[1][1]                     # H2 reads may use H1's (now past) outcomes, as they should
+
+
+def test_top_half_uses_the_stored_median_when_a_fit_has_one():
+    old = tb.STATE.get("m")
+    tb.STATE["m"] = {"models": {"post": {"ev_cuts": [-9.0, -6.0, -3.0, 0.0], "ev_p50": -8.5}}}
+    try:
+        assert tb.top_half({"rank": "lower", "ev_raw": -8.0, "var": "post"}) is True    # above the stored median
+        assert tb.top_half({"rank": "lower", "ev_raw": -8.8, "var": "post"}) is False
+    finally:
+        tb.STATE["m"] = old
+
+
+def test_fit_stores_the_median_ev():
+    m = tb.fit_all(_synth(600), {**tb.DEFAULTS, "n_trees": 10})
+    mm = m["models"]["post"]
+    assert mm["ev_cuts"][0] <= mm["ev_p50"] <= mm["ev_cuts"][1]
