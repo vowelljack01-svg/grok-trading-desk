@@ -1021,3 +1021,21 @@ def test_label_backfill_seeds_once_and_stays_apart(desk, monkeypatch, tmp_path):
     import os
     real = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(A.__file__))), "docs", "data", "label_backfill_438.csv")
     assert sum(1 for _ in open(real)) == 439
+
+
+def test_jack_profile_buys_size_to_supply_share(desk, monkeypatch):
+    # Jack Dec 11 8:13-8:48 PM CT: $5-20k coins 5 min-3 h old buy ~0.75% of supply ($25-200), "It's paper!"
+    buy = {"action": "BUY", "value": 60, "setup": "held floor", "story_score": 40, "mode": "flip", "size_pct": 4,
+           "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x", "p_take": 40}
+    ai = _live_ai(desk, monkeypatch, [dict(buy), dict(buy)])
+    ai.cfg["old_coin"] = {"on": False}
+    ai.cfg["spike_wait"] = {"on": False}
+    ai._entry(dict(COIN, mint="Jack1coin1pump", stage="bonding_curve", pair_age_min=30.0, mcap=12000.0, fdv=12000.0,
+                   liq_usd=50000.0, _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
+    p = ai.state["open"].get("Jack1coin1pump")
+    assert p is not None and p["src"]["jack_profile"]["usd"] == 90.0 and abs(p["size_usd"] - 90.0) < 0.01
+    assert "curve_min_stake" not in p["src"]
+    ai._entry(dict(COIN, mint="Baby2coin2pump", stage="bonding_curve", pair_age_min=30.0, mcap=40000.0, fdv=40000.0,
+                   liq_usd=50000.0, _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
+    q = ai.state["open"].get("Baby2coin2pump")
+    assert q is not None and "jack_profile" not in q["src"] and q["size_usd"] <= 20.0   # above $20k: curve minimum

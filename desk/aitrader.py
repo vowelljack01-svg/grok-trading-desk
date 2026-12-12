@@ -32,7 +32,7 @@ DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "final_check": {"on": 
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 6.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
             "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "rebuy_win_block_min": 360.0, "old_coin": {"on": True, "age_min": 120, "hold_min": 20}, "loss_memory": {"on": True, "hours": 24, "n": 10, "kill_usd": -1.0, "always_kill": ["copy", "playbook_low"]}, "watch_min": 120.0, "watch_looks": 16, "watch_gap_s": 60, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "watch_x_daily": 250, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 500, "reread_s": 1800, "only": True, "best_min": 0, "min_value": 40, "small_value": 50, "small_size_pct": 4, "confident_value": 60, "confident_size_pct": 10, "strong_value": 70, "strong_size_pct": 12, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "old_mcap_min": 50000, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 1.0, "first_take_frac_hold": 0.5, "runner_trail_pct": 15.0, "runner_trail_pct_flip": 40.0, "moon_bag": True, "moon_bag_cover": 1.06, "moon_steady": {"min_s": 30, "max_s": 120, "max_pct": 25.0}, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
-            "min_size_usd": 20.0, "max_size_pct": 15, "pool_cap_pct": 1.0, "x_daily_reads": 3000, "live_hold_s": 300.0, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
+            "min_size_usd": 20.0, "max_size_pct": 15, "jack_profile": {"on": True, "mcap_min": 5000, "mcap_max": 20000, "age_min": 5, "age_max": 180, "supply_frac": 0.0075, "usd_min": 25, "usd_max": 200}, "pool_cap_pct": 1.0, "x_daily_reads": 3000, "live_hold_s": 300.0, "x_size_mult": 1.25, "lessons_keep": 150, "playbook_every": 8,
             "playbook_max_h": 3.0, "playbook_max_rules": 10, "rule_drop_n": 6}
 
 MOON_NOTE = ("MOON BAG (stake already sold back, this rest is free profit; Jack: 'idk how high you ride it'): no fixed "
@@ -2832,7 +2832,24 @@ class AITrader:
             return
         if mode_ == "conviction_hold":
             size_pct = min(size_pct, int(st_cfg.get("max_size_pct", 10)))
-        if (tok.get("stage") == "bonding_curve" and not manual_ and self.cfg.get("curve_min_stake", True)):
+        jp_ = self.cfg.get("jack_profile") or {}
+        mc_jp_ = float(self._mcap_of(tok)[0] or 0)
+        age_jp_ = float(tok.get("pair_age_min") or -1)
+        in_jp_ = (jp_.get("on", True) and not manual_ and float(jp_.get("mcap_min", 5000)) <= mc_jp_ <= float(jp_.get("mcap_max", 20000))
+                  and float(jp_.get("age_min", 5)) <= age_jp_ <= float(jp_.get("age_max", 180)))
+        if in_jp_:
+            # JACK'S PROFILE SIZE (Jack Dec 11 8:13 PM CT "5k-20k I try to get .5-1%", 8:35 PM "at least 5-30 mins old,
+            # less than a few hours", 8:48 PM "It's paper!"): coins $5-20k and 5 min-3 h old buy ~0.75% of supply
+            # ($25-200) instead of the $20 curve minimum. Replays (#421/#422, Grok 02:41Z) were red at this size: this is
+            # a live paper test, graded on its own (src.jack_profile) in net $ by CT day.
+            usd_ = max(float(jp_.get("usd_min", 25)), min(float(jp_.get("usd_max", 200)), mc_jp_ * float(jp_.get("supply_frac", 0.0075))))
+            sp0_ = size_pct
+            size_pct = round(usd_ / float(self.cfg["start_usd"]) * 100, 2)
+            tok.setdefault("_src", {})["jack_profile"] = {"usd": round(usd_, 2), "mcap": round(mc_jp_), "age_min": round(age_jp_, 1),
+                                                          "asked_pct": sp0_}
+            log.info("AI_JACK_SIZE %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "usd": round(usd_, 2),
+                                                     "mcap": round(mc_jp_), "age_min": round(age_jp_, 1)}))
+        elif (tok.get("stage") == "bonding_curve" and not manual_ and self.cfg.get("curve_min_stake", True)):
             # CURVE BUYS AT THE MINIMUM STAKE (Grok #8 01:20-01:23Z Dec 12): 161 deduped curve buys sat at a 30-min median of
             # -20% (graduated -2%), and no feature or pair separated the ones that worked in both halves. Keep buying them
             # (trade count + labels for p_take / look_hit / brain.* to be graded) at the smallest size only.
