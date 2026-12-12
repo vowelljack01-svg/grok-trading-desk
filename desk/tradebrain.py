@@ -456,7 +456,11 @@ def brain_buy(r, c=None):
         return None
     # Positive EV outright, or (while the yardstick is still the call book's harsh 2 h path, where even good calls average
     # negative) a clear edge over the average look with the run more likely than the dump.
-    if not ((r.get("ev_pct") or 0) > 0 or ((r.get("edge_pct") or 0) > 0 and r.get("p_take", 0) > r.get("p_floor", 1))):
+    # Positive expected profit outright (bb_need_pos_ev, Dec 12 11:21Z): the old "edge over the average look" fallback let
+    # Starknet (EV -0.3%, rugged 32 s in) and SESAME (EV -4.9%) through. Since own 30-min looks train the brain, EV is
+    # no longer negative everywhere, so the fallback is off by default.
+    pos_ = (r.get("ev_pct") or 0) > 0
+    if not pos_ and (c.get("bb_need_pos_ev", True) or not ((r.get("edge_pct") or 0) > 0 and r.get("p_take", 0) > r.get("p_floor", 1))):
         return None
     if r.get("rank") not in (c.get("brain_buy_ranks") or []):
         return None
@@ -486,6 +490,16 @@ def rug_tells(tok, snap, c=None):
     ps = _f(lt.get("pool_sol"))
     if t.get("stage") == "bonding_curve" and ps is not None and ps < float(c.get("bb_min_pool_sol", 10.0)):
         out.append("tiny_pool")
+    # Starknet 11:13Z Dec 12 (AI WATCH 35, 0/9 reasons; rug dump 32 s after the brain bought): dust buyers, 91% bot
+    # trades in 30 s, 2 entry flags. A brain override needs the coin's own crowd to be real.
+    if s.get("dust_buyers"):
+        out.append("dust_buyers")
+    br = s.get("brain") if isinstance(s.get("brain"), dict) else {}
+    if (_f(br.get("bot_share_30s")) or 0) >= float(c.get("bb_max_bot_share", 80)):
+        out.append("bot_crowd")
+    # 2+ entry flags = the ENTRY CHECK's worst profile (Dec 11 study: 2 flags -$4.79/tr, 3+ -$8.50/tr; frog64 had 4)
+    if len(s.get("entry_flags") or []) >= int(c.get("bb_max_entry_flags", 2)):
+        out.append("entry_flags_%d" % len(s.get("entry_flags") or []))
     return out
 
 

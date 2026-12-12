@@ -115,7 +115,10 @@ def test_force_live_brain_buy_and_board(tmp_path):
         assert tb.brain_buy(dict(r, rank="top10", ev_pct=2.0)) == 6
         assert tb.brain_buy(dict(r, rank="top20", ev_pct=1.0)) == 4
         assert tb.brain_buy(dict(r, rank="top10", ev_pct=-1.0, edge_pct=-2.0)) is None
-        assert tb.brain_buy(dict(r, rank="top10", ev_pct=-9.0, edge_pct=8.0, p_take=0.25, p_floor=0.03)) == 6   # edge, not sign
+        assert tb.brain_buy(dict(r, rank="top10", ev_pct=-9.0, edge_pct=8.0, p_take=0.25, p_floor=0.03)) is None  # needs EV > 0
+        assert tb.brain_buy(dict(r, rank="top10", ev_pct=-9.0, edge_pct=8.0, p_take=0.25, p_floor=0.03),
+                            {"bb_need_pos_ev": False}) == 6   # the old edge fallback, behind its switch
+        assert tb.brain_buy(dict(r, rank="top10", ev_pct=0.5, edge_pct=8.0)) == 6
         assert tb.brain_buy(dict(r, rank="top10", ev_pct=-9.0, edge_pct=8.0, p_take=0.1, p_floor=0.3)) is None
         assert tb.brain_buy(dict(r, rank="upper", ev_pct=3.0)) is None
         assert tb.brain_buy(dict(r, status="shadow", rank="top10", ev_pct=3.0)) is None
@@ -202,6 +205,13 @@ def test_brain_buy_rug_tells():
     assert f["dev_sold"] == 16.61 and f["dev_net"] < 0 and f["dev_out"] == 1.0 and f["dev_absorb"] > 0
     assert tb.rug_tells({"stage": "graduated"}, {"live_tape": {"pool_sol": 3, "dev": "no dev buy seen"}}) == []
     assert tb.rug_tells("x", None) == []
+
+    # Starknet 11:13Z Dec 12: dust buyers, 91% bot trades in 30 s, 2 entry flags, rug dump 32 s after the brain bought
+    sk = {"stage": "graduated", "_src": {"dust_buyers": True, "brain": {"bot_share_30s": 91},
+                                         "entry_flags": ["ran_1h", "thin_pool"], "tells": {"flagged_share": 0.07}}}
+    assert tb.rug_tells(sk, {"live_tape": {"pool_sol": 60}}) == ["dust_buyers", "bot_crowd", "entry_flags_2"]
+    ok = {"stage": "bonding_curve", "_src": {"brain": {"bot_share_30s": 38}, "entry_flags": ["one_sided_30s"]}}
+    assert tb.rug_tells(ok, {"live_tape": {"pool_sol": 30}}) == []   # Sunwind (+$5.41) still buys
 
 
 def test_walk_forward_replay_uses_only_earlier_days():
