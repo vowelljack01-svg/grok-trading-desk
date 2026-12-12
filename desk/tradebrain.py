@@ -58,7 +58,9 @@ PRE = ("mcap", "liq", "liq_mcap", "v5", "v1h", "v5_mcap", "v5_pace", "chg5", "ch
        "early10", "early20", "micro", "dup", "dev_sold_frac", "sm_n", "flow_buy", "flow_sell", "flow_buyers",
        "live", "t30_b", "t30_s", "t30_buyers", "t30_sellers", "t5_b", "t5_s", "t5_buyers", "t5_sellers", "t5_net", "new10",
        "new_ratio", "last_trade_s", "pool_sol", "dev_bought", "dev_sold_tok", "surge30", "two_sided", "pnl_ring", "other_pad",
-       "eflags", "reoffer", "watched", "x_heat", "x_authors", "x_posts", "x_first_min", "x_news", "hr_sin", "hr_cos")
+       "eflags", "reoffer", "watched", "x_heat", "x_authors", "x_posts", "x_first_min", "x_news")
+# hour of day is recorded (hr_sin/hr_cos) but not learned yet: with ~2 days of data it was the top split (first live fit
+# 03:40Z Dec 12), i.e. it learned "which session" rather than "which coin". Add it back once a week of looks exists.
 AI = ("ai_buy", "ai_watch", "ai_value", "ai_p_take", "ai_meme", "ai_story", "ai_reasons", "ai_size")
 POST = PRE + AI
 
@@ -85,16 +87,17 @@ def _ratio(a, b):
 
 def features(tok, snap=None, out=None, now=None):
     """Decision-time facts of one AI look as {name: float|None}. Missing stays None (the trees learn 'not known')."""
-    t = tok or {}
-    s = t.get("_src") if isinstance(t.get("_src"), dict) else {}
-    sn = snap or {}
-    lt = sn.get("live_tape") if isinstance(sn.get("live_tape"), dict) else {}
-    t30 = lt.get("30s") or {}
-    t5 = lt.get("5m") or {}
-    dev = lt.get("dev") or {}
-    st = sn.get("story") if isinstance(sn.get("story"), dict) else {}
-    x = st.get("x") if isinstance(st.get("x"), dict) else {}
-    br = s.get("brain") if isinstance(s.get("brain"), dict) else {}
+    d_ = lambda v: v if isinstance(v, dict) else {}   # live data mixes notes (strings) into dicts: never trust a shape
+    t = d_(tok)
+    s = d_(t.get("_src"))
+    sn = d_(snap)
+    lt = d_(sn.get("live_tape"))
+    t30 = d_(lt.get("30s"))
+    t5 = d_(lt.get("5m"))
+    dev = d_(lt.get("dev"))
+    st = d_(sn.get("story"))
+    x = d_(st.get("x"))
+    br = d_(s.get("brain"))
     mc, lq = _f(t.get("mcap")), _f(t.get("liq_usd") if t.get("liq_usd") is not None else t.get("liq"))
     v5, v1 = _f(t.get("vol_5m")), _f(t.get("vol_1h"))
     b5, s5 = _f(t.get("buys_5m")), _f(t.get("sells_5m"))
@@ -129,12 +132,12 @@ def features(tok, snap=None, out=None, now=None):
          "new10": nb, "new_ratio": _ratio(nb, npv) if nb is not None else None, "last_trade_s": _f(lt.get("last_trade_s_ago")),
          "pool_sol": _f(lt.get("pool_sol")), "dev_bought": _f(dev.get("bought_sol")), "dev_sold_tok": _f(dev.get("sold_tok_frac")),
          "surge30": _f(s.get("surge30")), "two_sided": 1.0 if s.get("two_sided") else 0.0, "pnl_ring": _f(s.get("pnl_ring")),
-         "other_pad": 1.0 if s.get("other_pad") else 0.0, "eflags": float(len(s.get("entry_flags") or [])),
+         "other_pad": 1.0 if s.get("other_pad") else 0.0, "eflags": float(len(s.get("entry_flags") or [])) if isinstance(s.get("entry_flags"), (list, tuple)) else 0.0,
          "reoffer": 1.0 if str(sn.get("note") or "").startswith("re-offer") else 0.0,
          "watched": 1.0 if str(s.get("signal") or "").startswith("watch") else 0.0,
          "x_heat": _f(x.get("heat")) if not isinstance(x.get("heat"), str) else None, "x_authors": _f(x.get("authors")),
          "x_posts": _f(x.get("posts")), "x_first_min": _f(x.get("first_post_min_ago")),
-         "x_news": float(len(x.get("news_domains") or [])) if x else None,
+         "x_news": float(len(x.get("news_domains") or [])) if x and isinstance(x.get("news_domains") or [], (list, tuple)) else None,
          "hr_sin": math.sin(hr / 24 * 2 * math.pi), "hr_cos": math.cos(hr / 24 * 2 * math.pi)}
     if out:
         a = str(out.get("action") or "").upper()
