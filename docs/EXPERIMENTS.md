@@ -229,8 +229,10 @@ Pass (Dec 12 CT session; label = CALL_LABEL joined on mint + anchor_t; $ = same-
 - gated graduated looks take less often than passed graduated looks, 90% bootstrap interval of the difference below 0.
 Fail / rollback: interval above 0 (gated take as often or more) -> cfg ai_trader.grad_brain_gate false.
 Too few (<10 gated with labels) = keep running, no verdict.
-Open question for Jack (Grok, under "don't trade less, trade better"): buy low-read graduated coins at half size instead
-of WATCH, which keeps trade count and gives realized $ on both arms.
+Jack chose (Dec 12 8:44 AM CT, card): low-read graduated BUYs open at HALF SIZE instead of WATCH (decision "half",
+src.grad_gate_half, size x0.5 replacing the brain tilt). Grade both arms in realized $ per $ bought at real exits
+(half vs pass), plus the label comparison above. Events before this change are WATCH-mode (decision "gate").
+Rollback: cfg grad_brain_gate_mode "watch" (skip) or grad_brain_gate false (off).
 
 ### Backlog (ranked by expected profit upside, next first)
 - **U1 (hunt): size by forecast sharpness.** Dec 11 AI_LEARNING: top-half p_take coins took +20%-first 47% vs 29% bottom

@@ -2778,10 +2778,19 @@ class AITrader:
                     grad_ = tok.get("stage") != "bonding_curve"
                     path_ = conv_ or ("ai_buy" if ai_act0_ == "BUY" else "other")
                     gate_ = grad_ and not h_["top"] and self.cfg.get("grad_brain_gate", True)
-                    dec_ = ("gate" if gate_ else "pass") if grad_ else ("curve_pass" if h_["top"] else "curve_low")
+                    # HALF SIZE, NOT A SKIP (Jack Dec 12 8:44 AM CT, card: "Buy at half size"; Grok #8 7648229833 under "don't
+                    # trade less, trade better"): low-read graduated BUYs open at 0.5x so both arms get real $ at real exits.
+                    # cfg grad_brain_gate_mode "half" (default) | "watch" (the 08:00Z version: becomes a WATCH).
+                    half_ = gate_ and self.cfg.get("grad_brain_gate_mode", "half") == "half"
+                    if half_:
+                        gate_ = False
+                    dec_ = (("half" if half_ else "gate" if gate_ else "pass") if grad_
+                            else ("curve_pass" if h_["top"] else "curve_low"))
                     if isinstance(tok.get("_src"), dict):
                         tok["_src"]["grad_gate"] = ("top" if h_["top"] else "low") + ("_grad" if grad_ else "_curve")
                         tok["_src"]["grad_gate_path"] = path_
+                        if half_:
+                            tok["_src"]["grad_gate_half"] = True
                     log.info("AI_GRAD_BRAIN_GATE %s", json.dumps({
                         "symbol": tok.get("symbol"), "mint": m_, "stage": tok.get("stage"), "decision": dec_, "path": path_,
                         "ai_action": ai_act0_, "action_after": "WATCH" if gate_ else "BUY", "anchor_t": anchor_t_,
@@ -3211,6 +3220,7 @@ class AITrader:
             # size up, weak reads size down; never a block. Graded: net $ by src.tbrain.post.rank, both halves.
             from . import tradebrain
             tm_ = (1.0 if (tok.get("_src") or {}).get("brain_buy")   # brain buys are already sized by the brain's rank
+                   else 0.5 if (tok.get("_src") or {}).get("grad_gate_half")   # G1 half size replaces the brain tilt
                    else tradebrain.size_mult(tb_post_ or tb_pre_, (self.desk.cfg or {}).get("trade_brain")))
             if (loose_ or (tok.get("_src") or {}).get("spoof_risk")) and tm_ > 1.0:   # smallest stays smallest (Grok 14:35Z)
                 tm_ = 1.0
