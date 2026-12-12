@@ -162,3 +162,17 @@ def test_brain_buy_rug_tells():
     assert tb.rug_tells(tok, snap) == ["dev_net_seller", "flagged_buyers", "tiny_pool"]
     assert tb.rug_tells({"stage": "graduated"}, {"live_tape": {"pool_sol": 3, "dev": "no dev buy seen"}}) == []
     assert tb.rug_tells("x", None) == []
+
+
+def test_walk_forward_replay_uses_only_earlier_days():
+    rows = _synth(900)
+    for i, r in enumerate(rows):
+        r["t"] = 1796990400 + (i // 300) * 86400 + (i % 300) * 60   # three CT days of 300 calls
+        r["pnl_pct"] = 5.0 if r["ai_buy"] else None
+        r["symbol"] = f"S{i}"
+    out = tb.replay(rows, {"n_trees": 20, "replay_min_train": 150})
+    assert len(out["days"]) == 2   # first day only trains
+    d = list(out["days"].values())
+    assert d[0]["train_n"] == 300 and d[1]["train_n"] == 600
+    assert out["total"]["brain"]["avg_pct"] > out["total"]["all"]["avg_pct"]   # a real signal is found out of sample
+    assert out["total"]["ai_real"]["avg_pct"] == 5.0 and out["brain_vs_all_calls"]["diff"] > 0
