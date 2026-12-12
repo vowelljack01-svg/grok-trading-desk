@@ -3109,7 +3109,11 @@ class AITrader:
         jp_ = self.cfg.get("jack_profile") or {}
         mc_jp_ = float(self._mcap_of(tok)[0] or 0)
         age_jp_ = float(tok.get("pair_age_min") or -1)
-        in_jp_ = (jp_.get("on", True) and not manual_ and float(jp_.get("mcap_min", 5000)) <= mc_jp_ <= float(jp_.get("mcap_max", 20000))
+        # LOOSE CONVERSIONS STAY SMALLEST (Grok #8 14:23Z Dec 12): a WATCH turned BUY with under 5 reasons was promised "the
+        # smallest stake whatever the reason count", yet 3 of 7 opened at $30-75 via Jack-profile or brain size-ups
+        # (PUMPCAT $52.65, Tutu $75, FLOCK $30). Size-ups skip them; size-downs still apply.
+        loose_ = bool((tok.get("_src") or {}).get("reasons_loose")) and not manual_
+        in_jp_ = (jp_.get("on", True) and not manual_ and not loose_ and float(jp_.get("mcap_min", 5000)) <= mc_jp_ <= float(jp_.get("mcap_max", 20000))
                   and float(jp_.get("age_min", 5)) <= age_jp_ <= float(jp_.get("age_max", 180)))
         if in_jp_:
             # JACK'S PROFILE SIZE (Jack Dec 11 8:13 PM CT "5k-20k I try to get .5-1%", 8:35 PM "at least 5-30 mins old,
@@ -3196,6 +3200,8 @@ class AITrader:
             from . import tradebrain
             tm_ = (1.0 if (tok.get("_src") or {}).get("brain_buy")   # brain buys are already sized by the brain's rank
                    else tradebrain.size_mult(tb_post_ or tb_pre_, (self.desk.cfg or {}).get("trade_brain")))
+            if loose_ and tm_ > 1.0:
+                tm_ = 1.0
             if tm_ != 1.0:
                 sp0_ = size_pct
                 size_pct = max(1, min(int(self.cfg["max_size_pct"]), int(round(size_pct * tm_))))

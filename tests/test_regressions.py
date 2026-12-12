@@ -17,6 +17,7 @@ KNOWN_FAKES = {"AI-call-8H6a-1796930770", "AI-BITPE-4y9v-1796953299", "AI-AU79-C
 
 # bug class -> the test(s) that keep it dead (module, function)
 BUG_CLASSES = {
+    "a loose WATCH->BUY conversion (under 5 reasons) promised the smallest stake but Jack-profile / brain size-ups opened it at $30-75 (Grok 14:23Z Dec 12)": [("tests.test_regressions", "test_loose_watch_conversion_stays_at_the_smallest_stake")],
     "a graduated pool printing a market cap 100x+ its liquidity (spoofed NBR pumpswap pools, Grok 13:39Z Dec 12) could be bought at a price nobody can sell into": [("tests.test_regressions", "test_spoofed_pool_price_is_a_launch_block")],
     "loss memory killed a shape on every trade against a synthetic $0 baseline when no trades lacked it (ChatGPT 10:29Z)": [("tests.test_regressions", "test_loss_memory_needs_real_controls_in_both_halves")],
     "loss memory killed every common shape because the whole book was red (absolute -$1/tr bar), 0 buys 2 h (Dec 12 09:51Z)": [("tests.test_regressions", "test_loss_memory_only_kills_shapes_worse_than_the_rest")],
@@ -222,6 +223,18 @@ def test_spoofed_pool_price_is_a_launch_block():
     assert "spoofed" in (launch_block(dict(base, mcap=88_800_000, liq_usd=601_000)) or "")
     assert launch_block(dict(base, mcap=53_427, liq_usd=13_837)) is None          # Starknet-like normal pool
     assert launch_block(dict(base, stage="bonding_curve", mcap=88_800_000, liq_usd=601_000)) is None
+
+
+def test_loose_watch_conversion_stays_at_the_smallest_stake(desk, monkeypatch):
+    from tests.test_pipeline import _live_ai, _reasons, COIN
+    w = {"action": "WATCH", "value": 44, "story_score": 30, "watch_for": "higher low", "rules_used": [], "reason": "maybe",
+         "reasons": _reasons(2)}
+    ai = _live_ai(desk, monkeypatch, [dict(w)])
+    c = dict(COIN, mint="Loose2jackpump", mcap=10000, pair_age_min=40.0, _src={"signal": "watch_entry"})
+    ai._entry(c, {"coin": {}})
+    p = ai.state["open"]["Loose2jackpump"]
+    assert p["src"].get("reasons_loose") is True and "jack_profile" not in p["src"]
+    assert p["size_usd"] <= 20.0 + 1e-6
 
 
 def test_x_read_budget_lasts_the_day(desk, monkeypatch):
