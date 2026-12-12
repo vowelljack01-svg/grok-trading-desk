@@ -340,6 +340,15 @@ def make_handler(desk):
                     except ValueError:
                         after = 0.0
                     return self._send(200, json.dumps(wakes.api(after)))
+                if path == "/api/xsources":   # X source board (desk/xsources.py; Jack Dec 11 8:13 PM CT "research X really hard")
+                    from . import xsources
+                    q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                    try:
+                        days, min_n = float(q.get("days", ["7"])[0]), int(q.get("min_n", ["3"])[0])
+                    except ValueError:
+                        days, min_n = 7.0, 3
+                    return self._send(200, _cached(f"xsrc{days}:{min_n}", lambda: json.dumps(
+                        xsources.board(desk.db, days=days, min_n=min_n), default=str), 300.0))
                 if path == "/full":
                     return self._send(200, PAGE, "text/html; charset=utf-8")
                 if path == "/api/reconcile":   # wallet books vs ledger, gross vs costs, entry edge (desk/reconcile.py)
