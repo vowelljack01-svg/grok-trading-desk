@@ -218,7 +218,25 @@ be scared ... build conviction ... educated decisions instead of decisions based
 - **U1 read 2 (Dec 12 04:16Z look, labels for CT day Dec 11, n=156):** top half 50.0% vs bottom 21.8% (+28 pts, rough
   90% interval about +/-12 pts): the forecast ranks well on one day. BUT the AI's BUY answers took only 38.5% (n=13), below
   its own top half. Not acted on (one day, no time halves or conditions yet, 13 buys). It raises U4.
-- **U4 (hunt, new): does the AI buy its own best forecasts?** Effect: take rate of high-p_take answers the AI did NOT buy
+- **U4 read 1 (Dec 12 06:16Z look; CALL_LABEL 02:08-06:16Z, deduped mint+time, 371 resolved: 50 BUY, 205 WATCH, 116 SKIP;
+  median p_take 22). Clear effect, early data (one night session):**
+  | | BUY answers | unbought, p_take above median | unbought, at/below median |
+  |---|---|---|---|
+  | all | 36% (n50) | 59% (n112) | 27% (n209) |
+  | H1 | 36% (n14) | 47% (n17) | 30% (n154) |
+  | H2 | 36% (n36) | 61% (n95) | 20% (n55) |
+  | curve coins | 77% (n13) | 62% (n92) | |
+  | graduated coins | 22% (n37) | 45% (n20) | |
+  Take = +20% before -35% within 30 min of the answer, coin's own path. Unbought high-p minus BUY: +23 pts, 90% interval
+  +9..+37, p_better 0.996 (H1 same sign but wide, n17/n14). By condition it splits: on CURVE coins the AI's BUYs are its
+  best calls (77%); on GRADUATED coins its BUYs are its worst (22%, below even its low-p passes). The trade brain's own
+  forecast is calibrated (said 42%, real 41%, Brier 0.225, n228) and ranks (top half 56% vs bottom 26%); the AI's p_take is
+  underconfident (said 23%, real 38%, Brier 0.237).
+  **Taught (provisional):** the money left on the table is graduated-coin buying: the AI buys the wrong graduated coins and
+  passes the right ones; curve buys are fine. Next: (1) same read on the Dec 12 day session (fresh data, both halves) before
+  anything changes; (2) $ version: what these labels are worth at the real exits (a +20%-first label is not a +20% trade).
+  If it holds, the shadow is "graduated BUY needs the trade brain's top half" (log only), owned with the learning-brain thread.
+- **U4 (hunt): does the AI buy its own best forecasts?** Effect: take rate of high-p_take answers the AI did NOT buy
   (WATCH/SKIP) vs its BUY answers, diff_ci by half and condition, plus what those unbought high-p coins would have made at
   the same size. If unbought high-p coins clearly beat BUYs, the buy decision is ignoring a sharper signal it already has:
   shadow a "p_take leads" buy read (log only). Read when there are ~3 days of labels and 40+ BUYs.
