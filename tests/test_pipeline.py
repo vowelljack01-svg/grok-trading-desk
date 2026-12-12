@@ -926,3 +926,16 @@ def test_final_check_sonnet_confirms_or_vetoes_a_buy(desk, monkeypatch):
                           "month": __import__("time").strftime("%Y-%m", __import__("time").gmtime()), "usd": 9.0}
     ai3._entry(dict(COIN, mint="Cap1coin11pump", _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
     assert "Cap1coin11pump" in ai3.state["open"] and ai3.pipe.get("final_over_cap") == 1     # over budget = Haiku decides
+
+
+def test_curve_buys_open_at_the_minimum_stake(desk, monkeypatch):
+    # Grok #8 01:23Z Dec 12: curve entries -20% median at 30 min, nothing separates them -> smallest size, keep trading
+    buy = {"action": "BUY", "value": 60, "setup": "held floor", "story_score": 40, "mode": "flip", "size_pct": 10,
+           "exit_plan": "x", "watch_for": "", "rules_used": [], "reason": "x", "p_take": 40}
+    ai = _live_ai(desk, monkeypatch, [dict(buy)])
+    ai.cfg["old_coin"] = {"on": False}
+    ai.cfg["spike_wait"] = {"on": False}
+    ai._entry(dict(COIN, mint="Curve1coin1pump", stage="bonding_curve", pair_age_min=30.0,
+                   _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
+    p = ai.state["open"].get("Curve1coin1pump")
+    assert p is not None and p["size_pct"] <= 4 and p["src"].get("curve_min_stake") == 10
