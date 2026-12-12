@@ -102,6 +102,7 @@ class CallFollow:
 
     # ------------------------------------------------------------------ first-passage labels
     LABEL_UP, LABEL_DN, LABEL_S = 20.0, -35.0, 1800.0
+    LABEL_GAP_S = 300.0   # COVERAGE (ChatGPT P1, 04:31Z Dec 12): 'neither' needs no gap > 5 min, tail to the window end included
 
     def anchor(self, mint, px, kind=None, p_take=None, feats=None, now=None, src=None):
         """FIRST-PASSAGE TARGET (ChatGPT review on PR #8, 02:00Z Dec 12): p_take asks for P(+20% before -35% within 30 min)
@@ -131,7 +132,9 @@ class CallFollow:
         row = {"mint": m, "symbol": r.get("symbol"), "t": a["t"], "kind": a.get("kind"), "p_take": a.get("p_take"),
                "feats": a.get("feats"), "label": label, "hi": a.get("hi"), "lo": a.get("lo"), "n": a.get("n"),
                "res_min": round((now - a["t"]) / 60, 1), "px0": a.get("px"), "src": a.get("src"),
-               "gap_max_s": round(a.get("gap_max") or 0.0), "end_pct": a.get("last_pct")}
+               "gap_max_s": round(a.get("gap_max") or 0.0), "end_pct": a.get("last_pct"),
+               "last_obs_min": round((float(a.get("last_px_t") or a["t"]) - a["t"]) / 60, 1),
+               "tail_gap_s": a.get("tail_gap_s")}
         fe = row.get("feats") if isinstance(row.get("feats"), dict) else {}
         if fe.get("bf"):   # TRADE BRAIN (desk/tradebrain.py): the look's full facts go to brain_rows, not the meta deque
             from . import tradebrain
@@ -143,25 +146,33 @@ class CallFollow:
         log.info("CALL_LABEL %s", json.dumps(row, default=str))
 
     def _end_label(self, a, now):
-        """No barrier yet. A full 30-min window with 3+ prices = neither; a cut-short window or too few prices = unknown;
-        a coin whose price vanished after falling 20%+ (pool pulled / dead, not just a missed lookup) = floor."""
-        if a.get("gone_since") and now - a["gone_since"] >= 300 and float(a.get("last_pct") or 0) <= -20:
+        """No barrier yet. A full 30-min window SEEN all the way (3+ prices, no gap > LABEL_GAP_S, the tail from the last
+        price to the window end included) = neither; a cut-short or poorly covered window = unknown (ChatGPT P1 04:31Z:
+        3 early quotes then 27 min unseen used to say 'neither'). A coin whose price vanished INSIDE the window after
+        falling 20%+ (pool pulled / dead, not just a missed lookup) = floor. Nothing after t0+30 min can set a label."""
+        end = a["t"] + self.LABEL_S
+        gone = a.get("gone_since")
+        if gone and gone <= end and now - gone >= 300 and float(a.get("last_pct") or 0) <= -20:
             return "floor"
-        if now - a["t"] >= self.LABEL_S and a.get("n", 0) >= 3:
+        tail = max(0.0, min(now, end) - float(a.get("last_px_t") or a["t"]))
+        a["tail_gap_s"] = round(tail)
+        a["gap_max"] = max(float(a.get("gap_max") or 0.0), tail)
+        if now - a["t"] >= self.LABEL_S and a.get("n", 0) >= 3 and a["gap_max"] <= self.LABEL_GAP_S:
             return "neither"
         return "unknown"
 
-    def _label_tick(self, m, r, px, now, rug=False):
+    def _label_tick(self, m, r, px, now):
+        """Only the coin's own price path decides a label. Our heuristic close flags (AI_CLOSE rug=True from a
+        'safety: rug...' exit) never do (ChatGPT P1 04:31Z): a label must not depend on how we exited."""
         for a in r.get("anchors") or []:
             if a.get("label"):
                 continue
-            if rug:
-                self._resolve(m, r, a, "floor", now)
-                continue
+            end = a["t"] + self.LABEL_S
             if px is None:
-                a.setdefault("gone_since", now)
-                if now - a["t"] > self.LABEL_S or (a.get("gone_since") and now - a["gone_since"] >= 300
-                                                    and float(a.get("last_pct") or 0) <= -20):
+                if now <= end:
+                    a.setdefault("gone_since", now)
+                g = a.get("gone_since")
+                if now - a["t"] > self.LABEL_S or (g and now - g >= 300 and float(a.get("last_pct") or 0) <= -20):
                     self._resolve(m, r, a, self._end_label(a, now), now)
                 continue
             if now - a["t"] > self.LABEL_S:
@@ -216,8 +227,7 @@ class CallFollow:
                 r["exit_t"], r["after_exit"], r["ax_hi"], r["ax_lo"] = time.time(), {}, None, None
                 if d.get("pnl_pct") is not None:
                     r["pnl_pct"] = -99.0 if d.get("rug") else d.get("pnl_pct")
-                if d.get("rug"):
-                    self._label_tick(m, r, None, time.time(), rug=True)
+                # no label from our own close: a heuristic rug exit is not the coin's path (ChatGPT P1 04:31Z Dec 12)
                 r["exit_why"] = str(d.get("exit_reason") or "")[:120]
 
     # ------------------------------------------------------------------ prices
