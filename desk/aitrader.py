@@ -807,11 +807,11 @@ class AITrader:
         buys Dec 9-11, seeded once as kind=BUY_BACKFILL. Features come from our own closed rows (joined on id). Kept apart
         from decision-time labels: lookalikes shows them as a separate 'our past buys' line."""
         import csv
-        # IMPORT CONTRACT v2 (ChatGPT #8 03:27Z): 14 of the 36 rug=1 rows say 'take' though the stated rule forces rugs to
-        # floor, and the CSV carries no event times to order the take vs the rug -> those rows are unauditable and are NOT
-        # seeded. 'neither' was judged on >= 25 min of bars (not the full 30) -> seeded with coverage 'relaxed_25m' so it
-        # can be reported apart. A v1 seed is removed and re-seeded once.
-        if any(r.get("kind") == "BUY_BACKFILL" and r.get("rev") == 2 for r in self.follow.labels):
+        # IMPORT CONTRACT v3 (ChatGPT #8 03:27Z, Grok 03:30Z per-row check): the CSV labels are authoritative and `rug` is
+        # an informational column (our exit heuristic, never a label input). Grok's corrections are applied in the CSV:
+        # 6 floors forced only by our rug exit, FOOL (take and exit in one bar) and 32 'neither' rows with < 30 min of bars
+        # are 'unknown' -> take 146 / floor 108 / neither 124 / unknown 60. Older seeds are removed and re-seeded once.
+        if any(r.get("kind") == "BUY_BACKFILL" and r.get("rev") == 3 for r in self.follow.labels):
             return 0
         old_ = [r for r in self.follow.labels if r.get("kind") == "BUY_BACKFILL"]
         for r in old_:
@@ -822,15 +822,12 @@ class AITrader:
             return 0
         by_id = {r.get("id"): r for r in (self.state.get("closed") or [])}
         n = 0
-        skipped = {"rug_take_unordered": 0, "no_row": 0, "unknown": 0}
+        skipped = {"no_row": 0, "unknown": 0}
         with open(path, newline="") as fh:
             for row in csv.DictReader(fh):
                 c = by_id.get(row.get("id"))
                 if row.get("label") not in ("take", "floor", "neither"):
                     skipped["unknown"] += 1
-                    continue
-                if str(row.get("rug") or "0").strip() == "1" and row.get("label") == "take":
-                    skipped["rug_take_unordered"] += 1
                     continue
                 if not c:
                     skipped["no_row"] += 1
@@ -841,12 +838,12 @@ class AITrader:
                 except Exception:
                     t = 0.0
                 self.follow.labels.appendleft({"mint": c.get("mint"), "symbol": c.get("symbol"), "t": t, "kind": "BUY_BACKFILL",
-                                               "rev": 2, "coverage": "relaxed_25m" if row["label"] == "neither" else "event",
+                                               "rev": 3,
                                                "label": row["label"], "feats": self._look_feats(c.get("pair_age_min"), c.get("stage"),
                                                                                                 c.get("mcap0"), c.get("chg5_0"),
                                                                                                 t30.get("sol_bought"), t30.get("sol_sold"))})
                 n += 1
-        log.info("LABEL_BACKFILL %s", json.dumps({"seeded": n, "rev": 2, "removed_v1": len(old_), "skipped": skipped}))
+        log.info("LABEL_BACKFILL %s", json.dumps({"seeded": n, "rev": 3, "removed_old": len(old_), "skipped": skipped}))
         return n
 
     # ---------------------------------------------------------------- persistence / spend

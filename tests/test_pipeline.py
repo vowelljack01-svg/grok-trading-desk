@@ -1002,6 +1002,7 @@ def test_label_backfill_seeds_once_and_stays_apart(desk, monkeypatch, tmp_path):
     # Grok #8 02:10Z Dec 12: 438 historical buy labels seeded as BUY_BACKFILL, joined to our closed rows for features
     ai = _live_ai(desk, monkeypatch, [])
     ai.follow.labels.clear()
+    ai.follow.labels.append({"kind": "BUY_BACKFILL", "rev": 1, "label": "take", "feats": {}})   # an old seed is replaced
     f = tmp_path / "b.csv"
     lines = ["id,entry_utc,ct_day,held_min,hit20_while_held,label,rug"]
     ai.state["closed"] = []
@@ -1013,7 +1014,7 @@ def test_label_backfill_seeds_once_and_stays_apart(desk, monkeypatch, tmp_path):
     lines.append("AI-missing,2026-12-10T00:00:00Z,2026-12-10,5,0,take,0")
     ai.state["closed"].append({"id": "AI-RUGTAKE", "mint": "rt1", "symbol": "RT", "pair_age_min": 90.0, "stage": "graduated",
                                "mcap0": 60000, "chg5_0": 4.0, "tape0": {}})
-    lines.append("AI-RUGTAKE,2026-12-10T00:00:00Z,2026-12-10,5,0,take,1")   # ChatGPT 03:27Z: take vs rug unordered -> not seeded
+    lines.append("AI-RUGTAKE,2026-12-10T00:00:00Z,2026-12-10,5,0,unknown,1")   # contract v3: unknown never seeded, rug is info only
     f.write_text("\n".join(lines) + "\n")
     assert ai._seed_label_backfill(str(f)) == 9
     assert ai._seed_label_backfill(str(f)) == 0                                  # once
