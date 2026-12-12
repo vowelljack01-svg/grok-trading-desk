@@ -17,6 +17,7 @@ KNOWN_FAKES = {"AI-call-8H6a-1796930770", "AI-BITPE-4y9v-1796953299", "AI-AU79-C
 
 # bug class -> the test(s) that keep it dead (module, function)
 BUG_CLASSES = {
+    "loss memory killed every common shape because the whole book was red (absolute -$1/tr bar), 0 buys 2 h (Dec 12 09:51Z)": [("tests.test_regressions", "test_loss_memory_only_kills_shapes_worse_than_the_rest")],
     "a stale watch40/watch35 tag from an earlier look made a fresh AI BUY skip the Sonnet final + few-reasons checks (ChatGPT 09:28Z)": [("tests.test_regressions", "test_stale_watch40_tag_never_makes_a_fresh_ai_buy_skip_the_final_check")],
     "fit_all graded H1/H2 EV with a 'neither' value computed from held-out rows (ChatGPT 06:31Z)": [("tests.test_tradebrain", "test_held_out_neither_returns_cannot_change_earlier_ev_or_rank")],
     "boot rows stamped an AI answer given up to 60 s after the call as a call-time input (ChatGPT 06:31Z)": [("tests.test_tradebrain", "test_boot_rows_use_ai_first_only_when_given_at_call_time")],
@@ -173,6 +174,26 @@ def test_loss_memory_ignores_voided_trades(desk, monkeypatch):
                            "voided": True, "src": {"watch40": 42}} for i in range(12)]
     ai._lossmem = None
     assert "watch40" not in (ai.loss_memory().get("killed") or [])
+
+
+def test_loss_memory_only_kills_shapes_worse_than_the_rest(desk, monkeypatch):
+    # Dec 12 07:39-09:51Z: baseline -$1.3/tr, so young_curve/two_sided/small_value all 'lost both halves' and every
+    # G1-passed BUY died as repeat_loser. A shape is killed only when it is worse than trades without it, both halves.
+    from datetime import timedelta
+    from desk import clock
+    ai = _ai(desk, monkeypatch, [])
+    base = clock.now() - timedelta(hours=3)
+    rows = []
+    for i in range(24):      # everything red; two_sided no worse than the rest, watch40 much worse
+        src = {"two_sided": True} if i % 2 else {}
+        rows.append({"mint": f"R{i}", "closed_at": (base + timedelta(minutes=i)).isoformat(), "pnl_usd": -1.5, "src": src})
+    for i in range(12):
+        rows.append({"mint": f"W{i}", "closed_at": (base + timedelta(minutes=i, seconds=30)).isoformat(),
+                     "pnl_usd": -4.0, "src": {"watch40": 42}})
+    ai.state["closed"] = rows
+    ai._lossmem = None
+    killed = ai.loss_memory().get("killed") or []
+    assert "watch40" in killed and "two_sided" not in killed
 
 
 def test_x_read_budget_lasts_the_day(desk, monkeypatch):
