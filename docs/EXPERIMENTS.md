@@ -17,6 +17,14 @@ A scheduled task ("Gronkbot research loop") fires every 4 hours with no chat ope
 6. Coordinates: the 30-min improvement loop owns live trader fixes; this loop owns experiments. Changes to desk/aitrader.py
    are announced to that loop's thread before merging. Grok/ChatGPT review on PR #8 (one version, builder/reviewer).
 7. One results post a day (first run at or after 7 AM CT): what was tested, pass/fail, what shipped, what's next.
+8. LEARNING SCORECARD (Jack Dec 12 9:08 PM CT "We need learning"): `AI_LEARNING` (every 30 min, kept per CT day in the
+   wallet state, last 7 days in `/api/reconcile`). From the first-passage labels on every AI answer (+20% before -35% in
+   30 min, from the coin's own path): Brier score of p_take (lower = better), said vs real take rate (calibration), real
+   take rate of the AI's top-half vs bottom-half forecasts (does it rank?), BUY real rate; plus net/trade, gross %, dead
+   share, 15-min entry move. What learns today: the call brain refits every 6 h on matured call outcomes (#396), the AI
+   reads its past lookalikes' outcomes on every entry ask (#395) and the live loss memory (#349). The scorecard is how we
+   find out whether that learning helps: the daily post shows today vs the day before, and a learner whose Brier and
+   top-vs-bottom spread don't improve over 3 days goes on the backlog as broken.
 
 ---
 

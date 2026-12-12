@@ -1782,6 +1782,24 @@ class AITrader:
         rec = reconcile.reconcile(st, self.cfg, day_of=day, today=today)
         rec["entry_edge"] = reconcile.entry_edge(paths, cost_pct=(rec["all_time"] or {}).get("cost_pct"))
         rec["today_key"] = today
+        # LEARNING SCORECARD (Jack Dec 12 9:08 PM CT "We need learning"): forecast quality per CT day, kept day by day in
+        # state so day-over-day change is visible (desk/reconcile.learning_day)
+        try:
+            lday = lambda r: (clock.parse(r["t"]) if isinstance(r.get("t"), str) else
+                              clock.dt.datetime.fromtimestamp(float(r["t"]), clock.UTC)).astimezone(z)
+            lday_key = lambda r: (lday(r) - timedelta(hours=8)).date().isoformat()
+            sc = reconcile.learning_day(list(getattr(self.follow, "labels", []) or []), lday_key, today)
+            sc.update({k: (rec.get("today") or {}).get(k) for k in ("trades", "net_per_trade", "gross_pct", "dead_share")})
+            sc["entry_m15_avg"] = ((rec.get("entry_edge") or {}).get("m15") or {}).get("avg")
+            with self.lock:
+                hist = self.state.setdefault("learning", {})
+                hist[today] = sc
+                for k_ in sorted(hist)[:-30]:
+                    hist.pop(k_, None)
+                rec["learning"] = [hist[k_] for k_ in sorted(hist)[-7:]]
+            log.info("AI_LEARNING %s", json.dumps(rec["learning"][-2:]))
+        except Exception:
+            log.exception("learning scorecard failed")
         log.info("AI_RECONCILE %s", json.dumps(rec))
         if not rec["balance"]["ok"] and not rec["balance"]["truncated"]:
             log.warning("AI_RECONCILE_GAP %s", json.dumps(rec["balance"]))

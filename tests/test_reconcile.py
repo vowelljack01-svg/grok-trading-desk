@@ -75,3 +75,22 @@ def test_entry_path_leaves_a_late_mark_empty(desk, monkeypatch):
     ai._grade_entries(lambda ms: {m: {"price_usd": 2.0} for m in ms}, now=t0 + 31 * 60)   # deploy gap: all marks late
     p = ai.entry_paths[-1]
     assert p["fwd"]["1"] is None and p["fwd"]["5"] is None and p["fwd"]["30"] == 100.0
+
+
+def test_learning_scorecard_calibration_and_ranking():
+    labels = ([{"p_take": 80, "label": "take", "kind": "BUY", "d": "a"}] * 6 + [{"p_take": 80, "label": "floor", "d": "a"}] * 4
+              + [{"p_take": 20, "label": "neither", "d": "a"}] * 8 + [{"p_take": 20, "label": "take", "d": "a"}] * 2
+              + [{"p_take": 50, "label": "unknown", "d": "a"}, {"p_take": 50, "label": "take", "d": "b"}])
+    sc = R.learning_day(labels, lambda r: r["d"], "a")
+    assert sc["n"] == 20 and sc["said"] == 50.0 and sc["real"] == 40.0
+    assert sc["top_real"] == 60.0 and sc["bottom_real"] == 20.0 and sc["buy_real"] == 100.0
+    assert abs(sc["brier"] - (6 * 0.04 + 4 * 0.64 + 8 * 0.04 + 2 * 0.64) / 20) < 1e-4
+
+
+def test_learning_scorecard_kept_by_day_in_state(desk, monkeypatch):
+    import time as _t
+    ai = _ai(desk, monkeypatch, [])
+    ai.follow.labels.extend([{"t": __import__("desk.clock").clock.now().timestamp(), "p_take": 30, "label": "take", "kind": "BUY"}] * 3)
+    rec = ai.reconcile_log(force=True)
+    today = rec["today_key"]
+    assert ai.state["learning"][today]["n"] == 3 and rec["learning"][-1]["real"] == 100.0

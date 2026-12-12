@@ -120,3 +120,38 @@ def entry_edge(paths, cost_pct=None):
         out["best_avg"] = round(sum(best) / len(best), 2)
         out["best_over_cost_share"] = round(sum(1 for b in best if b > (cost_pct or 0)) / len(best), 3)
     return out
+
+
+def learning_day(labels, day_of, day):
+    """LEARNING SCORECARD (Jack Dec 12 9:08 PM CT: "We need learning"). Is the AI's own forecast getting better day over
+    day? Uses the first-passage labels (CALL_LABEL, callfollow.anchor): take = +20% before -35% within 30 min of the AI's
+    answer, from the coin's own path (not our exits). unknown labels are left out.
+      brier          mean (p_take/100 - outcome)^2, lower = better (0.25 = coin flip at 50%)
+      said / real    average forecast vs real take rate (calibration: should match)
+      top / bottom   real take rate of the AI's higher-p half vs lower-p half (ranking: top should beat bottom)
+      buy_real       real take rate on answers the AI turned into BUY"""
+    rows = []
+    for r in labels or []:
+        if r.get("label") not in ("take", "floor", "neither") or r.get("p_take") is None:
+            continue
+        try:
+            if day_of(r) != day:
+                continue
+            rows.append((float(r["p_take"]) / 100.0, 1.0 if r["label"] == "take" else 0.0, str(r.get("kind") or "")))
+        except Exception:
+            continue
+    out = {"day": day, "n": len(rows)}
+    if not rows:
+        return out
+    out["brier"] = round(sum((p - y) ** 2 for p, y, _ in rows) / len(rows), 4)
+    out["said"] = round(sum(p for p, _, _ in rows) / len(rows) * 100, 1)
+    out["real"] = round(sum(y for _, y, _ in rows) / len(rows) * 100, 1)
+    srt = sorted(rows, key=lambda x: x[0])
+    h = len(srt) // 2
+    if h >= 5:
+        out["bottom_real"] = round(sum(y for _, y, _ in srt[:h]) / h * 100, 1)
+        out["top_real"] = round(sum(y for _, y, _ in srt[h:]) / (len(srt) - h) * 100, 1)
+    b = [y for _, y, k in rows if k.upper() == "BUY"]
+    if b:
+        out["buy_n"], out["buy_real"] = len(b), round(sum(b) / len(b) * 100, 1)
+    return out
