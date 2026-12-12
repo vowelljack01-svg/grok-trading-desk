@@ -28,7 +28,7 @@ from . import wakes
 
 log = logging.getLogger("desk.aitrader")
 
-DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "start_usd": 500.0, "daily_usd": 3.00, "monthly_usd": 60.0,
+DEFAULTS = {"enabled": True, "model": "claude-haiku-5-5", "final_check": {"on": True, "model": "claude-sonnet-5-5", "effort": "low", "max_tokens": 6000, "daily_usd": 2.5, "monthly_usd": 75.0, "in_usd_per_m": 2.0, "out_usd_per_m": 10.0}, "start_usd": 500.0, "daily_usd": 3.00, "monthly_usd": 60.0,
             "effort": "low", "max_tokens": 4000, "in_usd_per_m": 0.10, "out_usd_per_m": 0.50, "reask_min": 6.0, "followup_gap_s": 90,
             "every_min": 10.0, "first_check_min": 15.0, "dip_pct": -25.0, "scalp_dip_pct": -15.0, "peak_ask_pct": 15.0, "max_open": 6, "slippage_pct": 1.5, "fee_pct": 1.0,
             "rug_liq_keep": 0.40, "rug_floor": 0.50, "young_trim_guard_min": 15.0, "rug_window_s": 20.0, "rug_flow_ratio": 1.0, "young_watch_min": 8.0, "rebuy_block_min": 60.0, "rebuy_win_block_min": 360.0, "old_coin": {"on": True, "age_min": 120, "hold_min": 20}, "loss_memory": {"on": True, "hours": 24, "n": 10, "kill_usd": -1.0, "always_kill": ["copy", "playbook_low"]}, "watch_min": 120.0, "watch_looks": 16, "watch_gap_s": 60, "watch_max": 150, "watch_pass_min": 30, "watch_x_s": 900, "watch_x_per_tick": 2, "watch_x_daily": 250, "call_hit_pct": 15.0, "call_miss_pct": -15.0, "first_take_pct": 15.0, "fade_min_pct": 5.0, "fade_window_s": 30.0, "fade_sell_lead": 1.5, "fade_min_sol": 0.5, "cut_red_pct": -10.0, "cut_green_max": 2.0, "curve_cut_pct": -15.0, "pump_watch": {"on": False, "chg_1h": 100.0, "chg_5m": 25.0, "off_high_pct": -5.0, "micro_mcap": 30000}, "size_code_soft": False, "fresh_lane": {"on": True, "age_max": 45.0, "size_pct": 6, "x_daily": 500, "reread_s": 1800, "only": True, "best_min": 0, "min_value": 40, "small_value": 50, "small_size_pct": 4, "confident_value": 60, "confident_size_pct": 10, "strong_value": 70, "strong_size_pct": 12, "need_talk": True, "quiet_recheck_s": 240}, "exit_clock": {"big_mcap": 300000, "old_min": 360, "old_mcap_min": 50000, "slow_s": 300, "normal_s": 60}, "big_old_skip": "story", "need_setup": True, "story": {"hold_min": 70, "max_size_pct": 10}, "exit_judge": {"on": True, "gap_s": 30, "small_check_s": 120, "big_check_s": 600, "hard_floor_pct": -35.0}, "protect_arm_pct": 8.0, "protect_floor_pct": 0.0, "first_take_frac": 1.0, "first_take_frac_hold": 0.5, "runner_trail_pct": 15.0, "runner_trail_pct_flip": 40.0, "moon_bag": True, "moon_bag_cover": 1.06, "moon_steady": {"min_s": 30, "max_s": 120, "max_pct": 25.0}, "stale_min": 5.0, "max_hold_h": 24.0, "queue_max": 40,
@@ -883,6 +883,46 @@ class AITrader:
             self.db.set_meta("aitrader_spend", dict(self.spend))
         except Exception:
             pass
+
+    def _final_spend_ok(self):
+        fc = self.cfg.get("final_check") or {}
+        s = self.spend.get("final") or {}
+        m, d = time.strftime("%Y-%m", time.gmtime()), time.strftime("%Y-%m-%d", time.gmtime())
+        day = float(s.get("day_usd", 0.0)) if s.get("day") == d else 0.0
+        mon = float(s.get("usd", 0.0)) if s.get("month") == m else 0.0
+        return day < float(fc.get("daily_usd", 2.5)) and mon < float(fc.get("monthly_usd", 75.0))
+
+    def _final_call(self, content, schema):
+        """FINAL CHECK ON A STRONGER MODEL (Jack Dec 11 6:37 PM CT "Yes": Sonnet 5.5 on the final buy decisions only,
+        ~+$2/day). Its own budget (final_check.daily_usd/monthly_usd), booked apart from Haiku's so it never eats the
+        look budget."""
+        fc = self.cfg.get("final_check") or {}
+        if self.client is None:
+            import anthropic
+            self.client = anthropic.Anthropic(timeout=30.0, max_retries=1)
+        r = self.client.messages.create(
+            model=fc.get("model", "claude-sonnet-5-5"), max_tokens=int(fc.get("max_tokens", 6000)), system=self.system_text(),
+            output_config={"effort": fc.get("effort", "low"), "format": {"type": "json_schema", "schema": schema}},
+            messages=[{"role": "user", "content": content}])
+        usd = (r.usage.input_tokens * float(fc.get("in_usd_per_m", 2.0)) + r.usage.output_tokens * float(fc.get("out_usd_per_m", 10.0))) / 1e6
+        m, d = time.strftime("%Y-%m", time.gmtime()), time.strftime("%Y-%m-%d", time.gmtime())
+        s = self.spend.setdefault("final", {})
+        if s.get("month") != m:
+            s.update(month=m, usd=0.0, calls=0)
+        if s.get("day") != d:
+            s.update(day=d, day_usd=0.0, day_calls=0)
+        s["usd"] = round(float(s.get("usd", 0.0)) + usd, 5)
+        s["day_usd"] = round(float(s.get("day_usd", 0.0)) + usd, 5)
+        s["calls"] = int(s.get("calls", 0)) + 1
+        s["day_calls"] = int(s.get("day_calls", 0)) + 1
+        try:
+            self.db.set_meta("aitrader_spend", dict(self.spend))
+        except Exception:
+            pass
+        if r.stop_reason == "refusal":
+            return None
+        text = next((b.text for b in r.content if b.type == "text"), "")
+        return json.loads(text)
 
     def _call(self, content, schema):
         if self.client is None:
@@ -2657,6 +2697,50 @@ class AITrader:
                          "first_post_min_ago": (xs_ or {}).get("first_post_min_ago"), "mcap0": tok.get("mcap")}
         tok["_exit_plan"] = str(out.get("exit_plan") or "")[:200]
         tok["_reoffer"] = int(reoffer)
+        fc_ = self.cfg.get("final_check") or {}
+        content_ = locals().get("content_")
+        if fc_.get("on", True) and not manual_ and content_ is not None and os.environ.get("ANTHROPIC_API_KEY"):
+            # FINAL CHECK (Jack Dec 11 6:37 PM CT): every buy Haiku clears is re-asked once on Sonnet 5.5 with the same
+            # picture + snapshot. Sonnet BUY = buy (its value/p_take logged); anything else = WATCH (the coin stays watched
+            # and re-looks). Graded: Sonnet-vetoed coins vs Sonnet-confirmed buys in $ (CALL_FOLLOW fates), both halves.
+            if not self._final_spend_ok():
+                self._pipe("final_over_cap")
+            else:
+                hk_ = {"action": out.get("action"), "value": out.get("value"), "p_take": out.get("p_take")}
+                fin_ = None
+                try:
+                    pre_ = ("FINAL CHECK: a faster model said BUY on this coin (value " + str(out.get("value")) + ", p_take "
+                            + str(out.get("p_take")) + ", setup: " + str(out.get("setup") or "")[:160] + "). You are the last "
+                            "look before real size goes in. Most of our buys have lost: say BUY only if you would put money "
+                            "on it now; otherwise WATCH with the entry you want.\n")
+                    if isinstance(content_, list):
+                        c2_ = [content_[0], {"type": "text", "text": pre_ + content_[1]["text"]}]
+                    else:
+                        c2_ = pre_ + content_
+                    fin_ = self._final_call(c2_, ENTRY_SCHEMA)
+                except Exception as e:
+                    log.info("AI_FINAL_FAIL %s", str(e)[:160])
+                    self._pipe("final_fail")
+                if fin_:
+                    fa_ = fin_.get("action")
+                    tok.setdefault("_src", {})["final"] = {"action": fa_, "value": fin_.get("value"), "p_take": fin_.get("p_take"),
+                                                           "haiku": hk_}
+                    log.info("AI_FINAL %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "haiku": hk_,
+                                                        "final": {"action": fa_, "value": fin_.get("value"), "p_take": fin_.get("p_take"),
+                                                                  "meme_score": fin_.get("meme_score")},
+                                                        "reason": str(fin_.get("reason") or "")[:200]}))
+                    if fa_ != "BUY":
+                        self._pipe("final_veto")
+                        with self.lock:
+                            if m_ not in self.state["watch"] and len(self.state["watch"]) < int(self.cfg["watch_max"]):
+                                self.state["watch"][m_] = {"symbol": tok.get("symbol"), "t0": time.time(), "px0": tok["price_usd"],
+                                                           "liq0": tok.get("liq_usd"), "looks": 0, "last_look": time.time(),
+                                                           "hi": 0.0, "lo": 0.0, "watch_for": str(fin_.get("watch_for") or "")[:160],
+                                                           "why": "final check: " + str(fin_.get("reason") or "")[:180],
+                                                           "src": {k: v for k, v in (tok.get("_src") or {}).items() if k != "score_parts"}}
+                        self._nope("final_veto")
+                        return
+                    self._pipe("final_buy")
         sw_ = self.cfg.get("spike_wait") or {}
         if sw_.get("on", True) and not manual_:
             # WAIT FOR THE CALM AFTER A SPIKE (Jack Dec 11 2:08 PM CT "your entries are bad, they never gained anything after

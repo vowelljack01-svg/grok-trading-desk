@@ -105,3 +105,11 @@ def _no_meme_network(monkeypatch):
     monkeypatch.setattr(memeread, "_get_json", lambda *a, **k: None)
     monkeypatch.setattr(memeread, "_get_image", lambda *a, **k: None)
     memeread._CACHE.clear()
+
+
+@pytest.fixture(autouse=True)
+def _no_final_check(monkeypatch):
+    """The Sonnet final check (an extra AI call on each buy) is off in tests that script one answer per ask; it has its
+    own end-to-end tests in tests/test_pipeline.py (test_final_check_*)."""
+    import desk.aitrader as A
+    monkeypatch.setitem(A.DEFAULTS, "final_check", dict(A.DEFAULTS["final_check"], on=False))
