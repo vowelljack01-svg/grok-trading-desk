@@ -1128,7 +1128,7 @@ def test_fill_premium_halves_size_never_skips(desk, monkeypatch):
     assert abs(p1["size_usd"] * 2 - p2["size_usd"]) < 0.02
     assert 0 <= p1["src"]["fill_premium_bar_age_s"] <= 60
     # Grok 05:05Z: a stale reference bar (quiet coin, last closed bar 6 min old) is logged, never halves
-    monkeypatch.setattr(A, "px_bars", lambda d, m: [[mn - 6, 1e-7, 1e-7, 1e-7, 1e-7]])
+    monkeypatch.setattr(A, "px_bars", lambda d, m: [[mn - 7, 1e-7, 1e-7, 1e-7, 1e-7]])   # closed >= 6 min ago, never on the 300 s edge
     p3 = ai.open(dict(COIN, mint="Stale1coin1pump", price_usd=1.3e-5, _src={"signal": "watch_entry"}), 8, "flip", "x")
-    assert p3["src"]["fill_premium_pct"] == 30.0 and p3["src"]["fill_premium_bar_age_s"] >= 300
+    assert p3["src"]["fill_premium_pct"] == 30.0 and p3["src"]["fill_premium_bar_age_s"] >= 360
     assert "fill_premium_half" not in p3["src"] and abs(p3["size_usd"] - p2["size_usd"]) < 0.02
