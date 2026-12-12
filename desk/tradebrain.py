@@ -293,8 +293,24 @@ def fit_all(rows, c):
                               "ev_raw_mean": round(sum(pall) / len(pall), 3) if pall else None,
                               "top_feats": sorted(imp.items(), key=lambda kv: -kv[1])[:12]}
         out["eval"][var] = {"halves": halves, "vs_ai": vs_ai}
+    # SUPPORT (Jack Dec 12 10:29 PM CT "Sesame looks like a dead coin"): how many training rows look like a coin in size and
+    # stage. A read on a coin type the brain has barely seen (SESAME: $1.8k curve coin) is low confidence: it may inform the
+    # AI but never overrule it with a brain buy.
+    sup = {}
+    for r in rows:
+        k = _sup_key(r["bf"])
+        if k:
+            sup[k] = sup.get(k, 0) + 1
+    out["support"] = sup
     out["status"], out["why"] = decide(out["eval"])
     return out
+
+
+def _sup_key(f):
+    mc = (f or {}).get("mcap")
+    if mc is None:
+        return None
+    return f"{int((f or {}).get('curve') or 0)}:{int(round(float(mc) * 2))}"   # log1p(mcap) in half steps, curve vs pool
 
 
 def decide(ev):
@@ -359,7 +375,10 @@ def read(f, var="pre"):
     st = "live" if CFG.get("force_live") else m.get("status")
     em = mm.get("ev_raw_mean")
     edge = round(ev_raw - em, 2) if em is not None else None   # vs the average recent look, same yardstick
+    sk = _sup_key(f)
+    sup = (m.get("support") or {}).get(sk, 0) if sk and m.get("support") is not None else None
     return {"p_take": round(pt, 3), "p_floor": round(pf, 3), "ev_pct": round(ev, 2), "edge_pct": edge, "rank": rank, "status": st,
+            "support": sup,
             "earned": m.get("status"), "boot": bool(m.get("boot_n"))}
 
 
@@ -375,6 +394,8 @@ def brain_buy(r, c=None):
         return None
     if r.get("rank") not in (c.get("brain_buy_ranks") or []):
         return None
+    if r.get("support") is not None and r["support"] < int(c.get("bb_min_support", 30)):
+        return None   # a coin type the brain has barely seen: low confidence, it doesn't overrule the AI there
     return int((c.get("brain_buy_size_pct") or {}).get(r["rank"], 4))
 
 
@@ -417,7 +438,9 @@ def note(r, m=None):
     return (f"OUR LEARNED BRAIN (our own model, trained on {m.get('n')} of our past calls and looks, graded on ones it never saw): "
             f"odds this goes +20% before -35% in 30 min = {r['p_take'] * 100:.0f}% (average look "
             f"{(base or 0) * 100:.0f}%); odds of -35% first = {r['p_floor'] * 100:.0f}% (average {(m.get('base_floor') or 0) * 100:.0f}%); "
-            f"edge vs the average look {(r.get('edge_pct') or 0):+.1f} pts; this look ranks {r['rank']} of recent looks. "
+            f"edge vs the average look {(r.get('edge_pct') or 0):+.1f} pts; this look ranks {r['rank']} of recent looks"
+            + (f" (LOW CONFIDENCE: it has seen only {r['support']} coins like this one)" if r.get("support") is not None
+               and r["support"] < int(CFG.get("bb_min_support", 30)) else "") + ". "
             "(The brain's absolute EV still runs low while it learns from a harsh 2-hour yardstick; judge it by the odds "
             "and the rank, not the sign.) Use it to build conviction: a strong read is "
             "a reason to buy with size, a weak read is a reason for a smaller size or a sharper entry, not fear. Your read of "
