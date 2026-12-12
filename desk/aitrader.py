@@ -398,6 +398,56 @@ def trust_tape(tv, coin):
     return tv
 
 
+X_RECAP = re.compile(r"\$\s?\d[\d.,]*\s?[kKmM]\s*(?:→|->|to)\s*\$\s?\d[\d.,]*\s?[kKmM]|\b\d+(?:\.\d+)?\s?[xX]\b\s*(?:gain|up|from|done|already)|"
+                     r"from my call|called (?:it )?at", re.I)
+
+
+def entry_tells(desk, tok, holders=None, bw=None, xs=None, now=None):
+    """Log-only tells for the never-green study (Grok #8 03:52Z Dec 12): holders/top10 now, who the 30 s buyers are
+    (unique vs repeat, fresh/flagged share of 10-min buyers), where the price sits in its last 2-minute range, and
+    whether X is already posting recap brags ("$18K -> $361K", "20x from my call") = the move already happened."""
+    now = now or time.time()
+    out = {}
+    h = holders or {}
+    for k_src, k in (("total_holders", "holders"), ("holders", "holders"), ("top10_pct", "top10_pct"), ("top1_pct", "top1_pct")):
+        v = h.get(k_src, tok.get(k_src))
+        if v is not None and k not in out:
+            out[k] = v
+    sm = getattr(desk, "smart", None)
+    led = getattr(sm, "led", None)
+    m = tok.get("mint")
+    if led is not None and m:
+        try:
+            with (getattr(sm, "lock", None) or threading.RLock()):
+                st = led.mints.get(m) or {}
+                fl = [f for f in list(st.get("flow") or ()) if f[0] >= now - 30]
+                bars = [list(b) for b in (st.get("bars") or ())]
+            buys = [f for f in fl if f[1]]
+            if buys:
+                out["buys_30s"] = len(buys)
+                out["buyers_30s_unique"] = len({f[3] for f in buys})
+            rec = bars[-2:]
+            if rec:
+                hi_ = max(b[2] for b in rec)
+                lo_ = min(b[3] for b in rec)
+                px_ = float(tok.get("price_usd") or rec[-1][4] or 0)
+                if hi_ > lo_ > 0 and px_ > 0:
+                    out["range2m_pos"] = round((px_ - lo_) / (hi_ - lo_), 2)   # 1 = top of the last 2 min, 0 = bottom
+                    out["range2m_pct"] = round((hi_ / lo_ - 1) * 100, 1)
+        except Exception:
+            pass
+    b = bw or {}
+    n10 = b.get("buyers_10m") or 0
+    if n10:
+        for k_src, k in (("fresh_wallets", "fresh"), ("flagged_wallets", "flagged"), ("smart_wallets", "smart")):
+            if b.get(k_src) is not None:
+                out[k + "_share"] = round(float(b.get(k_src) or 0) / n10, 2)
+    texts = list((xs or {}).get("texts") or [])
+    if texts:
+        out["x_recap_late"] = sum(1 for t in texts if X_RECAP.search(str(t)))
+    return out
+
+
 def buyer_wallets(desk, mint, now=None, win_s=600):
     """WHO IS BUYING (Jack Dec 10 6:59 PM CT: "...if it has a good floor and the wallets that are buying look good, then
     it's more than likely a good buy"). Distinct buyers of this coin in the last 10 min, scored from the smart-money ledger:
@@ -2161,6 +2211,12 @@ class AITrader:
         bwq_ = buyer_wallets(self.desk, tok.get("mint"))
         if bwq_:
             snap["buyer_wallets"] = bwq_
+        try:   # ENTRY TELLS, log only (Grok #8 03:52Z on the 35 never-green Dec 11 buys): graded by CT day, both halves
+            tl_ = entry_tells(self.desk, tok, snap.get("holders"), bwq_, xs_)
+            if tl_:
+                tok.setdefault("_src", {})["tells"] = tl_
+        except Exception:
+            pass
         snap["idea_history"] = self._idea_history(tok)
         try:
             c1_ = float(tok.get("chg_1h") or 0)
