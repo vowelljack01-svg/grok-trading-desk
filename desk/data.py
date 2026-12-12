@@ -472,7 +472,8 @@ def discover(ucfg, extra_mints=()):
                     add(m, "dexscreener:search")
         except Exception as e:
             errs.append(f"dexscreener search '{q}': {str(e)[:60]}")
-    for path in ("token-profiles/latest/v1", "token-boosts/latest/v1", "token-boosts/top/v1"):
+    for path in ("token-profiles/latest/v1", "token-boosts/latest/v1", "token-boosts/top/v1",
+                 *ucfg.get("dex_lists_extra", ("community-takeovers/latest/v1", "ads/latest/v1"))):
         try:
             for x in get_json(f"{DEX}/{path}") or []:
                 if x.get("chainId") == "solana" and _wanted(ucfg, x.get("tokenAddress")):

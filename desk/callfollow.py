@@ -346,6 +346,13 @@ class CallFollow:
         with self.lock:
             d = dict(self.day, following=len(self.recs))
         log.info("CALL_FOLLOW_DAY %s", json.dumps(d, default=str))
+        if self.db is not None and now - getattr(self, "_srcb_log", 0.0) >= 3 * 3600:
+            self._srcb_log = now
+            try:
+                from . import sourceboard
+                sourceboard.log_board(self.db, now=now)
+            except Exception:
+                log.exception("source board failed")
         if self.db is not None and now - getattr(self, "_xsrc_log", 0.0) >= 6 * 3600:
             self._xsrc_log = now
             try:

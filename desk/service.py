@@ -239,7 +239,24 @@ class Desk:
                         extra.setdefault(m, "stream:hot")
             except Exception:
                 log.exception("stream hot mints failed")
+        ucfg_ = self.cfg.get("universe") or {}
+        try:   # LOOK EVERYWHERE (Jack Dec 11 9:19 PM CT): other launchpads' fresh launches + proven coins on the comeback list
+            if self.feed is not None and hasattr(self.feed, "recent_launches"):
+                for m, pool in self.feed.recent_launches()[: int(ucfg_.get("launch_other_top", 25))]:
+                    extra.setdefault(m, "stream:launch_" + pool)
+            cb_ = getattr(self, "comeback", None)
+            ctop = int(ucfg_.get("comeback_top", 20))
+            if cb_ is not None and ctop and cb_.coins:
+                ms = sorted(cb_.coins)
+                k = (self.cycle_no * ctop) % max(len(ms), 1)
+                for m in (ms[k:] + ms[:k])[:ctop]:   # rotate through the whole list a slice per scan
+                    extra.setdefault(m, "comeback:watch")
+        except Exception:
+            log.exception("extra sources failed")
         mints, src, errs = self.md.discover(self.cfg["universe"], extra)
+        if time.time() - getattr(self, "_src_log", 0.0) >= 600:
+            self._src_log = time.time()
+            log.info("SCAN_SOURCES %s", json.dumps({"universe": len(mints), "by_source": src}))
         toks = {}
         try:
             toks = self.md.lookup(mints)
