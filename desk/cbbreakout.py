@@ -19,20 +19,28 @@ only). Now:
   risk    = margin_usd per trade, lev capped by Coinbase's margin rate and lev_alt (5x) off BTC/ETH; stop always well
             inside liquidation (sl <= max_sl_pct and < 60% of 1/lev); at most max_open positions.
 Each close carries tag setup=<name> so every setup is graded on its own net $.
+
+DAILY TREND (Jack Dec 12 "find a way to be profitable", perpfit v3/v4): over 240 days every 1h breakout variant lost in
+Apr-Aug and only paid in the last ~4 months' downtrend. The one family that held both halves and beat shuffled-price luck
+is daily trend-following: at each UTC day close (6 PM CT) go long a coin that is up over 20 days, short one that is
+down, hold 3 days (stop ~2 daily ATR, max 4%). That is now the only default setup; break1h / donch24 / pullback1h stay
+available through cfg setups.
 """
 import json, logging, threading, time, urllib.parse
 
 log = logging.getLogger("desk.cbbreakout")
 
 DEFAULTS = {"enabled": True, "coins": "auto", "majors": ["BTC", "ETH"], "min_vol_usd": 5e6, "max_coins": 12,
-            "setups": ["break1h", "donch24"], "max_open": 6, "with_trend_only": True,
+            "setups": ["trend20d"], "max_open": 6,
+            # DAILY TREND (perpfit v4 Dec 12): at each UTC day close hold the side of the 20-day return for 3 days
+            "td_days": 20, "td_hold_min": 4320, "td_sl_datr": 2.0, "td_late_s": 7200, "with_trend_only": True,
             # RIDE THE MOVE (perpfit Dec 12): stop 2 ATR, trail 3 ATR once +2 ATR, up to 72 h
             "exit_plan": "wide", "wide_sl_atr": 2.0, "wide_trail_atr": 3.0, "wide_arm_atr": 2.0, "wide_minutes": 4320,
             "donch_bars": 24,
             "margin_usd": 60.0, "max_margin_usd": 120.0, "lev": 10.0, "lev_alt": 5.0, "vol_mult": 1.5, "vol_mult_15m": 2.0,
             "range_bars": 4, "trail_atr": 2.0, "max_sl_pct": 4.0, "min_sl_pct": 0.3, "max_minutes": 720,
             "max_minutes_15m": 240, "pb_sl_atr": 1.5, "pb_touch_atr": 0.3, "check_min": 5}
-GRAN = {"ONE_HOUR": 3600, "FIFTEEN_MINUTE": 900}
+GRAN = {"ONE_HOUR": 3600, "FIFTEEN_MINUTE": 900, "ONE_DAY": 86400}
 BASE = "https://api.coinbase.com/api/v3/brokerage"
 
 
@@ -130,6 +138,26 @@ def donchian(bars, cfg=None):
             "trail_pct": round(float(c["trail_atr"]) * atr / close * 100, 3), "atr_pct": round(atr / close * 100, 3), "vol_x": None}
 
 
+def trend_day(days, cfg=None, now=None):
+    """Closed daily bars oldest -> newest. Fires only right after a UTC day close (a late start after a deploy waits
+    for the next close): side = sign of the close vs the close td_days earlier."""
+    c = {**DEFAULTS, **(cfg or {})}
+    n = int(c["td_days"])
+    if len(days) < n + 1:
+        return None
+    last = days[-1]
+    if now is not None and now - (last["start"] + 86400) > float(c["td_late_s"]):
+        return None
+    close, ref = last["close"], days[-1 - n]["close"]
+    if close == ref:
+        return None
+    trs = [max(b["high"] - b["low"], abs(b["high"] - p["close"]), abs(b["low"] - p["close"])) for p, b in zip(days[-15:-1], days[-14:])]
+    datr = sum(trs) / len(trs) / close * 100
+    return {"side": "long" if close > ref else "short", "close": close, "ret_pct": round((close / ref - 1) * 100, 2),
+            "sl_pct": round(min(float(c["td_sl_datr"]) * datr, float(c["max_sl_pct"])), 3), "trail_pct": None,
+            "atr_pct": round(datr, 3), "vol_x": None}
+
+
 def _trend(bars):
     cl = [x["close"] for x in bars[-60:]]
     return "long" if _ema(cl, 20) > _ema(cl, 50) else "short"
@@ -216,6 +244,13 @@ class CbBreakout:
                     log.info("CB_BREAKOUT_AGAINST_TREND %s", json.dumps({"pid": pid, "side": sig["side"], "close": sig["close"]}))
                     sig = None
             return b, sig
+        if setup == "trend20d":
+            # DAILY TREND (perpfit v4 Dec 12, 240 days of Coinbase perp candles, 12 tradable coins, net of fees/funding,
+            # graded against the same rules on shuffled bars): long if the coin is up over 20 days, short if down, held
+            # 3 days: n586 +$1.05 | +$3.30 per trade, +$1,401, max DD $419; shuffled-bars best -$1.02. Every 1h breakout
+            # variant was red on Apr-Aug (v3), so the breakouts are off.
+            b = self.bars(pid, "ONE_DAY", int(self.cfg["td_days"]) + 8)
+            return b, trend_day(b, self.cfg, time.time()) if b else None
         if setup == "donch24":
             # 1-DAY BREAK WITH THE 1h TREND (perpfit Dec 12, 117 days of Coinbase perp 15m candles, 7 coins, wide exit):
             # n338 +$3.66 | +$1.13 per trade net; against-trend/any adds trades but H2 thinner.
@@ -275,7 +310,9 @@ class CbBreakout:
                     continue
                 mins = float(self.cfg["max_minutes_15m"] if setup == "break15m" else self.cfg["max_minutes"])
                 exits = {"sl_pct": round(sl, 3), "trail_pct": sig["trail_pct"], "trail_arm_pct": sig["trail_pct"], "max_minutes": mins}
-                if self.cfg.get("exit_plan") == "wide" and setup != "break15m":
+                if setup == "trend20d":
+                    exits = {"sl_pct": round(min(sig["sl_pct"], 0.6 * 100 / lev), 3), "max_minutes": float(self.cfg["td_hold_min"])}
+                elif self.cfg.get("exit_plan") == "wide" and setup != "break15m":
                     # RIDE THE MOVE (perpfit Dec 12, 117 days, both halves net of fees/funding): live break1h with its old
                     # exit (range-middle stop, 2 ATR trail, 12 h) n518 +$0.63 | +$0.69 per trade; same entries with a
                     # 2 ATR stop and a 3 ATR trail armed at +2 ATR, up to 72 h: n380 +$2.20 | +$1.71, smaller drawdown.

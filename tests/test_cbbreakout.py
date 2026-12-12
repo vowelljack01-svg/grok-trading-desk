@@ -179,3 +179,21 @@ def test_donchian_fresh_day_break_and_wide_exit_plan(monkeypatch):
     ex = api.orders[0]["exits"]
     assert ex["max_minutes"] == 4320 and abs(ex["trail_pct"] - 3 * sig["atr_pct"]) < 0.01
     assert abs(ex["trail_arm_pct"] - 2 * sig["atr_pct"]) < 0.01 and ex["sl_pct"] <= 4.0
+
+
+def test_daily_trend_long_after_day_close_short_when_down_and_waits_if_late(monkeypatch):
+    day0 = 1_790_000_000 - 1_790_000_000 % 86400
+    up = [{"start": day0 + 86400 * k, "high": 101 + k, "low": 99 + k, "close": 100 + k, "volume": 1.0} for k in range(28)]
+    close_t = up[-1]["start"] + 86400
+    sig = cb.trend_day(up, None, close_t + 300)
+    assert sig["side"] == "long" and 0 < sig["sl_pct"] <= 4.0
+    dn = [{**b, "close": 200 - i, "high": 201 - i, "low": 199 - i} for i, b in enumerate(up)]
+    assert cb.trend_day(dn, None, close_t + 300)["side"] == "short"
+    assert cb.trend_day(up, None, close_t + 3 * 3600) is None          # deploy mid-day: wait for the next close
+    api = _Api()
+    b = cb.CbBreakout(None, {"coins": ["BTC"]}, api=api)                  # default setups = trend20d
+    monkeypatch.setattr(b, "bars", lambda pid, *a: up)
+    monkeypatch.setattr(cb.time, "time", lambda: close_t + 300)
+    assert b.tick() == ["BTC"]
+    o = api.orders[0]
+    assert o["side"] == "buy" and o["exits"]["max_minutes"] == 4320 and "setup=trend20d" in o["tag"]
