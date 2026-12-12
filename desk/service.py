@@ -938,6 +938,8 @@ class Desk:
         try:   # Coinbase US perps 4h range breakout, paper (Jack Dec 9 10:44 PM CT "the COINBASE stuff too")
             from .cbbreakout import CbBreakout
             self.cbbreakout = CbBreakout(self, self.cfg.get("cb_breakout")).start()
+            from . import perpfit
+            perpfit.start_once(self)   # one-time perps backtest on Coinbase perp candles (Jack Dec 12 "dial in the perps brain")
         except Exception:
             log.exception("cb breakout unavailable")
         try:   # multi-chain volume scanner, shadow only (Jack, Dec 8 12:28 PM CT)
