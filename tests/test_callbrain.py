@@ -49,3 +49,15 @@ def test_ledger_tells():
     assert t["dev_launches"] == 1 and led.tells("M2")["dev_launches"] == 2
     assert t["early10_hold"] == 9.0   # 10 early buyers x 1% each, one sold out
     assert t["pace_sol"] == 0.5 and t["dup_share"] > 0.9
+
+
+def test_two_headed_brain_pushes_rugs_down():
+    rows = []
+    rnd = random.Random(5)
+    for _ in range(3000):
+        a, r = rnd.random(), rnd.random()
+        rows.append(({"net_sol": a * 20, "top10": r * 60},
+                     {"c50": rnd.random() < 0.1 + 0.5 * a, "c20": False, "rug": rnd.random() < 0.6 * r, "usd": 0.0}))
+    m = callbrain.fit2(rows, {"target": "c50", "rug_k": 2.0, "shrink": 60.0, "pairs": False})
+    assert callbrain.read2(m, {"net_sol": 18, "top10": 5}) > callbrain.read2(m, {"net_sol": 18, "top10": 55})
+    assert len(callbrain.scenarios()) == 36
