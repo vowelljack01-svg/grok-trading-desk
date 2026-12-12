@@ -20,8 +20,15 @@
       "raydium",
       "meteora",
       "bonk",
-      "solana meme"
+      "solana meme",
+      "letsbonk",
+      "launchlab",
+      "moonshot",
+      "believe"
     ],
+    "dex_lists_extra": ["community-takeovers/latest/v1", "ads/latest/v1"],
+    "launch_other_top": 25,
+    "comeback_top": 20,
     "use_pumpportal_ws": true,
     "pumpportal_recent_migrations": 60,
     "gecko_calls_per_cycle": 1,
@@ -33,7 +40,8 @@
       "dexes/raydium/pools?page=1&sort=h24_volume_usd_desc",
       "dexes/meteora/pools?page=1&sort=h24_volume_usd_desc",
       "trending_pools?page=1&duration=1h",
-      "trending_pools?page=2"
+      "trending_pools?page=2",
+      "new_pools?page=1"
     ],
     "pump_only": false
   },

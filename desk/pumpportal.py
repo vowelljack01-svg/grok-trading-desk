@@ -1,6 +1,6 @@
 """Optional PumpPortal free websocket data feed (no key): new pump.fun launches + migrations (graduations).
 
-Data only - this module never sends a trade. Migrations feed the scout universe; new launches are only counted/logged."""
+Data only - this module never sends a trade. Migrations feed the scout universe; new launches on other pads (bonk/LaunchLab) also join the scan (recent_launches)."""
 import collections, json, logging, threading, time
 
 log = logging.getLogger("desk.pumpportal")
@@ -10,7 +10,7 @@ URL = "wss://pumpportal.fun/api/data"
 class PumpPortalFeed:
     def __init__(self, keep=60):
         self.migrations = collections.deque(maxlen=keep)
-        self.new_tokens = collections.deque(maxlen=200)
+        self.new_tokens = collections.deque(maxlen=3000)
         self.connected = False
         self.last_msg = None
         self.error = None
@@ -25,6 +25,19 @@ class PumpPortalFeed:
 
     def recent_migrations(self):
         return [m for m, _ in list(self.migrations)]
+
+    def recent_launches(self, min_age_s=180.0, max_age_s=5400.0, skip_pools=("pump",), now=None):
+        """LOOK EVERYWHERE (Jack Dec 11 9:19 PM CT): launches on the other pads PumpPortal reports (bonk / LaunchLab...),
+        3-90 min old, newest first. pump.fun coins already reach the scan through our own trade stream (stream:hot)."""
+        now = now or time.time()
+        out = []
+        for row in list(self.new_tokens):
+            mint, ts = row[0], row[1]
+            pool = row[2] if len(row) > 2 else "pump"
+            if pool in skip_pools or not (min_age_s <= now - ts <= max_age_s):
+                continue
+            out.append((mint, pool))
+        return out
 
     def _run(self):
         try:
@@ -46,7 +59,7 @@ class PumpPortalFeed:
                         if mint and tx == "migrate":
                             self.migrations.appendleft((mint, time.time()))
                         elif mint and tx == "create":
-                            self.new_tokens.appendleft((mint, time.time()))
+                            self.new_tokens.appendleft((mint, time.time(), str(msg.get("pool") or "pump")))
             except Exception as e:
                 self.connected, self.error = False, str(e)[:120]
                 log.warning("pumpportal feed down (%s); retry in %ss", self.error, backoff)
