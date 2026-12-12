@@ -32,11 +32,14 @@ log = logging.getLogger("desk.cbbreakout")
 
 DEFAULTS = {"enabled": True, "coins": "auto", "majors": ["BTC", "ETH"], "min_vol_usd": 5e6, "max_coins": 12,
             "setups": ["trend20d"], "max_open": 6,
-            # DAILY TREND (perpfit v4 Dec 12): at each UTC day close hold the side of the 20-day return for 3 days
+            # DAILY TREND (perpfit v4 Dec 12): at each UTC day close hold the side of the 20-day return; HOLD 5 DAYS (v5,
+            # tradable coins: 5 d +$2.91 | +$8.04 per trade n234 +$1,583 vs 3 d +$1.61 | +$5.10 n345 +$1,467; 1 d and
+            # 10 d green too, so the edge doesn't hang on one hold length. 10/40/60-day lookbacks, a 10/20/60 blend, a
+            # BTC-agreement filter and fading 2-sigma days did not beat 20 days held 5)
             # OWN $500 PAPER WALLET (Jack Dec 11 8:13 PM CT "Use 500 paper bucks in each wallet"): each trade's margin =
             # margin_frac of the wallet's equity (12% = $60 at $500), never more margin in use than wallet_use of equity
             "wallet_usd": 500.0, "margin_frac": 0.12, "wallet_use": 0.9,
-            "td_days": 20, "td_hold_min": 4320, "td_sl_datr": 2.0, "td_late_s": 7200, "with_trend_only": True,
+            "td_days": 20, "td_hold_min": 7200, "td_sl_datr": 2.0, "td_late_s": 7200, "with_trend_only": True,
             # RIDE THE MOVE (perpfit Dec 12): stop 2 ATR, trail 3 ATR once +2 ATR, up to 72 h
             "exit_plan": "wide", "wide_sl_atr": 2.0, "wide_trail_atr": 3.0, "wide_arm_atr": 2.0, "wide_minutes": 4320,
             "donch_bars": 24,
