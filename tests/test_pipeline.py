@@ -1030,8 +1030,16 @@ def test_label_backfill_seeds_once_and_stays_apart(desk, monkeypatch, tmp_path):
     assert "9 of our past BUYS shaped like this (Dec 9-11): 3 went +20% before -35% (33%), 6 hit -35% first" in note
     assert "earlier AI looks" not in note and tok["_src"]["look_buy_hit"] == 33
     import os
-    real = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(A.__file__))), "docs", "data", "label_backfill_438.csv")
-    assert sum(1 for _ in open(real)) == 439
+    dd = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(A.__file__))), "docs", "data")
+    assert sum(1 for _ in open(os.path.join(dd, "label_backfill_438_rev5_closedbar.csv"))) == 439
+    # rev 6 (Grok 04:53Z): the fill-anchored label wins where we have one; a fill > 50% off the closed bar = unknown
+    g = tmp_path / "fill.csv"
+    g.write_text("id,label,why,entry_px,t0,event_bar_t,gap_max_s,nbars_full,off_vs_closedbar_pct\n"
+                 "AI-X0,floor,,1,1,1,60,29,12.0\nAI-X1,take,,1,1,1,60,29,10664.4\n")
+    ai.follow.labels.clear()
+    assert ai._seed_label_backfill(str(f), str(g)) == 8
+    labs = {r["symbol"]: (r["label"], r["anchor"]) for r in ai.follow.labels}
+    assert labs["B0"] == ("floor", "fill") and "B1" not in labs and labs["B2"] == ("take", "closed_bar")
 
 
 def test_jack_profile_buys_size_to_supply_share(desk, monkeypatch):
