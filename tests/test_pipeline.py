@@ -857,3 +857,22 @@ def test_raw_scan_buy_becomes_a_watch_and_buys_on_the_relook(desk, monkeypatch):
     assert not ai.state["open"] and ai.pipe.get("scan_watch") == 1 and "Scan2watchcoinpump" in ai.state["watch"]
     ai._entry(dict(COIN, mint="Scan2watchcoinpump", _src={"signal": "watch_entry"}), {"coin": {}})
     assert "Scan2watchcoinpump" in ai.state["open"]                    # the re-look buys
+
+
+def test_watch_climb_shadow_logs_once_and_never_buys(desk, monkeypatch, caplog):
+    # Grok #8 00:01Z Dec 12: 3rd+ watch answer, above the first-watch price, 30s not sell-led = best slice so far but
+    # red both halves (-0.83/-1.89 per trade) -> shadow log only, graded at day end
+    import logging
+    import time as _t
+    w = {"action": "WATCH", "value": 33, "story_score": 30, "watch_for": "x", "rules_used": [], "reason": "x"}
+    ai = _live_ai(desk, monkeypatch, [dict(w), dict(w)])
+    ai.state["watch"][COIN["mint"]] = {"symbol": "E2E", "t0": _t.time() - 600, "px0": 0.8, "liq0": 30000, "looks": 2,
+                                       "last_look": 0.0, "hi": 0.0, "lo": 0.0, "src": {}}
+    caplog.set_level(logging.INFO)
+    for _ in range(2):
+        ai.asked.clear()
+        ai._entry(dict(COIN, _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
+    assert not ai.state["open"]
+    rows = [r.getMessage() for r in caplog.records if r.getMessage().startswith("WATCH_CLIMB_SHADOW")]
+    assert len(rows) == 1 and '"pct": 25.0' in rows[0]
+    assert ai.pipe.get("watch_climb_shadow") == 1
