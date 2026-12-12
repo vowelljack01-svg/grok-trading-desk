@@ -28,7 +28,8 @@ FEATS = ("age", "mcap", "liq", "v5", "chg5", "chg1h", "liq_mcap", "v5_mcap", "pa
          "dev_launches", "pace_sol", "early10_hold", "early20_hold", "micro_share", "dup_share", "dev_sold_frac")
 PAIRS = (("net_sol", "mcap"), ("sol_share", "flow_buyers"), ("chg5", "net_sol"), ("age", "mcap"), ("v5_mcap", "bs5"))
 DEFAULTS = {"on": True, "refit_h": 3.0, "hours": 40.0, "shrink": 60.0, "points_per_logit": 8.0, "max_points": 20,
-            "top_frac": 0.2, "min_gain_pts": 2.0, "max_rug_gain_pts": 2.0, "min_moments": 600}
+            "top_frac": 0.2, "min_gain_pts": 2.0, "max_rug_gain_pts": 2.0, "min_moments": 600,
+            "safe_rug_cut_pts": 3.0, "safe_min_usd": 0.10}
 STATE = {"model": None}   # {"stages": {stage: {...}}, "active": {stage: bool}, "fit_at": ts, "eval": {...}}
 _LOCK = threading.Lock()
 
@@ -160,8 +161,16 @@ def evaluate2(train, test, sc, cfg=None):
 
 
 def _passes(e12, e21, c):
-    return all(e["combo"]["c50"] - e["live"]["c50"] >= c["min_gain_pts"] and
-               e["combo"]["rug"] - e["live"]["rug"] <= c["max_rug_gain_pts"] for e in (e12, e21))
+    """'runners': more +50%-first calls at the top without extra rugs, both halves. 'safer' (Jack: no rugs, be
+    profitable): at least safe_rug_cut_pts fewer rugs at the top AND safe_min_usd more $ per $20 call, both halves
+    (first grid 01:09Z Dec 12: graduated rug head -7..-8 pts rugs, +$0.09..0.34). None = shadow."""
+    if all(e["combo"]["c50"] - e["live"]["c50"] >= c["min_gain_pts"] and
+           e["combo"]["rug"] - e["live"]["rug"] <= c["max_rug_gain_pts"] for e in (e12, e21)):
+        return "runners"
+    if all(e["live"]["rug"] - e["combo"]["rug"] >= c["safe_rug_cut_pts"] and
+           e["combo"]["usd"] - e["live"]["usd"] >= c["safe_min_usd"] for e in (e12, e21)):
+        return "safer"
+    return None
 
 
 def evaluate(train, test, cfg=None):
@@ -201,18 +210,19 @@ def refit(desk, cfg=None, now=None):
             usd = min(e12["combo"]["usd"] - e12["live"]["usd"], e21["combo"]["usd"] - e21["live"]["usd"])
             ok = _passes(e12, e21, c)
             rows_.append([sc["target"], sc["rug_k"], sc["shrink"], int(sc["pairs"]), round(gain, 1), round(rug, 1),
-                          round(usd, 2), int(ok)])
-            key = (ok, gain - max(0.0, rug))
+                          round(usd, 2), ok or 0])
+            # runners beat safer beat shadow; inside a mode: runners by gain, safer by the worse half's $ gain
+            key = ({"runners": 2, "safer": 1}.get(ok, 0), usd if ok == "safer" else gain - max(0.0, rug))
             if best is None or key > best[0]:
                 best = (key, sc, e12, e21, ok)
         _, sc, e12, e21, ok = best
         model["stages"][stage] = fit2([(f, o) for f, o, _ in P], sc)
         model["active"][stage] = bool(ok)
-        model["eval"][stage] = {"n": len(P), "scenario": sc, "fit_H1_test_H2": e12, "fit_H2_test_H1": e21}
+        model["eval"][stage] = {"n": len(P), "scenario": sc, "mode": ok, "fit_H1_test_H2": e12, "fit_H2_test_H1": e21}
         log.info("CALLBRAIN_SCENARIOS %s", json.dumps({"stage": stage, "n": len(P),
                                                         "cols": "target,rug_k,shrink,pairs,min_gain_c50,max_rug_gain,min_usd_gain,pass",
                                                         "rows": rows_}))
-        log.info("CALLBRAIN_FIT %s", json.dumps({"stage": stage, "n": len(P), "active": ok, "scenario": sc,
+        log.info("CALLBRAIN_FIT %s", json.dumps({"stage": stage, "n": len(P), "active": bool(ok), "mode": ok, "scenario": sc,
                                                  "H1->H2": e12, "H2->H1": e21}))
     with _LOCK:
         STATE["model"] = model
