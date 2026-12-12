@@ -417,27 +417,35 @@ def read(f, var="pre"):
             "earned": m.get("status"), "boot": bool(m.get("boot_n"))}
 
 
-def top_half(r):
-    """True when a read sits in the top half of recent looks by expected value, False below, None with no read.
-    ev_cuts hold the 30/60/80/90th percentiles, so the median is placed 2/3 of the way from the 30th to the 60th
-    (linear; exact once a fit stores a 50th). Used by the graduated BUY gate in aitrader (EXPERIMENTS.md U4)."""
+def half_info(r):
+    """{top, thr, thr_src, ev_raw, var, rank} for the G1 gate log, or None with no read. thr = the EV median the read was
+    compared to: ev_p50 of the live fit (exact), else 2/3 of the way from the 30th to the 60th percentile cut (linear)."""
     if not r or r.get("rank") is None:
         return None
-    if r["rank"] in ("top10", "top20", "upper"):
-        return True
-    if r["rank"] == "bottom30":
-        return False
     with _LOCK:
         m = STATE.get("m")
     mm = ((m or {}).get("models") or {}).get(r.get("var") or "post") or {}
     cuts = mm.get("ev_cuts") or []
-    if r.get("ev_raw") is None:
-        return False   # 'lower' = 30th-60th: without the raw value, count it as the bottom half
+    thr, src = None, None
     if mm.get("ev_p50") is not None:
-        return r["ev_raw"] >= mm["ev_p50"]
-    if len(cuts) < 2:
-        return False
-    return r["ev_raw"] >= cuts[0] + (cuts[1] - cuts[0]) * 2 / 3
+        thr, src = float(mm["ev_p50"]), "p50"
+    elif len(cuts) >= 2:
+        thr, src = cuts[0] + (cuts[1] - cuts[0]) * 2 / 3, "interp"
+    if r["rank"] in ("top10", "top20", "upper"):
+        top = True
+    elif r["rank"] == "bottom30":
+        top = False
+    else:   # 'lower' = 30th-60th: without the raw value or a threshold, count it as the bottom half
+        top = bool(thr is not None and r.get("ev_raw") is not None and r["ev_raw"] >= thr)
+    return {"top": top, "thr": None if thr is None else round(thr, 3), "thr_src": src, "ev_raw": r.get("ev_raw"),
+            "var": r.get("var"), "rank": r["rank"], "fit_at": (m or {}).get("fit_at")}
+
+
+def top_half(r):
+    """True when a read sits in the top half of recent looks by raw EV (20*p_take - 35*p_floor), False below, None with
+    no read. Used by the graduated BUY gate in aitrader (EXPERIMENTS.md G1)."""
+    h = half_info(r)
+    return None if h is None else h["top"]
 
 
 def brain_buy(r, c=None):
