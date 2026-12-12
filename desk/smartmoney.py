@@ -115,6 +115,7 @@ class Ledger:
         self.wallets = {}                          # wallet -> decayed stats
         self.tracked = {}                          # wallet -> score
         self.devs = set()
+        self.dev_n = collections.Counter()        # creator wallet -> launches seen (research: serial devs graduate less)
         self.dev_launches = {}   # dev wallet -> pump.fun creates seen since start (shadow field, research thread #397)
         self.events = 0
 
@@ -167,6 +168,10 @@ class Ledger:
     def on_create(self, ev, ts):
         st = self.mint(ev["mint"], ts)
         st["create"], st["dev"] = ts, ev["user"]
+        self.dev_n[ev["user"]] += 1
+        st["dev_launches"] = self.dev_n[ev["user"]]
+        if len(self.dev_n) > 200000:
+            self.dev_n.clear()
         if ev.get("uri"):
             st["uri"] = ev["uri"]
         self.devs.add(ev["user"])
@@ -206,7 +211,18 @@ class Ledger:
         if ev.get("liq_sol") is not None:
             st["liq_sol"] = ev["liq_sol"]
         st["last"] = ts
+        st["n_tr"] = st.get("n_tr", 0) + 1
         st["flow"].append((ts, ev["buy"], ev["sol"], w))
+        # EARLY BUYERS STILL HOLDING (research thread Dec 12: early10/20 holding > ~25-35% of supply = risk): net tokens of
+        # the first 20 distinct buyers we saw since the launch (only when the stream saw the create)
+        if st.get("create") is not None:
+            eb = st.get("early")
+            if eb is None:
+                eb = st["early"] = {}
+            if w in eb:
+                eb[w] += ev["tok"] if ev["buy"] else -ev["tok"]
+            elif ev["buy"] and len(eb) < 20 and w != st.get("dev"):
+                eb[w] = ev["tok"]
         if ev["buy"]:   # first 20 distinct buyers (early-buyer bag, shadow field)
             f20 = st.setdefault("first20", [])
             if len(f20) < 20 and w not in f20 and w != st.get("dev"):
@@ -285,6 +301,34 @@ class Ledger:
                 else:
                     s += sol
         return {"buy_sol": round(b, 3), "sell_sol": round(s, 3), "n": n, "buyers": len(buyers)}
+
+    def tells(self, m):
+        """Research rug/quality tells per coin (Dec 12, docs/BRAIN_RESEARCH.md A): dev launches seen, average SOL per trade
+        since we first saw it, % of supply the first 10/20 buyers still hold, share of tiny (<0.05 SOL) and repeated-size
+        trades in the recent tape, and how much of the dev's bag is sold. Missing = not seen."""
+        st = self.mints.get(m)
+        if not st:
+            return {}
+        out = {}
+        if st.get("dev_launches"):
+            out["dev_launches"] = st["dev_launches"]
+        if st.get("n_tr"):
+            out["pace_sol"] = round(float(st.get("vol_sol") or 0) / st["n_tr"], 4)
+        eb = st.get("early")
+        if eb:
+            vals = list(eb.values())
+            out["early10_hold"] = round(100 * max(0.0, sum(vals[:10])) / 1e9, 2)
+            out["early20_hold"] = round(100 * max(0.0, sum(vals[:20])) / 1e9, 2)
+        fl = list(st["flow"])
+        if len(fl) >= 10:
+            out["micro_share"] = round(sum(1 for x in fl if x[2] < 0.05) / len(fl), 3)
+            sizes = collections.Counter(round(x[2], 3) for x in fl if x[2] >= 0.05)
+            out["dup_share"] = round(sum(c for c in sizes.values() if c >= 3) / len(fl), 3)
+        dv = st.get("dev")
+        p = self.pos.get((dv, m)) if dv else None
+        if p and p.get("bt"):
+            out["dev_sold_frac"] = round(min(1.0, p["st"] / p["bt"]), 3)
+        return out
 
     def _decay(self, ws, now):
         hl = self.cfg["half_life_days"] * 86400
@@ -857,6 +901,10 @@ class SmartMoney:
                     d.update(flow_buy_sol=fl["buy_sol"], flow_sell_sol=fl["sell_sol"], flow_n=fl["n"], flow_buyers=fl["buyers"])
                 elif self.connected:   # stream up but no trade of this coin in the window: zero flow (recorded as 0, not missing)
                     d.update(flow_buy_sol=0.0, flow_sell_sol=0.0, flow_n=0, flow_buyers=0)
+                try:
+                    d.update(self.led.tells(m))
+                except Exception:
+                    pass
                 out[m] = d
         return out
 

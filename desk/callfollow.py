@@ -27,7 +27,8 @@ WATCH_EVENTS = ("AI_SHADOW_PATH", "AI_FRESH_WAIT", "AI_SKIP", "AI_WATCH", "AI_LO
 
 FEAT_KEYS = ("price_usd", "mcap", "liq_usd", "vol_5m", "vol_1h", "chg_5m", "chg_1h", "buys_5m", "sells_5m", "buys_1h",
              "sells_1h", "pair_age_min", "stage", "flow_buy_sol", "flow_sell_sol", "flow_n", "flow_buyers", "sm_n", "sm_q",
-             "sm_out", "top1_pct", "top10_pct", "holders", "dex_paid", "p_runner_scan")
+             "sm_out", "top1_pct", "top10_pct", "holders", "dex_paid", "p_runner_scan", "dev_launches", "pace_sol",
+             "early10_hold", "early20_hold", "micro_share", "dup_share", "dev_sold_frac")
 
 
 def _feat(tok, src):
