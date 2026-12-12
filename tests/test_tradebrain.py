@@ -267,3 +267,19 @@ def test_h2_calibration_uses_only_h1_reads(monkeypatch):
     h1 = cuts[1] - cuts[0]
     assert seen[:2] == [h1, h1]            # per model: H1-only fits grade H2 ...
     assert max(seen) <= n - cuts[0]       # ... and the live fit uses unseen reads only
+
+
+def test_boot_rows_use_ai_first_only_when_given_at_call_time(tmp_path):
+    import json, time
+    db = DB(sqlite_path=str(tmp_path / "f.sqlite3"))
+    now = time.time()
+    for i, s_ in enumerate((20, 900)):
+        db.insert("call_book", {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 3600 + i)), "mint": f"m{i}",
+                                "symbol": "S", "verdict": "x", "data": json.dumps({
+                                    "t0": now - 3600 + i, "peak_pct": 30, "low_pct": -5, "end_pct": 2.0,
+                                    "ai": {"action": "buy", "value": 95},
+                                    "ai_first": {"action": "watch", "value": 40, "t": now - 3600 + i + s_, "since_call_s": s_},
+                                    "feat": {"mcap": 9000, "call_score": 55}})})
+    a, b = tb.boot_rows(db, 2)
+    assert a["bf"]["ai_watch"] == 1.0 and a["bf"]["ai_value"] == 40 and a["bf"]["ai_buy"] == 0.0   # first answer, not the later BUY
+    assert "ai_watch" not in b["bf"]                                                              # 15 min late: not a call-time fact

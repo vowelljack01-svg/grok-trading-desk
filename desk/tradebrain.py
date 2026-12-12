@@ -545,7 +545,15 @@ def boot_rows(db, days, c=None):
         tok = dict(fe, _src={"call_score": fe.get("call_score")})
         # call-time facts only (ChatGPT review #8 7645499217): the call book's 'ai' and 'bought' are overwritten by later
         # answers, so they never become inputs here; 'bought' stays only as a comparison group in the replay.
-        bf = dict(features(tok, None, None, now=t0), h2=1.0)
+        # FROZEN FIRST AI ANSWER (#467 ai_first): only when it came within boot_ai_max_s of the call, so the answer is
+        # (almost) a call-time fact; later answers and the overwritten 'ai' never become inputs
+        af = d.get("ai_first") if isinstance(d.get("ai_first"), dict) else {}
+        out_ = None
+        if af.get("action") and _f(af.get("since_call_s")) is not None and \
+                0 <= _f(af.get("since_call_s")) <= float(c.get("boot_ai_max_s", 60)):
+            out_ = {"action": str(af.get("action")).upper(), "value": af.get("value"), "meme_score": af.get("meme"),
+                    "story_score": af.get("story")}
+        bf = dict(features(tok, None, out_, now=t0), h2=1.0)
         out.append({"t": t0, "t_label": t0 + 7200, "horizon": "2h", "target": "boot_callbook_v1",
                     "label": lab, "end_pct": d.get("end_pct"), "bf": bf, "ai_p_take": None,
                     "ai_buy": bool(d.get("bought")), "boot": True, "pnl_pct": _f(d.get("pnl_pct")),
@@ -554,7 +562,7 @@ def boot_rows(db, days, c=None):
     return out
 
 
-REPLAY_FLAG = "tradebrain_replay_v4"
+REPLAY_FLAG = "tradebrain_replay_v5"
 
 
 def replay(rows, c=None):
