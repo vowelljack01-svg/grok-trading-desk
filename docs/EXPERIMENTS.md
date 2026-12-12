@@ -210,6 +210,25 @@ be scared ... build conviction ... educated decisions instead of decisions based
   the advise status came from the leaky boot inputs. force_live is still on (Jack 9:32 PM CT), so brain buys continue
   as a tagged paper experiment; read TRADEBRAIN_BOARD brain_buy $ before keeping them.
 
+### G1 (registered Dec 12 08:10Z, LIVE paper): graduated BUYs need a top-half trade-brain read
+
+Why: U4 read 1 (CALL_LABEL 02-06Z Dec 12, n371): graduated BUY answers hit +20% before -35% 22% of the time (n37) vs
+curve BUYs 77% (n13) and unbought looks the brain ranked top half 59% (+23 pts vs all BUYs, 90% CI +9..+37). Jack
+(Dec 12 1:57 AM CT): "So we're buying the wrong thing". Paper, so it ships live as a tagged experiment, not a shadow.
+
+Change: an AI BUY on a graduated coin whose trade-brain read (post, else pre) is below the median of recent looks
+becomes a WATCH (log AI_GRAD_BRAIN_GATE, pipe grad_brain_gate). Curve BUYs with a low read are only logged
+(AI_CURVE_BRAIN_LOW). Every BUY with a read carries src.grad_gate = top_grad / low_grad / top_curve / low_curve.
+Median = 2/3 of the way from the 30th to the 60th percentile cut (tradebrain.top_half). Brain buys (top10/top20 reads
+the AI passed) already move buying toward the high-p coins the AI skipped; their ranks are the trade-brain thread's call.
+
+Pass (read on the Dec 12 CT day session, at real exits, closes deduped by id):
+- gated graduated looks (AI_GRAD_BRAIN_GATE) take +20-before-35 less often than graduated BUYs that went through
+  (top_grad), 90% bootstrap interval of the difference below zero, AND
+- graduated $/trade after the gate is not worse than the Dec 11 graduated $/trade, interval included.
+Fail / rollback: gated looks take as often or more than top_grad buys (interval above zero), or graduated $/trade gets
+worse with the interval below zero -> cfg ai_trader.grad_brain_gate false. Too few (<10 gated) = keep running, no verdict.
+
 ### Backlog (ranked by expected profit upside, next first)
 - **U1 (hunt): size by forecast sharpness.** Dec 11 AI_LEARNING: top-half p_take coins took +20%-first 47% vs 29% bottom
   half (n71). If that spread holds with a tight interval over more days and in both conditions, more size on the top half
