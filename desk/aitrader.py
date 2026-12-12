@@ -2360,6 +2360,18 @@ class AITrader:
                 if w is not None:
                     w["watch_for"] = str(out.get("watch_for") or "")[:160]
                     w["why"] = str(out.get("reason") or "")[:200]
+            # WATCH CLIMB SHADOW (Grok #8 00:01Z Dec 12, 95 graded): 3rd+ watch answer, price above the first-watch price,
+            # 30s tape not sell-led -> -0.83/-1.89 per trade, take 57%/46% (needs ~73%). Best slice so far but red both
+            # halves, so log only (once per mint) and grade at day end; never a buy.
+            if w is not None and w.get("looks", 0) >= 2 and not w.get("climb_shadow") and w.get("px0") \
+                    and tok.get("price_usd") and float(tok["price_usd"]) > float(w["px0"]) \
+                    and not (tok.get("_sellers_ahead") or {}).get("30s"):
+                w["climb_shadow"] = time.time()
+                log.info("WATCH_CLIMB_SHADOW %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "look": w.get("looks"),
+                                                               "px": tok["price_usd"], "pct": round((float(tok["price_usd"]) / float(w["px0"]) - 1) * 100, 1),
+                                                               "min_since_watch": round((time.time() - float(w.get("t0") or time.time())) / 60, 1),
+                                                               "value": out.get("value"), "meme_score": out.get("meme_score")}))
+                self._pipe("watch_climb_shadow")
             if (tok.get("_sellers_ahead") or {}).get("flow"):
                 self._pipe("sa_watch")   # Grok 17:44Z: if these climb without buys, the note becomes "size small" only
             log.info("AI_WATCH %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "look": (w or {}).get("looks", 0),
