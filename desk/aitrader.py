@@ -2668,6 +2668,14 @@ class AITrader:
         # now buy at the smallest stake whatever the reason count; src.reasons_loose marks the ones that were short so
         # they are graded apart (net $ by CT day). Back on: ai_trader.reasons_watch_gate = true.
         rs_w_ok_ = rs_ok_ or not self.cfg.get("reasons_watch_gate", False)
+        if isinstance(tok.get("_src"), dict):
+            # STALE CONVERSION TAGS (ChatGPT 09:28Z Dec 12: 6/17 G1 events were fresh AI BUYs tagged path=watch40): watch40/
+            # watch35 describe THIS answer's conversion only. A watch re-look carries the src of an earlier look, and a
+            # leftover tag made a genuine AI BUY skip the few-reasons check and the Sonnet final check as if it were a
+            # smallest-stake conversion. Kept as prev_* for history.
+            for k_ in ("watch40", "watch35", "watch35_curve", "watch35_grad", "reasons_loose"):
+                if k_ in tok["_src"]:
+                    tok["_src"]["prev_" + k_] = tok["_src"].pop(k_)
         if (out.get("action") == "WATCH" and self.cfg.get("watch40_buy", True) and wv_ >= int(self.cfg.get("watch40_min", 40))
                 and not w40_wait_ and rs_w_ok_
                 and len(efl_) < int(self.cfg.get("entry_flags_watch", 2))
