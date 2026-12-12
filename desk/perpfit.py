@@ -35,12 +35,14 @@ import urllib.parse
 
 log = logging.getLogger("desk.perpfit")
 
-FLAG = "perpfit_dec12_v2"   # v2: neighbours of the wide exit, real Coinbase leverage caps, break4+donch24 combined
+FLAG = "perpfit_dec12_v3"   # v3: 240 days, every liquid perp, regime/time/size breakdown of the live set
+# v2   # v2: neighbours of the wide exit, real Coinbase leverage caps, break4+donch24 combined
 BASE = "https://api.coinbase.com/api/v3/brokerage"
-DAYS = 120
+DAYS = 240
 FEE = 0.0005
 SLIP_MAJOR, SLIP_ALT = 0.0002, 0.0004
-MARGIN, LEV_MAJOR, LEV_ALT, MAX_MARGIN = 60.0, 10.0, 5.0, 120.0
+MARGIN, LEV_MAJOR, LEV_ALT, MAX_MARGIN = 60.0, 10.0, 5.0, 1000.0   # study every liquid coin; tag fits = one contract <= $120
+RISK_USD = 6.0
 MAJORS = ("BTC", "ETH")
 
 EXITS = {
@@ -60,9 +62,9 @@ EXITS = {
     "w_48h": {"sl_atr": 2.0, "trail_atr": 3.0, "arm_atr": 2.0, "tp_atr": None, "be_atr": None, "hours": 48},
     "w_120": {"sl_atr": 2.0, "trail_atr": 3.0, "arm_atr": 2.0, "tp_atr": None, "be_atr": None, "hours": 120},
 }
-ENTRIES = ("break4", "donch24", "combo", "pullback")
-FILTERS = ("t1h", "any")
-RUN_EXITS = ("cur", "wide", "w_t25", "w_t4", "w_a1", "w_a3", "w_s15", "w_s25", "w_48h", "w_120")
+ENTRIES = ("break4", "break4v12", "break4v2", "break4v0", "donch12", "donch24", "donch48", "combo")
+FILTERS = ("t1h",)
+RUN_EXITS = ("cur", "wide", "w_a1")
 
 
 # ---------------------------------------------------------------- bars + indicators
@@ -124,19 +126,20 @@ def signals(h1, entry, ctx):
     for i in range(60, len(h1)):
         b, c = h1[i], h1[i][4]
         side, stop = 0, None
-        if entry == "break4":
+        if entry.startswith("break4"):
+            vm = {"break4": 1.5, "break4v12": 1.2, "break4v2": 2.0, "break4v0": 0.0}[entry]
             rng = h1[i - 4:i]
             hi, lo = max(x[2] for x in rng), min(x[3] for x in rng)
             vols = [x[5] for x in h1[i - 20:i]]
             avg = sum(vols) / len(vols)
-            if avg and b[5] >= 1.5 * avg:
+            if avg and b[5] >= vm * avg:
                 if c > hi:
                     side = 1
                 elif c < lo:
                     side = -1
             stop = abs(c - (hi + lo) / 2)
-        elif entry in ("donch24", "donch48"):
-            n = 24 if entry == "donch24" else 48
+        elif entry in ("donch12", "donch24", "donch48"):
+            n = int(entry[5:])
             rng = h1[i - n:i]
             hi, lo = max(x[2] for x in rng), min(x[3] for x in rng)
             # a fresh break only (the bar before was still inside), so a trend doesn't fire every hour
@@ -237,8 +240,9 @@ def backtest(data, funding, lots, entries=ENTRIES, filters=FILTERS, exits=tuple(
         if len(h1) < 120 or len(h4) < 60:
             continue
         cl1, cl4 = [b[4] for b in h1], [b[4] for b in h4]
-        ctx = {"e20": ema_series(cl1, 20), "e50": ema_series(cl1, 50), "atr": atr_series(h1),
+        ctx = {"atrp": None, "e20": ema_series(cl1, 20), "e50": ema_series(cl1, 50), "atr": atr_series(h1),
                "h4": h4, "h4e20": ema_series(cl4, 20), "h4e50": ema_series(cl4, 50), "major": coin in MAJORS}
+        ctx["atrp"] = [x / c * 100 for x, c in zip(ctx["atr"], cl1)]
         prep[coin] = (m15, {b[0]: k for k, b in enumerate(m15)}, h1, ctx)
     if "BTC" in prep:
         bctx = prep["BTC"][3]
@@ -282,7 +286,28 @@ def backtest(data, funding, lots, entries=ENTRIES, filters=FILTERS, exits=tuple(
                         gross = ntl * side * (exit_px / entry_px - 1)
                         hours = (t_exit - t_entry) / 3600
                         net = gross - ntl * FEE * 2 - fund * ntl * side * hours
-                        lst.append({"coin": coin, "t": t_entry, "side": side, "net": net, "why": why, "h": hours})
+                        a = ctx["atr"][i]
+                        plan = EXITS[ex]
+                        sl_d = (plan["sl_atr"] * a) if plan["sl_atr"] else st
+                        sl_pct = min(max(sl_d / entry_px * 100, 0.3), cap)
+                        # RISK SIZING: the same trade sized so the stop costs RISK_USD (notional capped at 2x the fixed size)
+                        ntl_r = min(RISK_USD / (sl_pct / 100), 2 * ntl)
+                        net_r = net * ntl_r / ntl
+                        atrp = a / h1[i][4] * 100
+                        hist = ctx["atrp"][max(0, i - 720):i]
+                        rank = sum(1 for x in hist if x < atrp) / len(hist) if hist else 0.5
+                        vols = [x[5] for x in h1[i - 20:i]]
+                        vx = h1[i][5] / (sum(vols) / len(vols)) if sum(vols) else 0
+                        gap = abs(ctx["e20"][i] - ctx["e50"][i]) / a if a else 0
+                        hr = time.gmtime(t_entry)
+                        tags = {"vol": "lo" if rank < 0.33 else ("hi" if rank > 0.66 else "mid"),
+                                "utc": f"{(hr.tm_hour // 8) * 8:02d}-{(hr.tm_hour // 8) * 8 + 7:02d}",
+                                "wkend": "y" if hr.tm_wday >= 5 else "n", "volx": ">=2" if vx >= 2 else "<2",
+                                "trend": "strong" if gap >= 1.5 else ("mid" if gap >= 0.5 else "weak"),
+                                "side": "L" if side > 0 else "S", "fits": "y" if need <= 120 else "n",
+                                "maj": "y" if major else "n"}
+                        lst.append({"coin": coin, "t": t_entry, "side": side, "net": net, "why": why, "h": hours,
+                                    "net_r": net_r, "tags": tags})
                         busy_until = t_exit
     return res
 
@@ -305,7 +330,10 @@ def grade(trades, t0, t1):
             "short": round(sum(x["net"] for x in trades if x["side"] < 0), 2),
             "maj": round(sum(x["net"] for x in trades if x["coin"] in MAJORS), 2),
             "alt": round(sum(x["net"] for x in trades if x["coin"] not in MAJORS), 2),
-            "hold_h": round(sum(x["h"] for x in trades) / len(trades), 1) if trades else None}
+            "hold_h": round(sum(x["h"] for x in trades) / len(trades), 1) if trades else None,
+            "tot_r": round(sum(x.get("net_r", x["net"]) for x in trades), 2),
+            "h1_r": round(sum(x.get("net_r", x["net"]) for x in h1), 2), "h2_r": round(sum(x.get("net_r", x["net"]) for x in h2), 2),
+            "fit_tot": round(sum(x["net"] for x in trades if (x.get("tags") or {}).get("fits", "y") == "y"), 2)}
 
 
 def fetch(get, pid, days=DAYS):
@@ -346,9 +374,9 @@ def run(desk, get=None, markets=None):
     for c, m in sorted(markets.items(), key=lambda kv: -float(kv[1].get("vol_24h") or 0)):
         lev = min(LEV_MAJOR if c in MAJORS else LEV_ALT, float(m.get("max_lev") or 1))
         need = float(m.get("lot") or 0) * float(m.get("mark") or 0) / lev * 1.05
-        if float(m.get("vol_24h") or 0) >= 2e6 and need <= MAX_MARGIN:
+        if float(m.get("vol_24h") or 0) >= 1e6 and need <= MAX_MARGIN:
             uni.append(c)
-    uni = uni[:20]
+    uni = uni[:30]
     log.info("PERPFIT_START %s", json.dumps({"flag": FLAG, "coins": uni, "days": DAYS}))
     data = {}
     for c in uni:
@@ -377,6 +405,15 @@ def run(desk, get=None, markets=None):
                 k = f"{x['coin']}{'L' if x['side'] > 0 else 'S'}"
                 by[k] = round(by.get(k, 0) + x["net"], 2)
         log.info("PERPFIT_DETAIL %s", json.dumps({"v": r["v"], "by": by}))
+    for live in ("combo|t1h|wide", "combo|t1h|w_a1"):
+        tr = [x for x in res.get(live, []) if x["t"] >= t0]
+        for tag in ("vol", "utc", "wkend", "volx", "trend", "side", "fits", "maj", "coin"):
+            vals = sorted({(x["coin"] if tag == "coin" else x["tags"][tag]) for x in tr})
+            out = {}
+            for v in vals:
+                g = grade([x for x in tr if (x["coin"] if tag == "coin" else x["tags"][tag]) == v], t0, t1)
+                out[v] = [g["n"], g["h1"], g["h2"], g["tot"]]
+            log.info("PERPFIT_SPLIT %s", json.dumps({"v": live, "tag": tag, "by": out}))
     log.info("PERPFIT_DONE %s", json.dumps({"variants": len(rows), "green_both": len(good), "secs": round(time.time() - t_start)}))
     try:
         desk.db.set_meta(FLAG, {"at": time.time(), "green_both": len(good)})
