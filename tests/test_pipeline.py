@@ -928,7 +928,7 @@ def test_first_passage_label_ignores_when_our_position_exited():
     cf.called({"mint": "R1", "symbol": "R", "price_usd": 1.0}, {}, now=0.0)
     cf.anchor("R1", 1.0, now=0.0)
     cf.event("AI_CLOSE", {"mint": "R1", "rug": True, "pnl_pct": -99})
-    assert [r["label"] for r in cf.labels] == ["floor"]                         # confirmed rug = failure
+    assert list(cf.labels) == []                                                    # our heuristic rug exit never labels
     cf = callfollow.CallFollow(None)
     cf.called({"mint": "Q1", "symbol": "Q", "price_usd": 1.0}, {}, now=0.0)
     cf.anchor("Q1", 1.0, now=0.0)
@@ -1050,3 +1050,47 @@ def test_jack_profile_buys_size_to_supply_share(desk, monkeypatch):
                    liq_usd=50000.0, _src={"signal": "watch_entry", "call_score": 60}), {"coin": {}})
     q = ai.state["open"].get("Baby2coin2pump")
     assert q is not None and "jack_profile" not in q["src"] and q["size_usd"] <= 20.0   # above $20k: curve minimum
+
+
+def test_label_is_exit_invariant_and_needs_coverage():
+    # ChatGPT P1s (PR #8 04:31Z Dec 12): (1) a heuristic 'safety: rug' close flag never decides a label and nothing after
+    # t0+30 min can set one; (2) 3 early quotes then 27 min unseen is unknown, not neither (tail gap counted)
+    from desk import callfollow
+    path = ((60, 1.02), (120, 1.05), (300, 1.25))
+    out = []
+    for rug_close in (True, False):
+        cf = callfollow.CallFollow(None)
+        cf.called({"mint": "E1", "symbol": "E", "price_usd": 1.0}, {}, now=0.0)
+        cf.anchor("E1", 1.0, now=0.0)
+        if rug_close:
+            cf.event("AI_OPEN", {"mint": "E1"})
+            cf.event("AI_CLOSE", {"mint": "E1", "rug": True, "pnl_pct": -40, "exit_reason": "safety: rug dump"})
+        for t, px in path:
+            cf.tick({"E1": {"price_usd": px}}, now=float(t))
+        out.append([r["label"] for r in cf.labels])
+    assert out[0] == out[1] == ["take"]
+    cf = callfollow.CallFollow(None)                                               # rug close at 31.7 min: no label
+    cf.called({"mint": "O1", "symbol": "O", "price_usd": 1.0}, {}, now=0.0)
+    cf.anchor("O1", 1.0, now=1000.0)
+    for t in range(1060, 2800, 120):
+        cf.tick({"O1": {"price_usd": 1.01}}, now=float(t))
+    cf.event("AI_CLOSE", {"mint": "O1", "rug": True, "pnl_pct": -99})
+    assert list(cf.labels) == []
+    cf.tick({"O1": {"price_usd": 0.3}}, now=2900.0)                                # past the window: can't make a floor
+    assert [r["label"] for r in cf.labels] == ["neither"]
+    cf = callfollow.CallFollow(None)                                               # vanish after the window != floor
+    cf.called({"mint": "V1", "symbol": "V", "price_usd": 1.0}, {}, now=0.0)
+    cf.anchor("V1", 1.0, now=0.0)
+    for t in range(60, 1800, 120):
+        cf.tick({"V1": {"price_usd": 0.78}}, now=float(t))
+    cf.tick({}, now=1850.0)
+    cf.tick({}, now=2200.0)
+    assert cf.labels[-1]["label"] == "neither"
+    cf = callfollow.CallFollow(None)                                               # 3 early quotes then 27 min gap
+    cf.called({"mint": "T1", "symbol": "T", "price_usd": 1.0}, {}, now=0.0)
+    cf.anchor("T1", 1.0, now=0.0)
+    for t in (60, 120, 180):
+        cf.tick({"T1": {"price_usd": 1.01}}, now=float(t))
+    cf.tick({"T1": {"price_usd": 1.01}}, now=1801.0)
+    row = cf.labels[-1]
+    assert row["label"] == "unknown" and row["tail_gap_s"] == 1620 and row["gap_max_s"] == 1620 and row["last_obs_min"] == 3.0

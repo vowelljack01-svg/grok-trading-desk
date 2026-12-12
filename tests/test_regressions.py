@@ -18,6 +18,7 @@ KNOWN_FAKES = {"AI-call-8H6a-1796930770", "AI-BITPE-4y9v-1796953299", "AI-AU79-C
 # bug class -> the test(s) that keep it dead (module, function)
 BUG_CLASSES = {
     "lookalike base rate for p_take counted +20 only while we held, so early sells read as misses (ChatGPT review)": [("tests.test_pipeline", "test_first_passage_label_ignores_when_our_position_exited")],
+    "a heuristic rug close flag or an out-of-window event set a label, and 3 early quotes then 27 min unseen read as neither (ChatGPT 04:31Z)": [("tests.test_pipeline", "test_label_is_exit_invariant_and_needs_coverage")],
     "quoted curve converted with impossible reserves (millions of SOL) would book fake prices/flow": [("tests.test_regressions", "test_quoted_curve_with_impossible_reserves_is_skipped")],
     "pump.fun curves quoted in WBTC/USDC read as empty trades, so no live tape and rug-blocked (ECASH +172%)": [("tests.test_regressions", "test_pump_curve_quoted_in_wbtc_gets_a_live_tape")],
     "curve buy filled at a stale quote far above the live curve price, instant fake floor loss (QUANTA)": [("tests.test_regressions", "test_curve_buy_fills_at_the_live_curve_price_below_a_stale_quote")],
