@@ -61,3 +61,12 @@ def test_two_headed_brain_pushes_rugs_down():
     m = callbrain.fit2(rows, {"target": "c50", "rug_k": 2.0, "shrink": 60.0, "pairs": False})
     assert callbrain.read2(m, {"net_sol": 18, "top10": 5}) > callbrain.read2(m, {"net_sol": 18, "top10": 55})
     assert len(callbrain.scenarios()) == 36
+
+
+def test_safer_mode_passes_on_fewer_rugs_and_more_dollars():
+    c = dict(callbrain.DEFAULTS)
+    e = {"live": {"c50": 10, "rug": 10, "usd": -1.4}, "combo": {"c50": 6, "rug": 3, "usd": -1.2}}
+    assert callbrain._passes(e, e, c) == "safer"
+    e2 = {"live": {"c50": 10, "rug": 10, "usd": -1.4}, "combo": {"c50": 13, "rug": 10, "usd": -1.5}}
+    assert callbrain._passes(e2, e2, c) == "runners"
+    assert callbrain._passes(e, e2, c) is None
