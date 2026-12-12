@@ -131,7 +131,14 @@ class CallFollow:
         row = {"mint": m, "symbol": r.get("symbol"), "t": a["t"], "kind": a.get("kind"), "p_take": a.get("p_take"),
                "feats": a.get("feats"), "label": label, "hi": a.get("hi"), "lo": a.get("lo"), "n": a.get("n"),
                "res_min": round((now - a["t"]) / 60, 1), "px0": a.get("px"), "src": a.get("src"),
-               "gap_max_s": round(a.get("gap_max") or 0.0)}
+               "gap_max_s": round(a.get("gap_max") or 0.0), "end_pct": a.get("last_pct")}
+        fe = row.get("feats") if isinstance(row.get("feats"), dict) else {}
+        if fe.get("bf"):   # TRADE BRAIN (desk/tradebrain.py): the look's full facts go to brain_rows, not the meta deque
+            from . import tradebrain
+            tradebrain.store_row(self.db, row)
+            row["feats"] = {k: v for k, v in fe.items() if k not in ("bf", "tb_pre", "tb_post")}
+            row["tb"] = {k: fe.get(k) for k in ("tb_pre", "tb_post") if fe.get(k)}
+            a["feats"] = row["feats"]
         self.labels.append(row)
         log.info("CALL_LABEL %s", json.dumps(row, default=str))
 

@@ -166,6 +166,28 @@ higher than the call is not what kills trades; buying at or below the call loses
 (NOT a result, it was not pre-registered): fast buys (< 15 min after the call) lost more in both halves -> B6, to be tested
 on fresh data only. Caveat: market caps at call and buy may come from different sources.
 
+### T1 (registered Dec 12 03:30Z, running): the trade brain, our own learned model (desk/tradebrain.py)
+Jack Dec 12 9:20 PM CT: "These brains need to be ultra smart and learning ... making advanced decisions"; "I don't want it to
+be scared ... build conviction ... educated decisions instead of decisions based on fear".
+- **What:** gradient-boosted trees (desk/gbt.py) trained on every AI look (BUY, WATCH and SKIP alike), ~60 decision-time
+  facts per look (pool, volume, 5m/1h moves, tape 30s/5m, new buyers, holders, dev, research tells, call score, entry
+  flags, X read, hour) plus, in the "post" model, the AI's own answer (action, value, p_take, meme, story, reasons, size).
+  Targets: +20% before -35% (take) and -35%/rug first (floor), 30 min, from callfollow.anchor. Read = calibrated p_take,
+  p_floor, EV after costs, rank among recent looks. Missed runners count: a WATCH/SKIP that hit +20% first is a positive
+  look the brain learns to rank high, graded on the same EV yardstick as our buys.
+- **Data:** table brain_rows (one row per labelled look, written as labels resolve). Refits every 2 h on the last 7 days in
+  a child process; walk-forward (fit oldest 60% -> grade next 20%; fit oldest 80% -> grade last 20%) = the two unseen halves.
+- **Pre-registered pass/fail (judged by effect + 90% bootstrap interval, no fixed n):**
+  - ADVISE (brain read shown to the AI on every ask): EV of the brain's top 20% looks minus EV of all looks has its
+    interval above zero in BOTH unseen halves (pre or post model). Else shadow.
+  - LIVE (conviction sizing on BUYs, x0.6 bottom 30% .. x1.5 top 10%, never a block): ADVISE holds, AND paired per-look
+    Brier gain over the AI's own p_take has its interval above zero, AND the brain's top 20% beats the AI's BUY looks in EV
+    with p_better >= 0.8.
+  - Steps back down on any refit that no longer clears its bar. Daily live grade (TRADEBRAIN_DAY): the reads it actually
+    gave (tb_pre/tb_post on each anchor) vs the AI's p_take, per CT day, today vs yesterday.
+- **Where to read it:** TRADEBRAIN_FIT / TRADEBRAIN_DAY logs, /api/tradebrain, src.tbrain on AI_OPEN/AI_WATCH/AI_SKIP.
+- **First fit:** once ~300 labelled looks with brain facts exist (about 6 h at the Dec 12 label pace).
+
 ### Backlog (ranked by expected profit upside, next first)
 - **U1 (hunt): size by forecast sharpness.** Dec 11 AI_LEARNING: top-half p_take coins took +20%-first 47% vs 29% bottom
   half (n71). If that spread holds with a tight interval over more days and in both conditions, more size on the top half

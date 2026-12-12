@@ -78,6 +78,8 @@ class Desk:
                 profilefit.start_once(self)   # Jack's own profile replayed in $ ($5-20k, -40%, DCA, partial take; Jack Dec 11 8:13 PM CT)
                 from . import callbrain
                 callbrain.start(self, (self.cfg.get("call_bot") or {}).get("brain"))   # self-learning call brain (Jack Dec 11 6:35 PM CT)
+                from . import tradebrain
+                tradebrain.start(self, self.cfg.get("trade_brain"))   # the AI trader's learned brain (Jack Dec 12 9:20 PM CT)
                 from . import callfit
                 callfit.start_once(self)   # one-time call-score fit on real call moments (Jack Dec 11 2:31 PM CT)
                 from . import callcut
