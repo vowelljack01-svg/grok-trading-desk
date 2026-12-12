@@ -196,6 +196,10 @@ be scared ... build conviction ... educated decisions instead of decisions based
   re-run as tradebrain_replay_v3; v2's +10 pts (CI 6-14) is superseded by v3. BUY_BACKFILL seed rows are not in brain
   training; if they are ever added, they take label_available_at = t0 + 1800 s, and realized-exit $ stays out of Brier
   and promotion evidence.
+- **Replay v3 (05:44Z Dec 12, leak-free):** only 2 blocks had enough purged training (Dec 11 7:15-9:43 PM CT). Brain
+  picks n46 -13.8%/call vs all calls n257 -18.1%: +4.3 pts, 90% CI -0.4..+8.8, p_better 0.94. v2's +10 pts (CI 6-14)
+  was partly leakage. The picks also counted deploy re-writes of the same call twice, so v4 dedupes call-book rows by
+  mint + call time and re-runs.
 
 ### Backlog (ranked by expected profit upside, next first)
 - **U1 (hunt): size by forecast sharpness.** Dec 11 AI_LEARNING: top-half p_take coins took +20%-first 47% vs 29% bottom

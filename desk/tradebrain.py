@@ -523,7 +523,8 @@ def boot_rows(db, days, c=None):
     c = {**CFG, **(c or {})}
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - days * 86400))
     out = []
-    for r in db.query("SELECT data FROM call_book WHERE ts >= ? ORDER BY id ASC", (since,)):
+    seen = set()
+    for r in db.query("SELECT mint, data FROM call_book WHERE ts >= ? ORDER BY id ASC", (since,)):
         try:
             d = json.loads(r["data"])
         except (TypeError, ValueError):
@@ -533,6 +534,10 @@ def boot_rows(db, days, c=None):
         t0 = _f(d.get("t0")) or _f(fe.get("called_ts"))
         if hi is None or lo is None or not t0 or not fe:
             continue
+        key = (r["mint"], int(t0))   # deploy re-writes of the same call (#462) count once
+        if key in seen:
+            continue
+        seen.add(key)
         up, dn = hi >= c["up"], lo <= c["dn"]
         if up and dn:
             continue
@@ -549,7 +554,7 @@ def boot_rows(db, days, c=None):
     return out
 
 
-REPLAY_FLAG = "tradebrain_replay_v3"
+REPLAY_FLAG = "tradebrain_replay_v4"
 
 
 def replay(rows, c=None):
