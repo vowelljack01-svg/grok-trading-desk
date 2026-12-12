@@ -17,6 +17,8 @@ KNOWN_FAKES = {"AI-call-8H6a-1796930770", "AI-BITPE-4y9v-1796953299", "AI-AU79-C
 
 # bug class -> the test(s) that keep it dead (module, function)
 BUG_CLASSES = {
+    "fit_all graded H1/H2 EV with a 'neither' value computed from held-out rows (ChatGPT 06:31Z)": [("tests.test_tradebrain", "test_held_out_neither_returns_cannot_change_earlier_ev_or_rank")],
+    "boot rows stamped an AI answer given up to 60 s after the call as a call-time input (ChatGPT 06:31Z)": [("tests.test_tradebrain", "test_boot_rows_use_ai_first_only_when_given_at_call_time")],
     "H2 calibration used H1 outcomes not yet available at H2's prediction time": [("tests.test_tradebrain", "test_unavailable_h1_outcomes_cannot_change_h2_calibration"), ("tests.test_tradebrain", "test_h2_calibrator_receives_only_mature_h1_outcomes")],
     "call_book stored only the LATEST AI answer, so replays read a later BUY as a call-time input (ChatGPT 05:34Z)": [("tests.test_regressions", "test_call_follow_freezes_the_first_ai_answer")],
     "deploy overlap: two containers took the same audit_log seq and the new one crashed on SERVICE_START (05:05Z Dec 12)": [("tests.test_regressions", "test_audit_append_retries_when_another_process_took_the_seq")],

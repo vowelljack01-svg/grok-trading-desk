@@ -280,7 +280,8 @@ def test_boot_rows_use_ai_first_only_when_given_at_call_time(tmp_path):
                                     "ai": {"action": "buy", "value": 95},
                                     "ai_first": {"action": "watch", "value": 40, "t": now - 3600 + i + s_, "since_call_s": s_},
                                     "feat": {"mcap": 9000, "call_score": 55}})})
-    a, b = tb.boot_rows(db, 2)
+    assert all("ai_watch" not in r["bf"] for r in tb.boot_rows(db, 2))   # default: an answer after t0 is never a t0 fact
+    a, b = tb.boot_rows(db, 2, {"boot_ai_max_s": 60})
     assert a["bf"]["ai_watch"] == 1.0 and a["bf"]["ai_value"] == 40 and a["bf"]["ai_buy"] == 0.0   # first answer, not the later BUY
     assert "ai_watch" not in b["bf"]                                                              # 15 min late: not a call-time fact
 
@@ -309,3 +310,22 @@ def test_h2_calibrator_receives_only_mature_h1_outcomes(monkeypatch):
     tb.fit_all(rows, {"n_trees": 2, "depth": 1})
     # H1 indexes 60..73 have matured at H2's t=5800; indexes 74..79 have not.
     assert seen[:2] == [14, 14]
+
+
+def test_held_out_neither_returns_cannot_change_earlier_ev_or_rank(monkeypatch):
+    """ChatGPT #8 7646404870: the 'neither' value in H1/H2 EV comes from each fold's eligible history only, so changing
+    held-out 'neither' returns must not move the predicted EV (and so the ranking) of any graded read."""
+    real = tb._top
+    preds = []
+    for bump in (False, True):
+        seen = []
+        monkeypatch.setattr(tb, "_top", lambda e, r, *a, **k: (seen.append(list(e)), real(e, r, *a, **k))[1])
+        rows = _synth(600)
+        for i, r in enumerate(rows):
+            r["t_label"] = r["t"]
+            if bump and i >= int(600 * 0.6) and r["label"] == "neither":
+                r["end_pct"] = 19.0
+        tb.fit_all(rows, {**tb.DEFAULTS, "n_trees": 10})
+        preds.append(seen[:2])   # pre model: H1 then H2 predicted EVs
+    assert preds[0][0] == preds[1][0] and preds[0][0]    # H1 reads: fold 1 history ends before any bumped row
+    assert preds[0][1] != preds[1][1]                     # H2 reads may use H1's (now past) outcomes, as they should
