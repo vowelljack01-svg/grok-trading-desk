@@ -65,7 +65,7 @@ def _f(v):
         return None
 
 
-def features(r):
+def features(r, with_score=True):
     """What the call bot could see at the moment (scan pair + stream flow + holders) + the current call score."""
     mc, liq, v5, v1 = _f(r.get("mcap")), _f(r.get("liq")), _f(r.get("vol_5m")), _f(r.get("vol_1h"))
     b5, s5 = _f(r.get("buys_5m")), _f(r.get("sells_5m"))
@@ -83,13 +83,15 @@ def features(r):
          "top10": _f(r.get("top10_pct")), "top1": _f(r.get("top1_pct")), "holders": _f(r.get("holders")),
          "sm_n": _f(r.get("sm_n")), "sm_q": _f(r.get("sm_q")), "p_runner": _f(r.get("p_runner")),
          "sig": _f(r.get("signal_strength"))}
+    if not with_score:
+        return f
     try:
         from . import callscore
         tok = {"buys_5m": r.get("buys_5m"), "sells_5m": r.get("sells_5m"), "vol_5m": r.get("vol_5m"), "vol_1h": r.get("vol_1h"),
                "liq_usd": r.get("liq"), "mcap": r.get("mcap"), "chg_5m": r.get("chg_5m"), "chg_1h": r.get("chg_1h"),
                "pair_age_min": r.get("pair_age_min"), "stage": r.get("stage"), "flow_buy_sol": r.get("flow_buy_sol"),
                "flow_sell_sol": r.get("flow_sell_sol"), "flow_buyers": r.get("flow_buyers")}
-        f["score"], _ = callscore.score(tok, {"top10_pct": r.get("top10_pct")})
+        f["score"], _ = callscore.score(tok, {"top10_pct": r.get("top10_pct")}, brain=False)
     except Exception:
         f["score"] = None
     if f["score"] is not None:
