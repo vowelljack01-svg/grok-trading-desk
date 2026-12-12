@@ -472,9 +472,29 @@ def run(desk, get=None, markets=None):
     uni = uni[:30]
     log.info("PERPFIT_START %s", json.dumps({"flag": FLAG, "coins": uni, "days": DAYS}))
     # FAST PULL (Dec 12): other threads deploy every few minutes and a one-coin-at-a-time pull (~10 min) never finished
+    # CACHE (Dec 12): other threads deploy every ~3 min, which killed the pull before it finished. Each coin's candles
+    # are saved (zlib) in meta as soon as they arrive, so a restarted run picks up where the last one stopped.
+    import base64
+    import zlib
+    day = time.strftime("%Y%m%d", time.gmtime())
+
+    def cached(c):
+        key = f"perpfit_cache_{day}_{DAYS}_{markets[c]['pid']}"
+        try:
+            hit = desk.db.get_meta(key)
+            if hit:
+                return json.loads(zlib.decompress(base64.b64decode(hit)))
+        except Exception:
+            pass
+        bars = fetch(get, markets[c]["pid"])
+        try:
+            desk.db.set_meta(key, base64.b64encode(zlib.compress(json.dumps(bars).encode(), 6)).decode())
+        except Exception:
+            pass
+        return bars
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(4) as ex:
-        data = dict(zip(uni, ex.map(lambda c: fetch(get, markets[c]["pid"]), uni)))
+        data = dict(zip(uni, ex.map(cached, uni)))
     t0 = min((b[0] for v in data.values() for b in v[:1]), default=0)
     t1 = max((b[0] for v in data.values() for b in v[-1:]), default=0)
     t0 += 60 * 3600   # warm-up for the 1h EMA50 etc.
@@ -535,6 +555,11 @@ def run(desk, get=None, markets=None):
                 out[v] = [g["n"], g["h1"], g["h2"], g["tot"]]
             log.info("PERPFIT_SPLIT %s", json.dumps({"v": live, "tag": tag, "by": out}))
     log.info("PERPFIT_DONE %s", json.dumps({"variants": len(rows), "green_both": len(good), "secs": round(time.time() - t_start)}))
+    for c in uni:   # free the cache once the run has finished
+        try:
+            desk.db.set_meta(f"perpfit_cache_{day}_{DAYS}_{markets[c]['pid']}", None)
+        except Exception:
+            pass
     try:
         desk.db.set_meta(FLAG, {"at": time.time(), "green_both": len(good)})
     except Exception:
