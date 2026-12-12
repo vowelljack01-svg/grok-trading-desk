@@ -65,6 +65,7 @@ class CallFollow:
         self._looked = {}         # mint -> last lookup time (rotate the lookups)
         self.called_t = {}        # mint -> first call time, kept 24 h (COVERAGE: did the call bot ever call a runner?)
         self.labels = collections.deque(maxlen=4000)   # resolved first-passage labels (see anchor())
+        self.exit_reviews = collections.deque(maxlen=50)   # our sells whose 30-min after-exit path is complete (EXIT BOOK)
         if db is not None:
             try:
                 st = db.get_meta("call_follow") or {}
@@ -280,6 +281,12 @@ class CallFollow:
                         for w in (5, 15, 30):
                             if str(w) not in ax and now - float(r["exit_t"]) >= w * 60:
                                 ax[str(w)] = {"at": round(xp, 1), "hi": r["ax_hi"], "lo": r["ax_lo"]}
+                                if w == 30 and r.get("bought"):
+                                    # EXIT BOOK (Jack Dec 12 9:07 AM CT "please learn from bad exits"): the sell's
+                                    # hindsight goes back to the trader (aitrader.exit_book), not only to a day-end log
+                                    self.exit_reviews.append({"mint": m, "symbol": r.get("symbol"), "t": now,
+                                                              "pnl_pct": r.get("pnl_pct"), "exit_why": r.get("exit_why"),
+                                                              "hi": r["ax_hi"], "lo": r["ax_lo"], "at30": round(xp, 1)})
         self._log_day(now)
         self._persist(now)
 

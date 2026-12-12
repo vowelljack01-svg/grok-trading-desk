@@ -32,6 +32,8 @@ BUG_CLASSES = {
     "a heuristic rug close flag or an out-of-window event set a label, and 3 early quotes then 27 min unseen read as neither (ChatGPT 04:31Z)": [("tests.test_pipeline", "test_label_is_exit_invariant_and_needs_coverage")],
     "quoted curve converted with impossible reserves (millions of SOL) would book fake prices/flow": [("tests.test_regressions", "test_quoted_curve_with_impossible_reserves_is_skipped")],
     "pump.fun curves quoted in WBTC/USDC read as empty trades, so no live tape and rug-blocked (ECASH +172%)": [("tests.test_regressions", "test_pump_curve_quoted_in_wbtc_gets_a_live_tape")],
+    "fresh migration pool buy filled at a stale quote 1.6x the new pool, floor -40% in 2 s (NOSWAPS)": [("tests.test_regressions", "test_fresh_migration_pool_buy_fills_at_the_pool_price")],
+    "sells never learned from what the coin did after (Jack 'learn from bad exits', NOSWAPS)": [("tests.test_regressions", "test_exit_book_grades_sells_and_feeds_the_judge")],
     "curve buy filled at a stale quote far above the live curve price, instant fake floor loss (QUANTA)": [("tests.test_regressions", "test_curve_buy_fills_at_the_live_curve_price_below_a_stale_quote")],
     "held spike buys silently dropped on every deploy (in-memory only) and at the 30-min expiry": [("tests.test_spike_wait", "test_spike_wait_survives_a_restart_and_buys_at_expiry")],
     "raw scan straight to a buy (worst entry path: +50% 16%/9% vs watch_entry 36%/27%)": [("tests.test_pipeline", "test_raw_scan_buy_becomes_a_watch_and_buys_on_the_relook")],
@@ -403,3 +405,46 @@ def test_stale_watch40_tag_never_makes_a_fresh_ai_buy_skip_the_final_check(desk,
     p = ai.state["open"][COIN["mint"]]
     assert ai.client.calls[1]["model"] == "claude-sonnet-5-5" and p["src"]["final"]["action"] == "BUY"
     assert "watch40" not in p["src"] and p["src"]["prev_watch40"] == 42 and "reasons_loose" not in p["src"]
+
+
+def test_fresh_migration_pool_buy_fills_at_the_pool_price(desk, monkeypatch):
+    """NOSWAPS Dec 12 15:02Z: graduated 1.4 min earlier, quote 1.6x the fresh PumpSwap pool, floor -40% in 2 s while the
+    coin then ran +312%. A fresh migration pool backed by 2+ swaps fills at the pool; an old pool keeps the 0.8x guard."""
+    import collections, time as _t
+    from tests.test_aitrader import _ai, TOK
+    def mk(age):
+        led = type("L", (), {})()
+        now = _t.time()
+        led.mints = {"AIm1nt": {"px": 0.0064, "last": now,
+                                "flow": collections.deque([(now - 3, True, 1.0, "w1"), (now - 2, False, 2.0, "w2")])}}
+        led.pos = {}
+        desk.smart = type("S", (), {"led": led, "sol_usd": 100.0})()
+        ai = _ai(desk, monkeypatch, [])
+        return ai, ai.open(dict(TOK, stage="graduated", pair_age_min=age, price_usd=1.0), 4, "flip", "t")
+    ai, p = mk(1.4)
+    assert p and abs(ai.state["open"]["AIm1nt"]["entry_px"] / 0.64 - 1) < 0.01
+    ai.state["open"].clear(); ai._save()
+    ai, p = mk(600.0)     # old graduated pool: 0.64x is outside the 0.8x band -> the quote stands (Jimothy guard)
+    assert p and abs(ai.state["open"]["AIm1nt"]["entry_px"] - 1.0) < 1e-9
+
+
+def test_exit_book_grades_sells_and_feeds_the_judge(desk, monkeypatch):
+    """Jack Dec 12 9:07 AM CT 'learn from bad exits': each sell's 30-min after path is booked (sold_early / good_sell),
+    the judge sees both lists, a sold-early sell gets an exit lesson, and voided closes are never booked."""
+    from tests.test_aitrader import _ai
+    ai = _ai(desk, monkeypatch, [])
+    ai.state["closed"] = [{"id": "A1", "mint": "MA", "symbol": "RUN", "held_min": 1.0, "plan": "flip", "why": "w"},
+                          {"id": "B1", "mint": "MB", "symbol": "DUMP", "held_min": 2.0},
+                          {"id": "AI-NOSWAPS-Y7kH-1797087722", "mint": "MC", "symbol": "NOSWAPS"}]
+    rv = ai.follow.exit_reviews
+    rv.append({"mint": "MA", "symbol": "RUN", "pnl_pct": -12.0, "exit_why": "AI sell: 30s sellers", "hi": 85.0, "lo": -3.0, "at30": 60.0})
+    rv.append({"mint": "MB", "symbol": "DUMP", "pnl_pct": -10.0, "exit_why": "AI sell", "hi": 2.0, "lo": -45.0, "at30": -40.0})
+    rv.append({"mint": "MC", "symbol": "NOSWAPS", "pnl_pct": -40.0, "exit_why": "floor", "hi": 300.0, "lo": 0.0, "at30": 250.0})
+    ai.learn_todo.clear()
+    ai._exit_book_drain()
+    kinds = [(e["symbol"], e["kind"]) for e in ai.state["exit_book"]]
+    assert kinds == [("RUN", "sold_early"), ("DUMP", "good_sell")]
+    note = ai.exit_book_note()
+    assert note["sold_too_early"][0].startswith("RUN") and note["good_sells"][0].startswith("DUMP")
+    les = [j for j in ai.learn_todo if j[0] == "lesson"]
+    assert len(les) == 1 and les[0][1]["symbol"] == "RUN" and les[0][1]["after_our_sell"]["best_pct_vs_exit_30m"] == 85.0
