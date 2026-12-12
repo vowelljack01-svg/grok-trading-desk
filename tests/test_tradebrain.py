@@ -112,9 +112,11 @@ def test_force_live_brain_buy_and_board(tmp_path):
     try:
         r = tb.read(_synth(1)[0]["bf"], "pre")
         assert r["status"] == "live" and r["earned"] == m["status"]   # force_live acts now, evidence still reported
-        assert tb.brain_buy(dict(r, rank="top10", ev_pct=2.0)) == 8
-        assert tb.brain_buy(dict(r, rank="top20", ev_pct=1.0)) == 5
-        assert tb.brain_buy(dict(r, rank="top10", ev_pct=-1.0)) is None
+        assert tb.brain_buy(dict(r, rank="top10", ev_pct=2.0)) == 6
+        assert tb.brain_buy(dict(r, rank="top20", ev_pct=1.0)) == 4
+        assert tb.brain_buy(dict(r, rank="top10", ev_pct=-1.0, edge_pct=-2.0)) is None
+        assert tb.brain_buy(dict(r, rank="top10", ev_pct=-9.0, edge_pct=8.0, p_take=0.25, p_floor=0.03)) == 6   # edge, not sign
+        assert tb.brain_buy(dict(r, rank="top10", ev_pct=-9.0, edge_pct=8.0, p_take=0.1, p_floor=0.3)) is None
         assert tb.brain_buy(dict(r, rank="upper", ev_pct=3.0)) is None
         assert tb.brain_buy(dict(r, status="shadow", rank="top10", ev_pct=3.0)) is None
     finally:

@@ -47,7 +47,7 @@ DEFAULTS = {"on": True, "refit_h": 1.0, "first_delay_s": 300.0, "days": 7.0, "ma
             # experiment"): force_live acts on every read now (note to the AI, conviction sizing, brain buys) while the
             # evidence status is still earned and reported next to it ("earned"). Off = back to evidence-gated.
             "force_live": True, "boot_from_calls": True, "brain_buy": True, "brain_buy_ranks": ["top10", "top20"],
-            "brain_buy_size_pct": {"top10": 8, "top20": 5}}
+            "brain_buy_size_pct": {"top10": 6, "top20": 4}}
 CFG = dict(DEFAULTS)
 MISSING = -999.0
 STATE = {"m": None}
@@ -290,6 +290,7 @@ def fit_all(rows, c):
         imp = gbt.importance(mt, list(names))
         out["models"][var] = {"names": list(names), "take": mt, "floor": mf, "cal_take": cal_t, "cal_floor": cal_f,
                               "ev_cuts": [pall[int(len(pall) * q)] for q in (0.3, 0.6, 0.8, 0.9)] if pall else [],
+                              "ev_raw_mean": round(sum(pall) / len(pall), 3) if pall else None,
                               "top_feats": sorted(imp.items(), key=lambda kv: -kv[1])[:12]}
         out["eval"][var] = {"halves": halves, "vs_ai": vs_ai}
     out["status"], out["why"] = decide(out["eval"])
@@ -356,7 +357,9 @@ def read(f, var="pre"):
     rank = ("top10" if len(cuts) > 3 and ev_raw >= cuts[3] else "top20" if len(cuts) > 2 and ev_raw >= cuts[2]
             else "upper" if len(cuts) > 1 and ev_raw >= cuts[1] else "lower" if cuts and ev_raw >= cuts[0] else "bottom30")
     st = "live" if CFG.get("force_live") else m.get("status")
-    return {"p_take": round(pt, 3), "p_floor": round(pf, 3), "ev_pct": round(ev, 2), "rank": rank, "status": st,
+    em = mm.get("ev_raw_mean")
+    edge = round(ev_raw - em, 2) if em is not None else None   # vs the average recent look, same yardstick
+    return {"p_take": round(pt, 3), "p_floor": round(pf, 3), "ev_pct": round(ev, 2), "edge_pct": edge, "rank": rank, "status": st,
             "earned": m.get("status"), "boot": bool(m.get("boot_n"))}
 
 
@@ -364,7 +367,11 @@ def brain_buy(r, c=None):
     """BRAIN BUY: the AI said WATCH/SKIP but the brain's read is strong with positive expected profit -> the brain's own
     small buy (size % by rank), tagged src.brain_buy and reported separately. None = no buy. Rug screens ran before the ask."""
     c = {**CFG, **(c or {})}
-    if not r or r.get("status") != "live" or not c.get("brain_buy") or (r.get("ev_pct") or 0) <= 0:
+    if not r or r.get("status") != "live" or not c.get("brain_buy"):
+        return None
+    # Positive EV outright, or (while the yardstick is still the call book's harsh 2 h path, where even good calls average
+    # negative) a clear edge over the average look with the run more likely than the dump.
+    if not ((r.get("ev_pct") or 0) > 0 or ((r.get("edge_pct") or 0) > 0 and r.get("p_take", 0) > r.get("p_floor", 1))):
         return None
     if r.get("rank") not in (c.get("brain_buy_ranks") or []):
         return None
@@ -386,8 +393,10 @@ def note(r, m=None):
     base = m.get("base_take")
     return (f"OUR LEARNED BRAIN (our own model, trained on {m.get('n')} of our past calls and looks, graded on ones it never saw): "
             f"odds this goes +20% before -35% in 30 min = {r['p_take'] * 100:.0f}% (average look "
-            f"{(base or 0) * 100:.0f}%); odds of -35% first = {r['p_floor'] * 100:.0f}%; expected after costs "
-            f"{r['ev_pct']:+.1f}%; this look ranks {r['rank']} of recent looks. Use it to build conviction: a strong read is "
+            f"{(base or 0) * 100:.0f}%); odds of -35% first = {r['p_floor'] * 100:.0f}% (average {(m.get('base_floor') or 0) * 100:.0f}%); "
+            f"edge vs the average look {(r.get('edge_pct') or 0):+.1f} pts; this look ranks {r['rank']} of recent looks. "
+            "(The brain's absolute EV still runs low while it learns from a harsh 2-hour yardstick; judge it by the odds "
+            "and the rank, not the sign.) Use it to build conviction: a strong read is "
             "a reason to buy with size, a weak read is a reason for a smaller size or a sharper entry, not fear. Your read of "
             "the picture, name, story and X still counts; say where you disagree with the brain and why.")
 
