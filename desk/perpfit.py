@@ -35,7 +35,8 @@ import urllib.parse
 
 log = logging.getLogger("desk.perpfit")
 
-FLAG = "perpfit_dec12_v4b"   # v4b: drawdown in close order (ChatGPT #8 review)
+FLAG = "perpfit_dec12_v4c"   # v4c: 429s no longer cut a coin's history short
+# v4b   # v4b: drawdown in close order (ChatGPT #8 review)
 # v4   # v4: fades + daily momentum on 240 days (v3b: breakouts red in H1 everywhere)
 # v3b   # v3: 240 days, every liquid perp, regime/time/size breakdown of the live set
 # v2   # v2: neighbours of the wide exit, real Coinbase leverage caps, break4+donch24 combined
@@ -372,14 +373,22 @@ def grade(trades, t0, t1):
 def fetch(get, pid, days=DAYS):
     now = int(time.time())
     end, start0, bars = now - now % 900, now - days * 86400, {}
+    empties = 0
     while end > start0:
         st = max(start0, end - 340 * 900)
         q = {"start": st, "end": end, "granularity": "FIFTEEN_MINUTE"}
-        try:
-            r = get(f"{BASE}/market/products/{pid}/candles?{urllib.parse.urlencode(q)}")
-        except Exception as e:
-            log.info("PERPFIT_FETCH_FAIL %s", json.dumps({"pid": pid, "err": str(e)[:80]}))
-            r = {}
+        # RETRY (Dec 12): a 429 used to look like "no older data" and silently cut the history (ETH 7k of 23k bars),
+        # so every run graded a different data set. Retry with backoff; only 3 empty pages in a row end a coin.
+        r = None
+        for k in range(6):
+            try:
+                r = get(f"{BASE}/market/products/{pid}/candles?{urllib.parse.urlencode(q)}")
+                break
+            except Exception as e:
+                log.info("PERPFIT_FETCH_FAIL %s", json.dumps({"pid": pid, "err": str(e)[:80], "try": k}))
+                time.sleep(1.5 * (k + 1))
+        if r is None:
+            raise RuntimeError(f"candles for {pid} failed 6 times")
         c = (r or {}).get("candles") or []
         for x in c:
             try:
@@ -389,8 +398,9 @@ def fetch(get, pid, days=DAYS):
             except (KeyError, TypeError, ValueError):
                 continue
         end = st
-        time.sleep(0.3)   # 4 coins in parallel -> ~8 requests/s, under Coinbase's public limit
-        if not c and bars:
+        time.sleep(0.45)   # 4 coins in parallel -> ~8 requests/s, under Coinbase's public limit
+        empties = 0 if c else empties + 1
+        if empties >= 3 and bars:
             break
     return sorted(bars.values())
 
