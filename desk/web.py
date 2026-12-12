@@ -369,7 +369,8 @@ def make_handler(desk):
                         default=str), 30.0))
                 if path == "/api/tradebrain":   # the AI trader's own learned brain: status, unseen-look grades, daily scorecard
                     from . import tradebrain
-                    return self._send(200, _cached("tradebrain", lambda: json.dumps(tradebrain.summary(), default=str), 60.0))
+                    return self._send(200, _cached("tradebrain", lambda: json.dumps(tradebrain.summary(
+                        list(((getattr(getattr(desk, "aitrader", None), "state", None) or {}).get("closed") or []))), default=str), 60.0))
                 if path == "/api/iq":
                     from . import iq
                     return self._send(200, _cached("iq", lambda: json.dumps(iq.build(desk), default=str), 60.0))

@@ -2615,6 +2615,25 @@ class AITrader:
             self._pipe("scan_watch")
             out = dict(out, action="WATCH",
                        watch_for=str(out.get("watch_for") or "") or ("the same setup still there on a re-look: " + str(out.get("setup") or "")[:140]))
+        try:   # BRAIN BUY (Jack Dec 12 9:32 PM CT "Let it go right now ... Let it work ... It's paper"): the AI passed but our
+            # learned brain reads a strong look with positive expected profit -> the brain buys it itself (size by rank),
+            # tagged src.brain_buy and reported apart. Rug screens already ran before the ask; manual/desk calls untouched.
+            from . import tradebrain
+            bb_ = (tradebrain.brain_buy(tb_post_ or tb_pre_, (self.desk.cfg or {}).get("trade_brain"))
+                   if out.get("action") in ("WATCH", "SKIP") and (tok.get("_src") or {}).get("signal") not in ("manual", "desk_call")
+                   else None)
+            if bb_:
+                r_ = tb_post_ or tb_pre_
+                out = dict(out, action="BUY", mode="flip", size_pct=bb_,
+                           setup=("BRAIN BUY: our model reads +20%%-first %.0f%%, -35%%-first %.0f%%, EV %+.1f%% (%s). AI said %s: %s"
+                                  % (r_["p_take"] * 100, r_["p_floor"] * 100, r_["ev_pct"], r_["rank"], out.get("action"),
+                                     str(out.get("reason") or "")[:100])))
+                if isinstance(tok.get("_src"), dict):
+                    tok["_src"]["brain_buy"] = r_["rank"]
+                log.info("AI_BRAIN_BUY %s", json.dumps({"symbol": tok.get("symbol"), "mint": m_, "read": r_, "size_pct": bb_}))
+                self._pipe("brain_buy")
+        except Exception:
+            log.exception("brain buy failed")
         watching = m_ in self.state["watch"]
         if out.get("action") == "WATCH":
             with self.lock:
@@ -2714,7 +2733,8 @@ class AITrader:
         min_v_ = int(fl_.get("min_value", 50))
         if (tok.get("_src") or {}).get("watch35"):
             min_v_ = min(min_v_, int(self.cfg.get("watch35_min", 35)))   # the buyers-led maybe (src.watch35) above
-        if not manual_ and (val_ < min_v_
+        brain_ = bool((tok.get("_src") or {}).get("brain_buy"))   # a brain buy stands on the model's read, not the AI's value
+        if not manual_ and not brain_ and (val_ < min_v_
                             or (self.cfg.get("need_setup", True) and not str(out.get("setup") or "").strip())):
             # NO GAMBLES (Jack 8:29 AM CT): every buy, not only fresh ones, needs the AI's own value 50+ and a named setup.
             # CONVICTION FIRST (Jack Dec 10 8:16 AM CT "why is the bot buying coins that are 1 and 2 minutes old, 2,000
@@ -2938,7 +2958,8 @@ class AITrader:
         tok["_reoffer"] = int(reoffer)
         fc_ = self.cfg.get("final_check") or {}
         content_ = locals().get("content_")
-        if fc_.get("on", True) and not manual_ and content_ is not None and os.environ.get("ANTHROPIC_API_KEY"):
+        if (fc_.get("on", True) and not manual_ and content_ is not None and os.environ.get("ANTHROPIC_API_KEY")
+                and not (tok.get("_src") or {}).get("brain_buy")):
             # FINAL CHECK (Jack Dec 11 6:37 PM CT): every buy Haiku clears is re-asked once on Sonnet 5.5 with the same
             # picture + snapshot. Sonnet BUY = buy (its value/p_take logged); anything else = WATCH (the coin stays watched
             # and re-looks). Graded: Sonnet-vetoed coins vs Sonnet-confirmed buys in $ (CALL_FOLLOW fates), both halves.
@@ -2987,7 +3008,8 @@ class AITrader:
         try:   # CONVICTION SIZING from the trade brain (live status only: proven better than the AI's own odds). Strong reads
             # size up, weak reads size down; never a block. Graded: net $ by src.tbrain.post.rank, both halves.
             from . import tradebrain
-            tm_ = tradebrain.size_mult(tb_post_ or tb_pre_, (self.desk.cfg or {}).get("trade_brain"))
+            tm_ = (1.0 if (tok.get("_src") or {}).get("brain_buy")   # brain buys are already sized by the brain's rank
+                   else tradebrain.size_mult(tb_post_ or tb_pre_, (self.desk.cfg or {}).get("trade_brain")))
             if tm_ != 1.0:
                 sp0_ = size_pct
                 size_pct = max(1, min(int(self.cfg["max_size_pct"]), int(round(size_pct * tm_))))

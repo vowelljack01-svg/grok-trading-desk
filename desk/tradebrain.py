@@ -40,9 +40,15 @@ import time
 
 log = logging.getLogger("desk.tradebrain")
 
-DEFAULTS = {"on": True, "refit_h": 2.0, "first_delay_s": 300.0, "days": 7.0, "max_rows": 12000, "min_rows": 300,
+DEFAULTS = {"on": True, "refit_h": 1.0, "first_delay_s": 300.0, "days": 7.0, "max_rows": 12000, "min_rows": 300,
             "cost_pct": 4.8, "up": 20.0, "dn": -35.0, "n_trees": 120, "depth": 3, "lr": 0.06,
-            "size_tilt": True, "tilt_max": 1.5, "tilt_min": 0.6, "level": 0.90}
+            "size_tilt": True, "tilt_max": 1.5, "tilt_min": 0.6, "level": 0.90,
+            # LET IT WORK (Jack Dec 12 9:32 PM CT: "Let it go right now. Don't let it just watch ... It's paper. We have to
+            # experiment"): force_live acts on every read now (note to the AI, conviction sizing, brain buys) while the
+            # evidence status is still earned and reported next to it ("earned"). Off = back to evidence-gated.
+            "force_live": True, "boot_from_calls": True, "brain_buy": True, "brain_buy_ranks": ["top10", "top20"],
+            "brain_buy_size_pct": {"top10": 8, "top20": 5}}
+CFG = dict(DEFAULTS)
 MISSING = -999.0
 STATE = {"m": None}
 _LOCK = threading.Lock()
@@ -346,7 +352,20 @@ def read(f, var="pre"):
     ev_raw = 20 * pt - 35 * pf
     rank = ("top10" if len(cuts) > 3 and ev_raw >= cuts[3] else "top20" if len(cuts) > 2 and ev_raw >= cuts[2]
             else "upper" if len(cuts) > 1 and ev_raw >= cuts[1] else "lower" if cuts and ev_raw >= cuts[0] else "bottom30")
-    return {"p_take": round(pt, 3), "p_floor": round(pf, 3), "ev_pct": round(ev, 2), "rank": rank, "status": m.get("status")}
+    st = "live" if CFG.get("force_live") else m.get("status")
+    return {"p_take": round(pt, 3), "p_floor": round(pf, 3), "ev_pct": round(ev, 2), "rank": rank, "status": st,
+            "earned": m.get("status"), "boot": bool(m.get("boot_n"))}
+
+
+def brain_buy(r, c=None):
+    """BRAIN BUY: the AI said WATCH/SKIP but the brain's read is strong with positive expected profit -> the brain's own
+    small buy (size % by rank), tagged src.brain_buy and reported separately. None = no buy. Rug screens ran before the ask."""
+    c = {**CFG, **(c or {})}
+    if not r or r.get("status") != "live" or not c.get("brain_buy") or (r.get("ev_pct") or 0) <= 0:
+        return None
+    if r.get("rank") not in (c.get("brain_buy_ranks") or []):
+        return None
+    return int((c.get("brain_buy_size_pct") or {}).get(r["rank"], 4))
 
 
 def status():
@@ -362,7 +381,7 @@ def note(r, m=None):
     with _LOCK:
         m = m or STATE.get("m") or {}
     base = m.get("base_take")
-    return (f"OUR LEARNED BRAIN (our own model, trained on {m.get('n')} of our past looks, graded on looks it never saw): "
+    return (f"OUR LEARNED BRAIN (our own model, trained on {m.get('n')} of our past calls and looks, graded on ones it never saw): "
             f"odds this goes +20% before -35% in 30 min = {r['p_take'] * 100:.0f}% (average look "
             f"{(base or 0) * 100:.0f}%); odds of -35% first = {r['p_floor'] * 100:.0f}%; expected after costs "
             f"{r['ev_pct']:+.1f}%; this look ranks {r['rank']} of recent looks. Use it to build conviction: a strong read is "
@@ -372,7 +391,7 @@ def note(r, m=None):
 
 def size_mult(r, c=None):
     """Conviction sizing (live status only): strong reads size up, weak reads size down, never zero."""
-    c = {**DEFAULTS, **(c or {})}
+    c = {**CFG, **(c or {})}
     if not r or r.get("status") != "live" or not c.get("size_tilt"):
         return 1.0
     return {"top10": c["tilt_max"], "top20": 1.3, "upper": 1.1, "lower": 0.85, "bottom30": c["tilt_min"]}.get(r["rank"], 1.0)
@@ -407,6 +426,42 @@ def load_rows(db, days, max_rows):
                     "tb_pre": fe.get("tb_pre"), "tb_post": fe.get("tb_post")})
     out.sort(key=lambda r: r["t"])
     return out[-int(max_rows):]
+
+
+def boot_rows(db, days, c=None):
+    """BOOTSTRAP from the call book (every followed call since Dec 11, with its call-time facts and 2 h path) so the brain
+    can work before its own looks pile up. Horizon is the call book's 2 h, not 30 min: take = +20% and never -35%,
+    floor = -35% and never +20%, both hit = left out (order unknown), else neither with the end move. Only the facts the
+    call book has (pool, volume, moves, flow, holders, tells, call score, the AI's first answer); the rest stay missing.
+    Rows are marked boot and dropped as soon as the brain's own labelled looks are enough."""
+    c = {**CFG, **(c or {})}
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - days * 86400))
+    out = []
+    for r in db.query("SELECT data FROM call_book WHERE ts >= ? ORDER BY id ASC", (since,)):
+        try:
+            d = json.loads(r["data"])
+        except (TypeError, ValueError):
+            continue
+        hi, lo = _f(d.get("peak_pct")), _f(d.get("low_pct"))
+        fe = d.get("feat") if isinstance(d.get("feat"), dict) else {}
+        t0 = _f(d.get("t0")) or _f(fe.get("called_ts"))
+        if hi is None or lo is None or not t0 or not fe:
+            continue
+        up, dn = hi >= c["up"], lo <= c["dn"]
+        if up and dn:
+            continue
+        lab = "take" if up else "floor" if dn else "neither"
+        tok = dict(fe, _src={"call_score": fe.get("call_score")})
+        ai = d.get("ai") if isinstance(d.get("ai"), dict) else {}
+        out_ = None
+        if ai.get("action"):
+            out_ = {"action": str(ai.get("action")).upper(), "value": ai.get("value"), "meme_score": ai.get("meme"),
+                    "story_score": ai.get("story")}
+        bf = features(tok, None, out_, now=t0)
+        out.append({"t": t0, "label": lab, "end_pct": d.get("end_pct"), "bf": bf, "ai_p_take": None,
+                    "ai_buy": bool(d.get("bought")), "boot": True})
+    out.sort(key=lambda r: r["t"])
+    return out
 
 
 def _ct_day(ts):
@@ -447,6 +502,18 @@ def refit(desk, cfg=None):
     c = {**DEFAULTS, **(cfg or {})}
     rows = load_rows(desk.db, c["days"], c["max_rows"])
     day = daily(rows, c)
+    boot_n = 0
+    if len(rows) < int(c["min_rows"]) * 3 and c.get("boot_from_calls"):
+        try:
+            br = boot_rows(desk.db, c["days"], c)
+        except Exception:
+            log.exception("trade brain boot rows failed")
+            br = []
+        if br:
+            t_own = rows[0]["t"] if rows else float("inf")
+            br = [r for r in br if r["t"] < t_own]   # call book first, our own looks after: time order holds
+            boot_n = len(br)
+            rows = (br + rows)[-int(c["max_rows"]):]
     if len(rows) < int(c["min_rows"]):
         log.info("TRADEBRAIN_FIT %s", json.dumps({"skipped": "collecting", "rows": len(rows), "need": c["min_rows"], "daily": day}))
         with _LOCK:
@@ -457,6 +524,7 @@ def refit(desk, cfg=None):
     t0 = time.time()
     m = fit_isolated(rows, c)
     m["daily"] = day
+    m["boot_n"] = boot_n
     m["fit_s"] = round(time.time() - t0, 1)
     with _LOCK:
         prev = STATE.get("m")
@@ -465,22 +533,57 @@ def refit(desk, cfg=None):
         desk.db.set_meta("trade_brain", m)
     except Exception:
         log.exception("trade brain save failed")
-    log.info("TRADEBRAIN_FIT %s", json.dumps({"n": m["n"], "status": m["status"], "was": (prev or {}).get("status"), "why": m["why"],
+    log.info("TRADEBRAIN_FIT %s", json.dumps({"n": m["n"], "boot_n": boot_n, "force_live": bool(c.get("force_live")), "status": m["status"], "was": (prev or {}).get("status"), "why": m["why"],
                                               "base_take": m["base_take"], "base_floor": m["base_floor"], "eval": m["eval"],
                                               "top_feats": {v: m["models"][v]["top_feats"][:8] for v in m["models"]},
                                               "fit_s": m["fit_s"]}, default=str))
     log.info("TRADEBRAIN_DAY %s", json.dumps(day, default=str))
+    try:
+        ai = getattr(desk, "aitrader", None)
+        log.info("TRADEBRAIN_BOARD %s", json.dumps(board(list((getattr(ai, "state", None) or {}).get("closed") or [])), default=str))
+    except Exception:
+        log.exception("trade brain board failed")
     return m
 
 
-def summary():
+def board(closed):
+    """Brain trades reported apart (Jack: tag them, report separately), per CT day: the brain's own buys, buys it sized up,
+    buys it sized down, and AI buys it read but did not touch. Net $ with rugs at -99%."""
+    out = {}
+    for r in closed or []:
+        s_ = r.get("src") or {}
+        if not s_.get("tbrain") and not s_.get("brain_buy"):
+            continue
+        try:
+            import datetime as dt
+            from zoneinfo import ZoneInfo
+            d = dt.datetime.fromisoformat(str(r.get("closed_at")).replace("Z", "+00:00")).astimezone(ZoneInfo("America/Chicago")).strftime("%Y-%m-%d")
+        except Exception:
+            d = str(r.get("closed_at") or "")[:10]
+        sz = s_.get("tbrain_size") or []
+        g = ("brain_buy" if s_.get("brain_buy") else "sized_up" if len(sz) == 2 and sz[1] > sz[0]
+             else "sized_down" if len(sz) == 2 and sz[1] < sz[0] else "read_only")
+        pnl = _f(r.get("pnl_usd_rug99") if r.get("rug") else r.get("pnl_usd")) or 0.0
+        b = out.setdefault(d, {}).setdefault(g, {"n": 0, "wins": 0, "net_usd": 0.0})
+        b["n"] += 1
+        b["wins"] += int(pnl > 0)
+        b["net_usd"] = round(b["net_usd"] + pnl, 2)
+    for d in out.values():
+        for b in d.values():
+            b["per_trade"] = round(b["net_usd"] / b["n"], 2) if b["n"] else None
+    return dict(sorted(out.items())[-7:])
+
+
+def summary(closed=None):
     with _LOCK:
         m = STATE.get("m")
     if not m:
         return {"status": "none", "note": "collecting looks; first fit after enough labelled looks"}
-    return {"status": m.get("status"), "why": m.get("why"), "n": m.get("n"), "fit_at": m.get("fit_at"), "fit_s": m.get("fit_s"),
+    return {"status": "live" if CFG.get("force_live") else m.get("status"), "earned": m.get("status"),
+            "force_live": bool(CFG.get("force_live")), "boot_n": m.get("boot_n"), "why": m.get("why"), "n": m.get("n"), "fit_at": m.get("fit_at"), "fit_s": m.get("fit_s"),
             "base_take": m.get("base_take"), "base_floor": m.get("base_floor"), "eval": m.get("eval"), "daily": m.get("daily"),
-            "top_feats": {v: mm.get("top_feats") for v, mm in (m.get("models") or {}).items()}}
+            "top_feats": {v: mm.get("top_feats") for v, mm in (m.get("models") or {}).items()},
+            "board": board(closed) if closed is not None else None}
 
 
 def load(desk):
@@ -495,12 +598,13 @@ def load(desk):
 
 def start(desk, cfg=None):
     c = {**DEFAULTS, **(cfg or {})}
+    CFG.update(c)
     if not c.get("on", True):
         return None
     load(desk)
 
     def loop():
-        time.sleep(float(c["first_delay_s"]))
+        time.sleep(float(c["first_delay_s"]) if STATE.get("m") else 20.0)   # no model yet: fit right away
         while True:
             try:
                 refit(desk, c)

@@ -104,3 +104,40 @@ def test_daily_grades_live_reads_against_the_ai():
 def test_isolated_fit_runs_in_a_child_process():
     m = tb.fit_isolated(_synth(400), {"n_trees": 10})
     assert m["n"] == 400 and set(m["models"]) == {"pre", "post"}
+
+
+def test_force_live_brain_buy_and_board(tmp_path):
+    m = tb.fit_all(_synth(600), {"n_trees": 20})
+    tb.STATE["m"] = m
+    try:
+        r = tb.read(_synth(1)[0]["bf"], "pre")
+        assert r["status"] == "live" and r["earned"] == m["status"]   # force_live acts now, evidence still reported
+        assert tb.brain_buy(dict(r, rank="top10", ev_pct=2.0)) == 8
+        assert tb.brain_buy(dict(r, rank="top20", ev_pct=1.0)) == 5
+        assert tb.brain_buy(dict(r, rank="top10", ev_pct=-1.0)) is None
+        assert tb.brain_buy(dict(r, rank="upper", ev_pct=3.0)) is None
+        assert tb.brain_buy(dict(r, status="shadow", rank="top10", ev_pct=3.0)) is None
+    finally:
+        tb.STATE["m"] = None
+    closed = [{"closed_at": "2026-12-12T15:00:00Z", "pnl_usd": 3.0, "src": {"brain_buy": "top10"}},
+              {"closed_at": "2026-12-12T15:00:00Z", "pnl_usd": 1.0, "rug": True, "pnl_usd_rug99": -9.0,
+               "src": {"tbrain": {"pre": {}}, "tbrain_size": [8, 12]}},
+              {"closed_at": "2026-12-12T15:00:00Z", "pnl_usd": 1.0, "src": {}}]
+    b = tb.board(closed)["2026-12-12"]
+    assert b["brain_buy"] == {"n": 1, "wins": 1, "net_usd": 3.0, "per_trade": 3.0}
+    assert b["sized_up"]["net_usd"] == -9.0 and "read_only" not in b
+
+
+def test_boot_rows_from_call_book(tmp_path):
+    import json, time
+    db = DB(sqlite_path=str(tmp_path / "b.sqlite3"))
+    now = time.time()
+    for i, (hi, lo) in enumerate([(30, -10), (5, -50), (10, -5), (40, -60)]):
+        db.insert("call_book", {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 3600 + i)), "mint": f"m{i}",
+                                "symbol": "S", "verdict": "x", "data": json.dumps({
+                                    "t0": now - 3600 + i, "peak_pct": hi, "low_pct": lo, "end_pct": 2.0, "bought": i == 0,
+                                    "ai": {"action": "watch", "value": 40},
+                                    "feat": {"mcap": 9000, "liq_usd": 5000, "vol_5m": 900, "stage": "bonding_curve", "call_score": 55}})})
+    rows = tb.boot_rows(db, 2)
+    assert [r["label"] for r in rows] == ["take", "floor", "neither"]   # both-hit left out
+    assert rows[0]["boot"] and rows[0]["bf"]["call_score"] == 55 and rows[0]["bf"]["ai_watch"] == 1.0 and rows[0]["ai_buy"]
