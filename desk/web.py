@@ -342,6 +342,10 @@ def make_handler(desk):
                     return self._send(200, json.dumps(wakes.api(after)))
                 if path == "/full":
                     return self._send(200, PAGE, "text/html; charset=utf-8")
+                if path == "/api/reconcile":   # wallet books vs ledger, gross vs costs, entry edge (desk/reconcile.py)
+                    ai = getattr(desk, "aitrader", None)
+                    return self._send(200, _cached("reconcile", lambda: json.dumps(
+                        ai.reconcile_log(force=True) if ai is not None else {}, default=str), 60.0))
                 if path == "/api/ai_trades":   # read-only AI book for Grok's per-trade studies (Grok #8 Dec 10 01:51Z)
                     ai = getattr(desk, "aitrader", None)
                     st = getattr(ai, "state", None) or {}

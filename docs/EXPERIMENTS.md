@@ -1,0 +1,89 @@
+# Experiment log (meme AI trader)
+
+The persistent record Jack asked for on Dec 12 (7:10 PM CT, "Trading Bot Improvement Master Prompt"). Each entry has the
+hypothesis, how it was tested, the pass/fail rule set BEFORE the test, the result, and what it taught. Failed experiments
+stay here so nobody re-runs them. Newest milestone first. Paper only: nothing here authorizes live orders.
+
+---
+
+## Milestone 1 (Dec 12): baseline audit, break-even attribution, reconciliation + entry-path instrumentation
+
+### Data and method
+- Source: every `AI_CLOSE` line in Railway logs, Dec 9 16:46Z to Dec 11 20:43Z (no closes after that by Dec 12 01:12Z).
+  458 lines, 455 unique ids (3 logged twice), 5 known fake prints voided (+$480.87 fake), 450 real closes.
+- Costs: the paper fills charge 1.5% slippage + 1% fee on each side (`ai_trader.slippage_pct/fee_pct`). The cost of each
+  close is computed exactly from its booked size and proceeds (`desk/reconcile.py:costs_of`), 4.89% for a flat round trip.
+- These are modeled costs, not measured on real fills (paper only). Wallet cash is not in any log, so the balance check
+  could not be run from logs; that is what `AI_RECONCILE` now does every 30 min inside the bot.
+
+### Where the money went (450 closes, $7,561 bought)
+| | $ | per trade |
+|---|---|---|
+| Net booked | -592.76 | -1.32 (38% won) |
+| Modeled costs (both sides) | -369.52 | -0.82 |
+| Gross price move before costs | -223.24 | -0.50 (-2.95% of size) |
+| With rugs at -99% on what was still held | -922.63 | |
+
+By CT day: Dec 9 -$220.09 (147), Dec 10 -$297.80 (208), Dec 11 -$74.87 (95). It never broke even; it lost every day.
+
+By the best price a trade reached after the buy (`high_pct`, the bot's own marks):
+| best after buy | n | net $ | gross $ | won |
+|---|---|---|---|---|
+| under +3% ("dead on entry") | 140 | -524.41 | -404.54 | 1% |
+| +3 to +15% | 151 | -278.43 | -156.44 | 26% |
+| +15 to +50% | 137 | +145.81 | +255.65 | 82% |
+| +50% or more | 22 | +64.27 | +82.09 | 82% |
+
+By exit: AI sells -$410 (213, 23% won), rug floor -$123 (12), cuts -$113 (32), catastrophe floor -$52 (9), rug dump -$52
+(25); first green +$103 (36, all won), runner trail +$52 (86), push fading +$7 (26).
+
+Ledger arithmetic: 198 closes carry entry/exit prices. Re-pricing them from those prices and the cost model matches the
+booked P&L within $0.50 on 170; the 28 others are explained by earlier trims or moon-bag stake sales at other prices.
+No booking bug found in the rows. 252 closes (56%, Dec 9-10) have no prices and can't be re-checked.
+
+### Top 3 evidenced bottlenecks
+1. **Entries have no measured edge.** Gross is negative before any cost (-2.95%/trade), and 31% of buys never get above
+   +3% (-$524 net, 88% of the total loss). 13 entry features split into quartiles (5m/1h change, 30s and 5m net SOL and
+   buy share, 30s buyers, AI value, surge, watch high, call score, story score), halves split at Dec 10 11:42Z: every
+   quartile of every feature is red in both halves. No logged feature picks better entries.
+   - Missing evidence: the only post-buy price we keep is the bot's own high until it sells, so "bad entry" and "exit
+     shook us out" can't be told apart, and there is no exit-independent measure of entry edge.
+   - Hypothesis H1 (falsifiable): the average AI entry is not above its fill price 15 and 30 min later (mid, before costs).
+   - Test: `AI_ENTRY_PATH` (shipped this milestone) logs the mid price 1/5/15/30 min after every buy, whether or not we sold.
+   - Pass/fail, set now: after 150 entry paths (one per mint per day), if the mean 15-min AND 30-min moves are both under
+     +2% (less than half the round-trip cost), H1 holds: entry selection has no edge and exit work cannot fix it. If the mean
+     30-min move is +5% or more, entries are fine and the exits are giving it away (bottleneck 1 moves to exits).
+2. **Costs are bigger than the edge we have.** At ~$17 average size and ~3 min median hold, the modeled 4.9% round trip
+   is $0.82/trade, 62% of the loss. The winners we do catch (+15% first take) net ~+9% after costs, while dead entries lose
+   ~18% median in ~2 min. This is math, not an excuse: any entry rule must beat ~5% to be green.
+   - Uncertainty: 5% is a model. Real pump.fun curve fees are ~1.25%/side and impact at $17 in a $20k+ pool is small, but
+     priority fees, failed swaps and route changes are not modeled. Paper can't measure them; it needs decision-time
+     executable quotes (backlog B3).
+3. **The books were not checkable.** No balance reconciliation existed (cash was never compared with the ledger); 56% of
+   history has no prices; 5 fake prints (+$481) were only caught after the fact; 4 of 43 dead entries with a tape showed
+   -22..-34% at second 0-2 (filled at a stale quote above the pool, partly fixed by #390).
+   - Fix shipped: `AI_RECONCILE` every 30 min + `/api/reconcile`: cash vs start + closed P&L - open stakes (gap > $0.50 logs
+     `AI_RECONCILE_GAP`), gross vs costs, dead-entry share, unauditable rows, voided $. Each `AI_ENTRY_PATH` also keeps the
+     quote and live price the fill was chosen from, so fill quality vs the pool can be measured per trade.
+
+### Experiments already run and failed (do not re-run without new data)
+- Exit grid, 16,896 combos (Dec 11): no exit set profitable out of sample. Exits are not the main lever while entries are red.
+- Hold longer (Dec 11, 162 trades): +1 h -$296 and +2 h -$357 vs -$83 actual. Holding losers loses more.
+- Hold young-curve red sells 15 min (Grok, Dec 11, 173 sells): not green in both halves.
+- Buy at call / first held pullback on young calls (Grok, Dec 11): red in both halves.
+- Sell half vs sell all at first take (Dec 10, 134 trades): sell-all +$226 vs half +$33. Kept: sell all on flips.
+- Conviction slices (story/value/meme/X): no slice of trades or watched coins is green; AI value never above 59.
+- Call score v1/v2 (Dec 11, 792 calls): runner share ~20% at every score. v3 (#389) ranks curve coins only.
+- 5 reasons to buy (#372): cuts rugs, does not find runners.
+- Entry feature quartiles (this milestone, 13 features): none green in both halves.
+
+### Backlog (ranked, next first)
+- **B1 (next): does the AI pick better than the call feed?** `CALL_GRADE` already prices every call 30 min later, bought or
+  not. Compare 30-min moves of calls the AI bought vs calls it skipped vs all calls, deduped per mint per day, both halves.
+  Pass: AI-bought beats skipped by 3+ pts in both halves. Fail: the AI's pick adds nothing, and the $ spent on Haiku/Sonnet
+  calls should be judged against a plain rule (spec section 4: an LLM must show value after its costs).
+- **B2: grade H1 from `AI_ENTRY_PATH`** once 150 paths exist (about 2 trading days at Dec 9-11 pace).
+- **B3: decision-time executable cost.** For curve coins compute the exact curve buy/sell impact at our size at the decision
+  second and log it next to the modeled 5%; for graduated pools use pool reserves. Pass: modeled cost within 1 pt of computed.
+- **B4: fill quality.** From `AI_ENTRY_PATH` quote_px/live_px: share of fills more than 5% above the live pool price.
+  Pass: under 2% of buys.

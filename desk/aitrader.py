@@ -738,6 +738,9 @@ class AITrader:
         self.spike_wait = {}      # mint -> AI BUY held after a +15% 1-min spike, bought at the first calm base (30 min max)
         self._mm_check = []       # price-mismatch skips re-checked 60 s later: quote caught up (missed) or live fell (dodged)
         self.exit_log = []        # AI sells waiting for their 30-min after-exit price (did the sell help?)
+        self.entry_log = []       # AI buys waiting for their 1/5/15/30-min price after the fill (entry edge, desk/reconcile.py)
+        self.entry_paths = []     # finished AI_ENTRY_PATH rows (last 500) for /api/reconcile
+        self._recon_t = 0.0
         self.x_reads = {"day": None, "n": 0}
         self.skipped_vertical = {}   # mint -> (time, price) when skipped as too vertical (re-offer on a pullback)
         self.fresh_seen = set()      # mints the fresh lane has already looked at (first sighting only)
@@ -769,6 +772,8 @@ class AITrader:
         _q = self._load("aitrader_gradeq")
         self.call_log = list(_q.get("calls") or [])[-3000:]
         self.exit_log = list(_q.get("exits") or [])[-500:]
+        self.entry_log = list(_q.get("entries") or [])[-300:]
+        self.entry_paths = list(_q.get("entry_paths") or [])[-500:]
         self._gq_saved = 0.0
         # CALL FOLLOW-UP (Jack Dec 10 9:04 AM CT "are we following these coins that the callbot's sending?"): every call is
         # followed 2 h, bought or not, with the gate/AI answer that held it back -> CALL_FOLLOW verdicts (desk/callfollow.py)
@@ -1032,6 +1037,10 @@ class AITrader:
                                              "watch_x": self.watch_x.get("n"), "watching": len(self.state["watch"]),
                                              "why_not_2m": self.why_not}))
         self.why_not = {}
+        try:
+            self.reconcile_log(now)
+        except Exception:
+            log.exception("reconcile failed")
         self.pipe_check(now)
         try:
             self.coverage_check(now)
@@ -1586,13 +1595,18 @@ class AITrader:
         Logs CALL_GRADE and keeps today's tally per trigger in state calls.graded."""
         now = now or time.time()
         self._grade_exits(lookup, now)
+        try:
+            self._grade_entries(lookup, now)
+        except Exception:
+            log.exception("entry path grade failed")
         self._grade_calls_10m(lookup, now)
         if now - self._gq_saved >= 60:
             self._gq_saved = now
             try:
                 if self.db is not None:
                     with self.lock:
-                        q = {"calls": list(self.call_log), "exits": list(self.exit_log)}
+                        q = {"calls": list(self.call_log), "exits": list(self.exit_log),
+                             "entries": list(self.entry_log), "entry_paths": list(self.entry_paths)}
                     self.db.set_meta("aitrader_gradeq", q)
             except Exception:
                 log.exception("grade queue save failed")
@@ -1667,6 +1681,73 @@ class AITrader:
             out.append(g)
             log.info("CALL_GRADE_10 %s", json.dumps(g))
         return out
+
+    def _grade_entries(self, lookup=None, now=None):
+        """AI_ENTRY_PATH (Jack Dec 12 7:10 PM CT, instrumentation first): every buy's mid price 1, 5, 15 and 30 min after the
+        fill, kept going after we sell. The entry's own edge, separate from the exit rules (desk/reconcile.py)."""
+        from . import reconcile
+        now = now or time.time()
+        with self.lock:
+            due = [e for e in self.entry_log if any(str(m) not in e["fwd"] and now - e["t"] >= m * 60
+                                                     for m in reconcile.FWD_MIN)][:30]
+        if not due:
+            return []
+        live = {e["mint"]: self._live_px(e["mint"], 30.0) for e in due}
+        need = sorted({m for m, v in live.items() if not v})
+        try:
+            toks = ((lookup or self.desk.md.lookup)(need) or {}) if need else {}
+        except Exception:
+            toks = {}
+        done = []
+        with self.lock:
+            for e in due:
+                px = live.get(e["mint"]) or (toks.get(e["mint"]) or {}).get("price_usd")
+                for m in reconcile.FWD_MIN:
+                    if str(m) in e["fwd"] or now - e["t"] < m * 60:
+                        continue
+                    # late by more than half the mark (deploy gap): leave it empty rather than label it with a later price
+                    if now - e["t"] > m * 60 * 1.5 + 60:
+                        e["fwd"][str(m)] = None
+                        continue
+                    e["fwd"][str(m)] = round(max(-99.0, (float(px) / e["px"] - 1) * 100), 2) if px and e["px"] else None
+                xs = [v for v in e["fwd"].values() if v is not None]
+                if xs:
+                    e["best"] = max([e.get("best", -99.0)] + xs)
+                    e["worst"] = min([e.get("worst", 999.0)] + xs)
+                if all(str(m) in e["fwd"] for m in reconcile.FWD_MIN):
+                    done.append(e)
+            ids = {id(e) for e in done}
+            self.entry_log = [e for e in self.entry_log if id(e) not in ids]
+            for e in done:
+                row = {k: v for k, v in e.items() if k != "t"}
+                self.entry_paths.append(row)
+                log.info("AI_ENTRY_PATH %s", json.dumps(row))
+            del self.entry_paths[:-500]
+        return done
+
+    def reconcile_log(self, now=None, force=False):
+        """AI_RECONCILE every 30 min: wallet books vs ledger, gross vs costs, dead entries, entry edge (desk/reconcile.py)."""
+        from . import reconcile
+        now = now or time.time()
+        if not force and now - self._recon_t < 1800:
+            return None
+        self._recon_t = now
+        from datetime import timedelta
+        from zoneinfo import ZoneInfo
+        z = ZoneInfo("America/Chicago")
+        day = lambda r: (clock.parse(r["closed_at"]).astimezone(z) - timedelta(hours=8)).date().isoformat()
+        today = (clock.now().astimezone(z) - timedelta(hours=8)).date().isoformat()
+        with self.lock:
+            st = json.loads(json.dumps(self.state, default=str))
+            paths = list(self.entry_paths)
+        rec = reconcile.reconcile(st, self.cfg, day_of=day, today=today)
+        rec["entry_edge"] = reconcile.entry_edge(paths, cost_pct=(rec["all_time"] or {}).get("cost_pct"))
+        rec["today_key"] = today
+        log.info("AI_RECONCILE %s", json.dumps(rec))
+        if not rec["balance"]["ok"] and not rec["balance"]["truncated"]:
+            log.warning("AI_RECONCILE_GAP %s", json.dumps(rec["balance"]))
+        self._recon = rec
+        return rec
 
     def _grade_exits(self, lookup=None, now=None):
         """AI_AFTER_EXIT: price 30 min after each AI sell vs the sell price (positive = the coin went higher after we sold).
@@ -3319,6 +3400,11 @@ class AITrader:
             self.state["cash"] = round(self.state["cash"] - size, 4)
             self.state["open"][m] = p
             self.state["last_buy_ts"] = p["opened_ts"]
+            # ENTRY PATH (desk/reconcile.py): mid price at the fill, plus the quote and live price the fill was chosen from
+            self.entry_log.append({"id": p["id"], "mint": m, "symbol": p["symbol"], "t": p["opened_ts"], "px": tok["price_usd"],
+                                   "quote_px": tok.get("quote_px"), "live_px": self._live_px(m, 15.0),
+                                   "stage": tok.get("stage"), "src": (p["src"] or {}).get("signal"), "fwd": {}})
+            del self.entry_log[:-300]
             self._save()
         log.info("AI_OPEN %s", json.dumps({"id": p["id"], "symbol": p["symbol"], "mint": m, "size_usd": size, "size_pct": size_pct,
                                            "plan": plan, "why": p["why"], "price": tok["price_usd"], "src": p["src"],
