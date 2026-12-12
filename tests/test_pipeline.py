@@ -1102,3 +1102,27 @@ def test_label_is_exit_invariant_and_needs_coverage():
     cf.tick({"T1": {"price_usd": 1.01}}, now=1801.0)
     row = cf.labels[-1]
     assert row["label"] == "unknown" and row["tail_gap_s"] == 1620 and row["gap_max_s"] == 1620 and row["last_obs_min"] == 3.0
+
+
+def test_fill_premium_halves_size_never_skips(desk, monkeypatch):
+    # Grok #8 04:59Z Dec 12: buys filled > +10% over the last fully closed 1-min bar lost -$1.97/-$1.70 per trade on
+    # Dec 10/11 (47%/62% never green) vs -$0.58 -> weight, not a gate: half size, src.fill_premium_pct on every buy
+    import time as _t
+    now = _t.time()
+    mn = int(now // 60)
+    bars = [[mn - 2, 1.0, 1.0, 1.0, 1.0], [mn - 1, 1.0, 1.1, 1.0, 1.0], [mn, 1.0, 1.4, 1.0, 1.3]]   # last bar still open
+    assert A.fill_premium_pct(bars, 1.3, 1.0, now) == 30.0          # vs the closed bar (1.0), not the open one
+    assert A.fill_premium_pct(bars, 1.05, 1.0, now) == 5.0
+    assert A.fill_premium_pct(bars, 100.0, 1.0, now) is None        # unit mismatch, not a premium
+    assert A.fill_premium_pct([], 1.0, 1.0, now) is None
+    ai = _live_ai(desk, monkeypatch, [])
+    sol = 100.0
+    desk.smart = type("S", (), {"sol_usd": sol, "led": None})()
+    monkeypatch.setattr(A, "px_bars", lambda d, m: [[mn - 1, 1e-7, 1e-7, 1e-7, 1e-7]])
+    hot = dict(COIN, mint="Prem1coin1pump", price_usd=1.3e-5, _src={"signal": "watch_entry"})
+    calm = dict(COIN, mint="Calm1coin1pump", price_usd=1.02e-5, _src={"signal": "watch_entry"})
+    p1 = ai.open(hot, 8, "flip", "x")
+    p2 = ai.open(calm, 8, "flip", "x")
+    assert p1 is not None and p1["src"]["fill_premium_pct"] == 30.0 and p1["src"]["fill_premium_half"] is True
+    assert p2["src"]["fill_premium_pct"] == 2.0 and "fill_premium_half" not in p2["src"]
+    assert abs(p1["size_usd"] * 2 - p2["size_usd"]) < 0.02
