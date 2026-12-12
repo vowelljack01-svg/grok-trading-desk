@@ -18,7 +18,7 @@ KNOWN_FAKES = {"AI-call-8H6a-1796930770", "AI-BITPE-4y9v-1796953299", "AI-AU79-C
 # bug class -> the test(s) that keep it dead (module, function)
 BUG_CLASSES = {
     "a loose WATCH->BUY conversion (under 5 reasons) promised the smallest stake but Jack-profile / brain size-ups opened it at $30-75 (Grok 14:23Z Dec 12)": [("tests.test_regressions", "test_loose_watch_conversion_stays_at_the_smallest_stake")],
-    "a graduated pool printing a market cap 100x+ its liquidity (spoofed NBR pumpswap pools, Grok 13:39Z Dec 12) could be bought at a price nobody can sell into": [("tests.test_regressions", "test_spoofed_pool_price_is_a_launch_block")],
+    "a graduated pool printing a market cap 100x+ its liquidity (NBR pumpswap pools, Grok 13:39Z Dec 12) sized like any coin; now a smallest-stake spoof_risk tag (not a block: 100x pools can be sellable)": [("tests.test_regressions", "test_spoofed_pool_price_is_a_launch_block")],
     "loss memory killed a shape on every trade against a synthetic $0 baseline when no trades lacked it (ChatGPT 10:29Z)": [("tests.test_regressions", "test_loss_memory_needs_real_controls_in_both_halves")],
     "loss memory killed every common shape because the whole book was red (absolute -$1/tr bar), 0 buys 2 h (Dec 12 09:51Z)": [("tests.test_regressions", "test_loss_memory_only_kills_shapes_worse_than_the_rest")],
     "a stale watch40/watch35 tag from an earlier look made a fresh AI BUY skip the Sonnet final + few-reasons checks (ChatGPT 09:28Z)": [("tests.test_regressions", "test_stale_watch40_tag_never_makes_a_fresh_ai_buy_skip_the_final_check")],
@@ -218,11 +218,13 @@ def test_loss_memory_needs_real_controls_in_both_halves(desk, monkeypatch):
 
 
 def test_spoofed_pool_price_is_a_launch_block():
-    from desk.aitrader import launch_block
+    # name kept for BUG_CLASSES history: since ChatGPT/Grok 14:24-14:25Z the ratio is a smallest-stake risk tag, not a block
+    from desk.aitrader import launch_block, spoof_risk
     base = {"mint": "DEzPpump", "chain": "solana", "dex": "pumpswap", "stage": "graduated"}
-    assert "spoofed" in (launch_block(dict(base, mcap=88_800_000, liq_usd=601_000)) or "")
-    assert launch_block(dict(base, mcap=53_427, liq_usd=13_837)) is None          # Starknet-like normal pool
-    assert launch_block(dict(base, stage="bonding_curve", mcap=88_800_000, liq_usd=601_000)) is None
+    big = dict(base, mcap=88_800_000, liq_usd=601_000)
+    assert launch_block(big) is None and spoof_risk(big) == 148
+    assert spoof_risk(dict(base, mcap=53_427, liq_usd=13_837)) is None             # Starknet-like normal pool
+    assert spoof_risk(dict(big, stage="bonding_curve")) is None
 
 
 def test_loose_watch_conversion_stays_at_the_smallest_stake(desk, monkeypatch):
