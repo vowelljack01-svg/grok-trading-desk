@@ -27,7 +27,9 @@ log = logging.getLogger("desk.callfit")
 FLAG = "callfit_dec11_v2"   # v2: clean20/clean50 (+20/+50 before -20) + candidate score variants
 COLS = ["mint", "symbol", "ts", "stage", "verdict", "price", "mcap", "liq", "vol_5m", "vol_1h", "chg_5m", "chg_1h",
         "buys_5m", "sells_5m", "buys_1h", "sells_1h", "pair_age_min", "signal_strength", "sm_n", "sm_q", "sm_out",
-        "flow_buy_sol", "flow_sell_sol", "flow_n", "flow_buyers", "top1_pct", "top10_pct", "holders", "p_runner"]
+        "flow_buy_sol", "flow_sell_sol", "flow_n", "flow_buyers", "top1_pct", "top10_pct", "holders", "p_runner",
+        "dev_launches", "pace_sol", "early10_hold", "early20_hold", "micro_share", "dup_share", "dev_sold_frac"]
+TELLS = ("dev_launches", "pace_sol", "early10_hold", "early20_hold", "micro_share", "dup_share", "dev_sold_frac")
 HORIZON_S = 3600.0
 SIM_S = 1800.0
 COST = 0.05
@@ -82,7 +84,7 @@ def features(r, with_score=True):
          "buy_sol": fb, "flow_buyers": fn, "flow_n": _f(r.get("flow_n")),
          "top10": _f(r.get("top10_pct")), "top1": _f(r.get("top1_pct")), "holders": _f(r.get("holders")),
          "sm_n": _f(r.get("sm_n")), "sm_q": _f(r.get("sm_q")), "p_runner": _f(r.get("p_runner")),
-         "sig": _f(r.get("signal_strength"))}
+         "sig": _f(r.get("signal_strength")), **{k: _f(r.get(k)) for k in TELLS}}
     if not with_score:
         return f
     try:

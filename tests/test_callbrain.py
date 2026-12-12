@@ -35,3 +35,17 @@ def test_score_uses_brain_only_when_active():
         assert "brain" not in callscore.score(tok, brain=False)[1]
     finally:
         callbrain.STATE["model"] = old
+
+
+def test_ledger_tells():
+    from desk.smartmoney import Ledger, DEFAULTS
+    led = Ledger(dict(DEFAULTS))
+    led.on_create({"mint": "M", "user": "DEV"}, 0)
+    led.on_create({"mint": "M2", "user": "DEV"}, 1)
+    for i in range(12):
+        led.on_trade({"mint": "M", "user": f"w{i}", "buy": True, "sol": 0.5, "tok": 1e7, "ts": 2 + i})
+    led.on_trade({"mint": "M", "user": "w0", "buy": False, "sol": 0.5, "tok": 1e7, "ts": 20})
+    t = led.tells("M")
+    assert t["dev_launches"] == 1 and led.tells("M2")["dev_launches"] == 2
+    assert t["early10_hold"] == 9.0   # 10 early buyers x 1% each, one sold out
+    assert t["pace_sol"] == 0.5 and t["dup_share"] > 0.9

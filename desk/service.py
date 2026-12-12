@@ -451,7 +451,8 @@ class Desk:
                         "pair_age_min": t["pair_age_min"], "verdict": r["verdict"], "reasons": "; ".join(r["reasons"])[:300],
                         "signal_strength": (r["sig"] or {}).get("strength"),
                         **{k: t.get(k) for k in ("sm_n", "sm_q", "sm_out", "flow_buy_sol", "flow_sell_sol", "flow_n", "flow_buyers",
-                                                 "top1_pct", "top10_pct", "holders")},
+                                                 "top1_pct", "top10_pct", "holders", "dev_launches", "pace_sol",
+                                                 "early10_hold", "early20_hold", "micro_share", "dup_share", "dev_sold_frac")},
                         "p_runner": t.get("p_runner_scan")})
         self.db.insert_many("snapshots", out)
 

@@ -23,7 +23,9 @@ import time
 log = logging.getLogger("desk.callbrain")
 
 FEATS = ("age", "mcap", "liq", "v5", "chg5", "chg1h", "liq_mcap", "v5_mcap", "pace", "bs5", "trades5", "per_trade",
-         "net_sol", "sol_share", "buy_sol", "flow_buyers", "flow_n", "top10", "top1", "holders")
+         "net_sol", "sol_share", "buy_sol", "flow_buyers", "flow_n", "top10", "top1", "holders",
+         # research tells (Dec 12): learned only where recorded; missing = 'na' bucket
+         "dev_launches", "pace_sol", "early10_hold", "early20_hold", "micro_share", "dup_share", "dev_sold_frac")
 PAIRS = (("net_sol", "mcap"), ("sol_share", "flow_buyers"), ("chg5", "net_sol"), ("age", "mcap"), ("v5_mcap", "bs5"))
 DEFAULTS = {"on": True, "refit_h": 6.0, "hours": 40.0, "shrink": 60.0, "points_per_logit": 8.0, "max_points": 20,
             "top_frac": 0.2, "min_gain_pts": 2.0, "max_rug_gain_pts": 2.0, "min_moments": 600}
@@ -182,7 +184,9 @@ def lift_for(tok, holders=None):
            "buys_5m": tok.get("buys_5m"), "sells_5m": tok.get("sells_5m"), "flow_buy_sol": tok.get("flow_buy_sol"),
            "flow_sell_sol": tok.get("flow_sell_sol"), "flow_buyers": tok.get("flow_buyers"), "flow_n": tok.get("flow_n"),
            "top10_pct": h.get("top10_pct", tok.get("top10_pct")), "top1_pct": h.get("top1_pct", tok.get("top1_pct")),
-           "holders": h.get("total_holders", tok.get("holders")), "stage": stage}
+           "holders": h.get("total_holders", tok.get("holders")), "stage": stage,
+           **{k: tok.get(k) for k in ("dev_launches", "pace_sol", "early10_hold", "early20_hold", "micro_share", "dup_share",
+                                      "dev_sold_frac")}}
     f = features(row, with_score=False)
     return points(read(m, f)), bool((model.get("active") or {}).get(stage))
 

@@ -389,7 +389,8 @@ def make_handler(desk):
                     table = q.get("table", [""])[0]
                     cols = {"snapshots": "id, ts, cycle, mint, symbol, stage, price, mcap, liq, vol_5m, vol_1h, chg_5m, chg_1h, "
                                          "buys_5m, sells_5m, buys_1h, sells_1h, pair_age_min, verdict, signal_strength, sm_n, sm_q, sm_out, "
-                                         "flow_buy_sol, flow_sell_sol, flow_n, flow_buyers, top1_pct, top10_pct, holders, p_runner",
+                                         "flow_buy_sol, flow_sell_sol, flow_n, flow_buyers, top1_pct, top10_pct, holders, p_runner, "
+                                         "dev_launches, pace_sol, early10_hold, early20_hold, micro_share, dup_share, dev_sold_frac",
                             "brain_obs": "*", "shadow": "*", "shadow_lab": "*", "r5_rt": "*", "call_book": "*"}.get(table)
                     if not cols:
                         return self._send(400, json.dumps({"error": "table must be snapshots|brain_obs|shadow|shadow_lab|r5_rt|call_book"}))

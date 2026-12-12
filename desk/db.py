@@ -144,7 +144,10 @@ class DB:
         # volume brain (Dec 8): per-scan smart-money / on-chain flow / holder inputs + the model's P(runner), so the conviction
         # model can train on them (desk/convrun.py SCAN_EXTRA_COLS)
         snap_cols = {"sm_n": real, "sm_q": real, "sm_out": real, "flow_buy_sol": real, "flow_sell_sol": real, "flow_n": real,
-                     "flow_buyers": real, "top1_pct": real, "top10_pct": real, "holders": real, "p_runner": real}
+                     "flow_buyers": real, "top1_pct": real, "top10_pct": real, "holders": real, "p_runner": real,
+                     # research tells (Dec 12, desk/smartmoney.Ledger.tells) for the call brain
+                     **{c: real for c in ("dev_launches", "pace_sol", "early10_hold", "early20_hold", "micro_share",
+                                          "dup_share", "dev_sold_frac")}}
         if self.kind == "postgres":
             for col, t in snap_cols.items():
                 self.execute(f"ALTER TABLE snapshots ADD COLUMN IF NOT EXISTS {col} {t}")
