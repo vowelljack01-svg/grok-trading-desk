@@ -67,3 +67,15 @@ def test_promo_posts_are_dropped():
     assert not keep({"text": "Bot turned $75 into $4,200 overnight on pump.fun, here is how the entry looked on the chart, wild"})
     assert not keep({"text": "$PEPE 12x from my call, told you all early, join my TG for the next one t.me/abc stay tuned frens"})
     assert keep({"text": "I wait for the first higher low after the launch pop and only buy if new wallets keep arriving, then sell into strength"})
+
+
+def test_is_due_boot_run_does_not_eat_the_days_read():
+    import calendar
+    from desk.xlearn import is_due
+    t = lambda d, h, m=0: calendar.timegm((2026, 12, d, h, m, 0))
+    assert is_due(None, t(12, 4))
+    assert not is_due(t(12, 3, 46), t(12, 10, 59))      # before 11Z: the boot run counts for the Dec 11 slot
+    assert is_due(t(12, 3, 46), t(12, 11, 5))           # Dec 12 bug: boot run at 03:46Z used to skip the 11Z read
+    assert not is_due(t(12, 11, 5), t(12, 23, 0))
+    assert not is_due(t(12, 11, 5), t(13, 10, 0))
+    assert is_due(t(12, 11, 5), t(13, 11, 0))
